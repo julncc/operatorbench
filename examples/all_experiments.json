@@ -1,0 +1,412 @@
+{
+  "data": {
+    "root": "../runs/all-experiments",
+    "workers": 52,
+    "fold": 0,
+    "split": {
+      "policy": "group_kfold",
+      "n_splits": 5,
+      "seed": 43
+    },
+    "cases": [
+      {
+        "name": "turbulence",
+        "field": "state",
+        "source": {
+          "source_id": "turbulence",
+          "provider": "datum",
+          "problem": "navier_stokes",
+          "n_records": 1280,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 128,
+            "T": 50,
+            "dt": 0.01,
+            "stride": 1,
+            "dtype": "float32",
+            "sampler": "energy_spectrum",
+            "nu": 0.0001,
+            "domain_length": 1.0,
+            "ic_max_mode": 32,
+            "peak_mode": 8.0,
+            "velocity_rms": 0.5,
+            "spinup": 0.0,
+            "max_step": 0.0005,
+            "max_steps": 100000
+          }
+        }
+      },
+      {
+        "name": "navier_stokes",
+        "field": "state",
+        "source": {
+          "source_id": "navier_stokes",
+          "provider": "datum",
+          "problem": "navier_stokes",
+          "n_records": 1280,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 128,
+            "T": 50,
+            "dt": 0.01,
+            "stride": 1,
+            "dtype": "float32",
+            "sampler": "fourier",
+            "nu": 0.001,
+            "domain_length": 1.0,
+            "ic_max_mode": 6,
+            "max_step": 0.001,
+            "max_steps": 100000
+          }
+        }
+      },
+      {
+        "name": "euler_vortex_patches",
+        "field": "state",
+        "source": {
+          "source_id": "euler_vortex_patches",
+          "provider": "datum",
+          "problem": "vortex_patches",
+          "n_records": 1280,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 128,
+            "T": 50,
+            "dt": 0.01,
+            "stride": 1,
+            "dtype": "float32",
+            "domain_length": 1.0,
+            "max_step": 0.005,
+            "remap_every": 10,
+            "max_steps": 100000
+          }
+        }
+      },
+      {
+        "name": "burgers_inviscid",
+        "field": "state",
+        "source": {
+          "source_id": "burgers_inviscid",
+          "provider": "datum",
+          "problem": "burgers",
+          "n_records": 1280,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 128,
+            "T": 50,
+            "dt": 0.01,
+            "stride": 1,
+            "dtype": "float32",
+            "sampler": "fourier",
+            "nu": 0.0,
+            "ic_max_mode": 6,
+            "cfl": 0.5,
+            "max_steps": 100000
+          }
+        }
+      },
+      {
+        "name": "burgers_viscous",
+        "field": "state",
+        "source": {
+          "source_id": "burgers_viscous",
+          "provider": "datum",
+          "problem": "burgers",
+          "n_records": 1280,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 128,
+            "T": 50,
+            "dt": 0.01,
+            "stride": 1,
+            "dtype": "float32",
+            "sampler": "fourier",
+            "nu": 0.02,
+            "ic_max_mode": 6,
+            "cfl": 0.5,
+            "max_steps": 100000
+          }
+        }
+      },
+      {
+        "name": "polygonal_shocks",
+        "field": "state",
+        "source": {
+          "source_id": "polygonal_shocks",
+          "provider": "datum",
+          "problem": "burgers",
+          "n_records": 1280,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 128,
+            "T": 50,
+            "dt": 0.01,
+            "stride": 1,
+            "dtype": "float32",
+            "sampler": "angular_sectors",
+            "nu": 0.0,
+            "cfl": 0.5,
+            "max_steps": 100000
+          }
+        }
+      },
+      {
+        "name": "spiral_shocks",
+        "field": "state",
+        "source": {
+          "source_id": "spiral_shocks",
+          "provider": "datum",
+          "problem": "burgers",
+          "n_records": 1280,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 128,
+            "T": 50,
+            "dt": 0.01,
+            "stride": 1,
+            "dtype": "float32",
+            "sampler": "spiral_front",
+            "nu": 0.0005,
+            "cfl": 0.5,
+            "max_steps": 100000
+          }
+        }
+      },
+      {
+        "name": "sheared_stripes",
+        "field": "state",
+        "source": {
+          "source_id": "sheared_stripes",
+          "provider": "datum",
+          "problem": "shear_advection",
+          "n_records": 1280,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 128,
+            "T": 50,
+            "dt": 0.01,
+            "stride": 1,
+            "dtype": "float32",
+            "cx": 0.0,
+            "shear": 1.0
+          }
+        }
+      },
+      {
+        "name": "diffusion_isotropic",
+        "field": "state",
+        "source": {
+          "source_id": "diffusion_isotropic",
+          "provider": "datum",
+          "problem": "controlled_diffusion",
+          "n_records": 1280,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 128,
+            "T": 50,
+            "dt": 0.01,
+            "stride": 1,
+            "dtype": "float32",
+            "anisotropy_ratio": 1.0,
+            "diffusion_trace": 0.02,
+            "angle_degrees": 30.0,
+            "ic_max_mode": 6
+          }
+        }
+      },
+      {
+        "name": "diffusion_anisotropic",
+        "field": "state",
+        "source": {
+          "source_id": "diffusion_anisotropic",
+          "provider": "datum",
+          "problem": "controlled_diffusion",
+          "n_records": 1280,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 128,
+            "T": 50,
+            "dt": 0.01,
+            "stride": 1,
+            "dtype": "float32",
+            "anisotropy_ratio": 8.0,
+            "diffusion_trace": 0.02,
+            "angle_degrees": 30.0,
+            "ic_max_mode": 6
+          }
+        }
+      },
+      {
+        "name": "wave_isotropic",
+        "field": "state",
+        "source": {
+          "source_id": "wave_isotropic",
+          "provider": "datum",
+          "problem": "controlled_wave",
+          "n_records": 1280,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 128,
+            "T": 50,
+            "dt": 0.01,
+            "stride": 1,
+            "dtype": "float32",
+            "anisotropy_ratio": 1.0,
+            "wave_speed_squared_trace": 2.0,
+            "angle_degrees": 90.0,
+            "ic_max_mode": 6
+          }
+        }
+      },
+      {
+        "name": "wave_anisotropic",
+        "field": "state",
+        "source": {
+          "source_id": "wave_anisotropic",
+          "provider": "datum",
+          "problem": "controlled_wave",
+          "n_records": 1280,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 128,
+            "T": 50,
+            "dt": 0.01,
+            "stride": 1,
+            "dtype": "float32",
+            "anisotropy_ratio": 8.0,
+            "wave_speed_squared_trace": 2.0,
+            "angle_degrees": 30.0,
+            "ic_max_mode": 6
+          }
+        }
+      },
+      {
+        "name": "advection_fourier",
+        "field": "state",
+        "source": {
+          "source_id": "advection_fourier",
+          "provider": "datum",
+          "problem": "linear_advection",
+          "n_records": 1280,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 128,
+            "T": 50,
+            "dt": 0.01,
+            "stride": 1,
+            "dtype": "float32",
+            "sampler": "fourier",
+            "cx": 1.0,
+            "cy": 0.7,
+            "ic_max_mode": 6
+          }
+        }
+      },
+      {
+        "name": "advection_bent_ridge",
+        "field": "state",
+        "source": {
+          "source_id": "advection_bent_ridge",
+          "provider": "datum",
+          "problem": "linear_advection",
+          "n_records": 1280,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 256,
+            "T": 50,
+            "dt": 0.01,
+            "stride": 1,
+            "dtype": "float32",
+            "sampler": "bent_ridge",
+            "cx": 1.0,
+            "cy": 0.7
+          }
+        }
+      },
+      {
+        "name": "advection_anisotropic_ridge",
+        "field": "state",
+        "source": {
+          "source_id": "advection_anisotropic_ridge",
+          "provider": "datum",
+          "problem": "linear_advection",
+          "n_records": 1280,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 256,
+            "T": 50,
+            "dt": 0.01,
+            "stride": 1,
+            "dtype": "float32",
+            "sampler": "anisotropic_ridge",
+            "cx": 1.0,
+            "cy": -0.5
+          }
+        }
+      }
+    ]
+  },
+  "rollout": {
+    "history": 10,
+    "frames": 50
+  },
+  "model": {
+    "model": "lsno",
+    "parameters": {
+      "history": 10,
+      "channels_per_frame": 1,
+      "grid_size": 128,
+      "shears": null
+    }
+  },
+  "training": {
+    "loss": "relative_l2",
+    "epochs": 500,
+    "batch_size": 4,
+    "learning_rate": 0.001,
+    "weight_decay": 0.0001,
+    "scheduler_step": 100,
+    "scheduler_gamma": 0.5,
+    "gradient_clip_val": 10.0,
+    "checkpoint_steps": true
+  },
+  "pretraining": {
+    "enabled": true,
+    "epochs": 50,
+    "learning_rate": 0.001
+  },
+  "execution": {
+    "accelerator": "gpu",
+    "devices": 8,
+    "strategy": "ddp",
+    "workers": 4
+  },
+  "run": {
+    "name": "history-10",
+    "seed": 17,
+    "test_checkpoint": "best"
+  },
+  "comparison": {
+    "models": [
+      "lsno",
+      "sno",
+      "fno"
+    ],
+    "folds": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "trajectories_per_role": 5,
+    "model_parameters": {
+      "lsno": {
+        "channels_per_frame": null,
+        "grid_size": null,
+        "train_grid_size": null,
+        "shears": null
+      }
+    }
+  }
+}

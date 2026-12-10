@@ -1,0 +1,74 @@
+"""Learned shearlet Fourier multiplier for two-dimensional fields."""
+
+import math
+
+import torch
+from torch import nn
+
+from .shearlets import default_shears, shearlet_basis
+
+
+class ShearletConv2d(nn.Module):
+    """Apply a learned channel mixer built from four terms per shearlet band.
+
+    Input and output have shape (batch, channels, size, size) and dtype float32.
+    The grid size is fixed at construction. To transfer trained weights to a
+    new grid, construct another layer with the same reference_size and shear
+    schedule, then load its state dictionary. The reference size and schedule
+    are saved with the weights and checked on load; basis buffers are rebuilt.
+    The two grids represent the same
+    periodic domain; the basis applies the reference-frequency cutoff.
+    """
+
+    def __init__(self, channels, size, *, reference_size=None, shears=None):
+        super().__init__()
+        if not isinstance(channels, int) or isinstance(channels, bool):
+            raise TypeError("channels must be an integer")
+        if channels < 1:
+            raise ValueError("channels must be positive")
+
+        basis = shearlet_basis(size, reference_size=reference_size, shears=shears)
+        self.channels = channels
+        self.size = size
+        self.reference_size = size if reference_size is None else reference_size
+        self.shears = (
+            default_shears(self.reference_size) if shears is None else tuple(shears)
+        )
+        self.register_buffer("basis_real", basis.real.contiguous(), persistent=False)
+        self.register_buffer("basis_imag", basis.imag.contiguous(), persistent=False)
+        bands, terms = basis.shape[:2]
+        self.weight = nn.Parameter(
+            torch.randn(bands, terms, channels, channels, dtype=torch.float32)
+            / (channels * math.sqrt(terms))
+        )
+
+    def get_extra_state(self):
+        """Save the construction settings required to interpret the weights."""
+        return {"reference_size": self.reference_size, "shears": self.shears}
+
+    def set_extra_state(self, state):
+        """Reject weights that were learned with a different basis."""
+        if state != self.get_extra_state():
+            raise RuntimeError("saved reference_size and shears must match the layer")
+
+    def forward(self, x):
+        if not isinstance(x, torch.Tensor):
+            raise TypeError("x must be a torch.Tensor")
+        if x.ndim != 4 or x.shape[0] == 0:
+            raise ValueError(
+                "x must have shape (batch, channels, size, size) with a nonempty batch"
+            )
+        if x.shape[1:] != (self.channels, self.size, self.size):
+            raise ValueError(
+                f"x must have shape (batch, {self.channels}, {self.size}, {self.size})"
+            )
+        if x.dtype != torch.float32:
+            raise TypeError("x must have float32 dtype")
+
+        kernel_real = torch.einsum("lbhw,lbio->iohw", self.basis_real, self.weight)
+        kernel_imag = torch.einsum("lbhw,lbio->iohw", self.basis_imag, self.weight)
+        spectrum = torch.fft.rfft2(x)
+        output = torch.einsum(
+            "bihw,iohw->bohw", spectrum, torch.complex(kernel_real, kernel_imag)
+        )
+        return torch.fft.irfft2(output, s=(self.size, self.size))

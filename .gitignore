@@ -1,0 +1,25 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+*.npy
+*.npz
+
+# Python packaging and virtual environments
+build/
+dist/
+*.egg-info/
+.venv/
+venv/
+
+# Test coverage
+.coverage
+.coverage.*
+htmlcov/
+
+# Jupyter notebook checkpoints
+.ipynb_checkpoints/
