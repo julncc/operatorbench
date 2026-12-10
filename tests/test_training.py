@@ -18,7 +18,7 @@ from operatorbench.data import CaseData, RoleData
 from operatorbench.batches import make_loaders
 from operatorbench.losses import rollout, rollout_loss
 from operatorbench.models import FNO2d, LSNO, SNO
-from operatorbench.training import RolloutTraining, TrajectoryData, make_trainer
+from operatorbench.training import RolloutTraining, TrajectoryData, _check_gradients, make_trainer
 
 
 def make_case():
@@ -143,6 +143,116 @@ def trainer(**kwargs):
 
 
 class TrainingTests(unittest.TestCase):
+    def test_nonfinite_gradient_identifies_parameter(self):
+        """This test aims to verify that the gradient check identifies a nonfinite parameter gradient.
+
+        Test ID: TR19
+        Given: A model whose weight gradient contains NaN.
+        When: Check its gradients before an optimizer update.
+        Expect: The error names the weight and the number of nonfinite values.
+        Why: A bad backward pass should be traced before it corrupts model weights.
+        """
+        model = ScaleModel()
+        model.weight.grad = torch.tensor(float("nan"))
+        with self.assertRaisesRegex(ValueError, r"weight \(1 nonfinite values\)"):
+            _check_gradients(model)
+
+    def test_gradient_norm_overflow_is_rejected(self):
+        """This test aims to verify that the gradient check rejects an overflowing norm.
+
+        Test ID: TR20
+        Given: A weight gradient with finite values whose float32 norm overflows.
+        When: Check its gradients before an optimizer update.
+        Expect: The error names the weight and reports zero nonfinite values.
+        Why: An infinite clipping norm can corrupt weights even when entries are finite.
+        """
+        model = nn.Linear(2, 1, bias=False)
+        model.weight.grad = torch.full_like(model.weight, 2e19)
+        with self.assertRaisesRegex(ValueError, r"weight \(0 nonfinite values\)"):
+            _check_gradients(model)
+
+    def test_finite_gradients_are_unchanged_by_check(self):
+        """This test aims to verify that checking finite gradients does not modify them.
+
+        Test ID: TR21
+        Given: A model with a finite weight gradient.
+        When: Check its gradients before an optimizer update.
+        Expect: The gradient retains its original value.
+        Why: Diagnostic validation must not change a valid training update.
+        """
+        model = ScaleModel()
+        model.weight.grad = torch.tensor(4.0)
+        _check_gradients(model)
+        torch.testing.assert_close(model.weight.grad, torch.tensor(4.0))
+
+    def test_training_stops_before_update_for_nonfinite_backward(self):
+        """This test aims to verify that Lightning stops before applying a nonfinite gradient.
+
+        Test ID: TR22
+        Given: A model with finite forward predictions and a backward pass returning NaN.
+        When: Train one joint rollout batch.
+        Expect: Training reports the bad weight gradient and leaves its weight unchanged.
+        Why: Finite predictions and loss do not guarantee a safe optimizer update.
+        """
+        class BadBackward(torch.autograd.Function):
+            @staticmethod
+            def forward(ctx, value):
+                return value.clone()
+
+            @staticmethod
+            def backward(ctx, gradient):
+                return torch.full_like(gradient, float("nan"))
+
+        class BadGradientModel(ScaleModel):
+            def forward(self, inputs):
+                return BadBackward.apply(super().forward(inputs))
+
+        model = BadGradientModel()
+        initial = model.weight.detach().clone()
+        module = RolloutTraining(model, loss="mse", checkpoint_steps=False)
+        with self.assertRaisesRegex(ValueError, "gradient norm is nonfinite"):
+            trainer(limit_train_batches=1, limit_val_batches=0).fit(
+                module, datamodule=TrajectoryData(make_case(), batch_size=2, workers=0, seed=17)
+            )
+        torch.testing.assert_close(model.weight, initial)
+
+    def test_two_rank_training_stops_for_one_rank_nonfinite_gradient(self):
+        """This test aims to verify that distributed training stops on a nonfinite gradient.
+
+        Test ID: TR23
+        Given: Two training ranks and a backward pass that returns NaN on rank one.
+        When: Train one batch with distributed gradient averaging.
+        Expect: Training raises an error identifying the nonfinite gradient.
+        Why: A bad gradient on one device must not silently corrupt all model replicas.
+        """
+        try:
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+        except PermissionError:
+            self.skipTest("local networking is unavailable for distributed workers")
+
+        class BadRankBackward(torch.autograd.Function):
+            @staticmethod
+            def forward(ctx, value):
+                return value.clone()
+
+            @staticmethod
+            def backward(ctx, gradient):
+                if torch.distributed.get_rank() == 1:
+                    return torch.full_like(gradient, float("nan"))
+                return gradient
+
+        class BadRankModel(ScaleModel):
+            def forward(self, inputs):
+                return BadRankBackward.apply(super().forward(inputs))
+
+        module = RolloutTraining(BadRankModel(), loss="mse", checkpoint_steps=False)
+        run = trainer(devices=2, strategy="ddp_fork", limit_train_batches=1, limit_val_batches=0)
+        with self.assertRaisesRegex(Exception, "gradient norm is nonfinite"):
+            run.fit(
+                module, datamodule=TrajectoryData(make_case(), batch_size=1, workers=0, seed=17)
+            )
+
     def test_training_logs_each_loss_component_per_step(self):
         """This test aims to verify that Lightning reports each training loss component.
 

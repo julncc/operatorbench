@@ -7,7 +7,7 @@ import unittest
 
 from operatorbench.experiment_config import load_comparison, load_experiment
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "unified_experiment.json"
+EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "all_experiments.json"
 
 
 class ComparisonConfigTests(unittest.TestCase):
@@ -16,6 +16,15 @@ class ComparisonConfigTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.path = Path(self.temporary.name) / "experiment.json"
         self.config = json.loads(EXAMPLE.read_text())
+        case = next(case for case in self.config["data"]["cases"] if case["name"] == "diffusion_isotropic")
+        case["name"] = "diffusion"
+        case["path"] = "../runs/diffusion-data"
+        self.config["data"]["cases"] = [case]
+        del self.config["data"]["root"]
+        self.config["data"]["split"]["n_splits"] = 10
+        self.config["data"]["folds"] = [0]
+        self.config["models"] = {"lsno": {}, "sno": {}, "fno": {}}
+        self.config["run"]["case"] = "diffusion"
 
     def load(self):
         self.path.write_text(json.dumps(self.config))
@@ -33,34 +42,34 @@ class ComparisonConfigTests(unittest.TestCase):
         del self.config["run"]["case"]
         self.assertIsNone(self.load()["experiment"]["run"]["case"])
 
-    def test_default_model_order(self):
-        """This test aims to verify that comparison models default to LSNO, SNO, FNO.
+    def test_configured_model_order(self):
+        """This test aims to verify that comparison keeps the configured model order.
 
         Test ID: CC01
-        Given: An experiment without a comparison section.
+        Given: A models object listing LSNO, SNO and FNO in that order.
         When: Load the comparison configuration.
         Expect: The model names are lsno, sno and fno in that order.
-        Why: The requested default order must be explicit in the resolved settings.
+        Why: Models must run in the order chosen in the configuration.
         """
         self.assertEqual(self.load()["comparison"]["models"], ["lsno", "sno", "fno"])
 
-    def test_default_folds_follow_selected_experiment_fold(self):
-        """This test aims to verify that the default comparison uses the selected fold.
+    def test_selected_fold_is_kept(self):
+        """This test aims to verify that the comparison uses the selected fold.
 
         Test ID: CC02
-        Given: An experiment selecting fold three and no comparison section.
+        Given: An experiment selecting fold three in data.folds.
         When: Load the comparison configuration.
         Expect: The selected comparison folds contain only fold three.
-        Why: A default comparison should use the experiment's explicit split.
+        Why: The comparison must use the experiment's explicit split.
         """
-        self.config["data"]["fold"] = 3
+        self.config["data"]["folds"] = [3]
         self.assertEqual(self.load()["comparison"]["folds"], [3])
 
-    def test_default_trajectory_count_is_five(self):
-        """This test aims to verify that the image count defaults to five trajectories per role.
+    def test_configured_trajectory_count_is_five(self):
+        """This test aims to verify that the image count is five trajectories per role.
 
         Test ID: CC03
-        Given: An experiment without a comparison section.
+        Given: An experiment specifying five trajectories per role.
         When: Load the comparison configuration.
         Expect: trajectories_per_role is five.
         Why: The requested train and validation inspection count must be explicit.
@@ -76,7 +85,7 @@ class ComparisonConfigTests(unittest.TestCase):
         Expect: The same two names appear in that order.
         Why: Users must control which models run and in what order.
         """
-        self.config["comparison"] = {"models": ["fno", "lsno"]}
+        self.config["models"] = {"fno": {}, "lsno": {}}
         self.assertEqual(self.load()["comparison"]["models"], ["fno", "lsno"])
 
     def test_user_can_select_folds(self):
@@ -88,7 +97,7 @@ class ComparisonConfigTests(unittest.TestCase):
         Expect: The selected folds are seven and two in that order.
         Why: The comparison must use the saved memberships selected by the user.
         """
-        self.config["comparison"] = {"folds": [7, 2]}
+        self.config["data"]["folds"] = [7, 2]
         self.assertEqual(self.load()["comparison"]["folds"], [7, 2])
 
     def test_user_can_choose_trajectory_count(self):
@@ -100,7 +109,7 @@ class ComparisonConfigTests(unittest.TestCase):
         Expect: trajectories_per_role is two.
         Why: Users should be able to control the number of inspection images.
         """
-        self.config["comparison"] = {"trajectories_per_role": 2}
+        self.config["visualization"]["trajectories_per_role"] = 2
         self.assertEqual(self.load()["comparison"]["trajectories_per_role"], 2)
 
     def test_model_parameters_are_kept_separately(self):
@@ -112,29 +121,81 @@ class ComparisonConfigTests(unittest.TestCase):
         Expect: Each override remains attached to its named model.
         Why: Architectures have different constructor settings.
         """
-        self.config["comparison"] = {
-            "model_parameters": {
-                "fno": {"hidden_channels": 8},
-                "lsno": {"core_width": 6},
-            }
+        self.config["models"] = {
+            "fno": {"hidden_channels": 8},
+            "lsno": {"core_width": 6},
+            "sno": {},
         }
         parameters = self.load()["comparison"]["model_parameters"]
         self.assertEqual(parameters["fno"], {"hidden_channels": 8})
         self.assertEqual(parameters["lsno"]["core_width"], 6)
         self.assertEqual(parameters["sno"], {})
 
-    def test_existing_model_settings_are_used(self):
-        """This test aims to verify that the comparison retains the experiment's model settings.
+    def test_explicit_architecture_settings_are_used(self):
+        """This test aims to verify that comparison retains explicit architecture settings.
 
         Test ID: CC16
-        Given: An LSNO experiment with grid size 128 and six explicit shear levels.
-        When: Load the comparison with no LSNO override.
-        Expect: The comparison's LSNO parameters include that grid and shear schedule.
-        Why: Selecting several models must not discard the existing model configuration.
+        Given: An LSNO model with core width six.
+        When: Load the campaign configuration.
+        Expect: The LSNO comparison parameters contain core width six.
+        Why: An explicit architecture choice should carry through to its comparison.
+        """
+        self.config["models"]["lsno"]["core_width"] = 6
+        parameters = self.load()["comparison"]["model_parameters"]["lsno"]
+        self.assertEqual(parameters["core_width"], 6)
+
+    def test_grid_is_derived_from_comparison_data(self):
+        """This test aims to verify that the comparison leaves grid selection to the data.
+
+        Test ID: CC29
+        Given: An LSNO model with no grid override.
+        When: Load a campaign configuration.
+        Expect: The LSNO comparison parameters do not contain grid_size.
+        Why: The runner must obtain the grid size from each selected case.
         """
         parameters = self.load()["comparison"]["model_parameters"]["lsno"]
-        self.assertEqual(parameters["grid_size"], 128)
-        self.assertEqual(parameters["shears"], [1, 1, 2, 2, 4, 4])
+        self.assertNotIn("grid_size", parameters)
+
+    def test_automatic_shears_are_resolved_per_case(self):
+        """This test aims to verify that comparison accepts an automatic shear schedule.
+
+        Test ID: CC30
+        Given: LSNO and SNO comparison settings with shears set to auto.
+        When: Load the comparison settings.
+        Expect: Both models receive the automatic schedule marker None.
+        Why: Each case must choose its schedule using its own training grid.
+        """
+        self.config["models"]["lsno"]["shears"] = "auto"
+        self.config["models"]["sno"]["shears"] = "auto"
+        parameters = self.load()["comparison"]["model_parameters"]
+        self.assertIsNone(parameters["lsno"]["shears"])
+        self.assertIsNone(parameters["sno"]["shears"])
+
+    def test_explicit_comparison_shears_are_preserved(self):
+        """This test aims to verify that comparison keeps a user-supplied shear schedule.
+
+        Test ID: CC31
+        Given: An LSNO comparison with shear schedule [1, 2].
+        When: Load the comparison settings.
+        Expect: The LSNO schedule is [1, 2].
+        Why: Users must be able to select directional scales explicitly.
+        """
+        self.config["models"]["lsno"]["shears"] = [1, 2]
+        parameters = self.load()["comparison"]["model_parameters"]["lsno"]
+        self.assertEqual(parameters["shears"], [1, 2])
+
+    def test_automatic_warp_smoothing_is_selected(self):
+        """This test aims to verify that automatic warp smoothing reaches the model.
+
+        Test ID: CC32
+        Given: LSNO settings with warp_sigma set to auto.
+        When: Load the campaign settings.
+        Expect: The resolved LSNO setting uses None for its automatic smoothing.
+        Why: The model must derive its default smoothing from the actual grid.
+        """
+        self.config["models"]["lsno"]["warp_sigma"] = "auto"
+        parameters = self.load()["comparison"]["model_parameters"]["lsno"]
+        self.assertIsNone(parameters["warp_sigma"])
 
     def test_unknown_model_parameter_is_rejected(self):
         """This test aims to verify that misspelled model constructor parameters are rejected.
@@ -145,40 +206,37 @@ class ComparisonConfigTests(unittest.TestCase):
         Expect: A TypeError identifies the FNO parameter section.
         Why: An architecture typo must not silently use a different model.
         """
-        self.config["comparison"] = {
-            "model_parameters": {"fno": {"hidden_channnels": 8}}
-        }
-        with self.assertRaisesRegex(TypeError, "comparison.model_parameters.fno"):
+        self.config["models"]["fno"] = {"hidden_channnels": 8}
+        with self.assertRaisesRegex(TypeError, "models.fno"):
             self.load()
 
-    def test_parameters_for_unselected_model_are_rejected(self):
-        """This test aims to verify that overrides belong to a selected model.
+    def test_model_parameters_must_be_an_object(self):
+        """This test aims to verify that model settings must be an object.
 
         Test ID: CC09
-        Given: A comparison selecting FNO with an LSNO parameter override.
+        Given: An FNO model whose settings are a list.
         When: Load the comparison configuration.
-        Expect: A ValueError identifies model_parameters.
-        Why: Unused settings must not silently give a false impression of the run.
+        Expect: A TypeError identifies models.fno.
+        Why: Each model must have an explicit parameter object.
         """
-        self.config["comparison"] = {
-            "models": ["fno"],
-            "model_parameters": {"lsno": {}},
-        }
-        with self.assertRaisesRegex(ValueError, "model_parameters"):
+        self.config["models"]["fno"] = []
+        with self.assertRaisesRegex(TypeError, "models.fno"):
             self.load()
 
     def test_duplicate_models_are_rejected(self):
         """This test aims to verify that the same model cannot be selected twice.
 
         Test ID: CC10
-        Given: A comparison model list containing fno twice.
+        Given: A models object containing fno twice.
         When: Load the comparison configuration.
-        Expect: A ValueError identifies duplicate models.
+        Expect: A ValueError identifies the duplicate JSON key.
         Why: Duplicate names would collide in comparison results and run directories.
         """
-        self.config["comparison"] = {"models": ["fno", "fno"]}
-        with self.assertRaisesRegex(ValueError, "models.*duplicates"):
-            self.load()
+        content = json.dumps(self.config)
+        content = content.replace(json.dumps(self.config["models"]), '{"fno": {}, "fno": {}}', 1)
+        self.path.write_text(content)
+        with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+            load_comparison(self.path)
 
     def test_unknown_model_is_rejected(self):
         """This test aims to verify that comparison model names must be supported.
@@ -186,11 +244,11 @@ class ComparisonConfigTests(unittest.TestCase):
         Test ID: CC11
         Given: A comparison containing the misspelled model name snn.
         When: Load the comparison configuration.
-        Expect: A ValueError identifies comparison.models.
+        Expect: A ValueError identifies models.
         Why: A misspelling must not silently select another architecture.
         """
-        self.config["comparison"] = {"models": ["snn"]}
-        with self.assertRaisesRegex(ValueError, "comparison.models"):
+        self.config["models"] = {"snn": {}}
+        with self.assertRaisesRegex(ValueError, "models"):
             self.load()
 
     def test_duplicate_folds_are_rejected(self):
@@ -202,7 +260,7 @@ class ComparisonConfigTests(unittest.TestCase):
         Expect: A ValueError identifies duplicate folds.
         Why: Each fold should produce one distinct set of model runs.
         """
-        self.config["comparison"] = {"folds": [1, 1]}
+        self.config["data"]["folds"] = [1, 1]
         with self.assertRaisesRegex(ValueError, "folds.*duplicates"):
             self.load()
 
@@ -215,8 +273,8 @@ class ComparisonConfigTests(unittest.TestCase):
         Expect: A ValueError identifies the out-of-range fold.
         Why: The runner must not use an undefined test membership.
         """
-        self.config["comparison"] = {"folds": [10]}
-        with self.assertRaisesRegex(ValueError, "comparison.folds.*exceeds"):
+        self.config["data"]["folds"] = [10]
+        with self.assertRaisesRegex(ValueError, "fold.*exceeds"):
             self.load()
 
     def test_invalid_trajectory_count_is_rejected(self):
@@ -230,24 +288,23 @@ class ComparisonConfigTests(unittest.TestCase):
         """
         for count in (0, -1, True, 1.5):
             with self.subTest(count=count):
-                self.config["comparison"] = {"trajectories_per_role": count}
+                self.config["visualization"]["trajectories_per_role"] = count
                 with self.assertRaisesRegex(
                     (TypeError, ValueError), "trajectories_per_role"
                 ):
                     self.load()
 
-    def test_single_run_loader_rejects_comparison_section(self):
-        """This test aims to verify that the single-run loader rejects comparison settings.
+    def test_single_run_loader_rejects_campaign(self):
+        """This test aims to verify that the single-run loader rejects campaign settings.
 
         Test ID: CC15
-        Given: An experiment file with a comparison section.
+        Given: A campaign configuration with a models section.
         When: Load it with the single-model experiment loader.
-        Expect: A ValueError identifies the comparison section.
-        Why: The current runner must not silently ignore the requested model sequence.
+        Expect: A ValueError identifies the models section.
+        Why: A worker must not silently ignore the requested model sequence.
         """
-        self.config["comparison"] = {"models": ["fno"]}
         self.path.write_text(json.dumps(self.config))
-        with self.assertRaisesRegex(ValueError, "comparison"):
+        with self.assertRaisesRegex(ValueError, "models"):
             load_experiment(self.path)
 
     def test_repeated_holdout_uses_repeat_count(self):
@@ -267,8 +324,8 @@ class ComparisonConfigTests(unittest.TestCase):
             "test_policy": "fixed",
             "seed": 43,
         }
-        self.config["comparison"] = {"folds": [2]}
-        with self.assertRaisesRegex(ValueError, "comparison.folds.*exceeds"):
+        self.config["data"]["folds"] = [2]
+        with self.assertRaisesRegex(ValueError, "fold.*exceeds"):
             self.load()
 
     def test_invalid_fold_type_is_rejected(self):
@@ -277,24 +334,24 @@ class ComparisonConfigTests(unittest.TestCase):
         Test ID: CC18
         Given: A fold list containing true.
         When: Load the comparison configuration.
-        Expect: A TypeError identifies comparison.folds.
+        Expect: A TypeError identifies data.folds.
         Why: A boolean must not silently select a numbered fold.
         """
-        self.config["comparison"] = {"folds": [True]}
-        with self.assertRaisesRegex(TypeError, "comparison.folds"):
+        self.config["data"]["folds"] = [True]
+        with self.assertRaisesRegex(TypeError, "data.folds"):
             self.load()
 
     def test_empty_models_are_rejected(self):
         """This test aims to verify that at least one model is selected.
 
         Test ID: CC19
-        Given: An empty model list.
+        Given: An empty models object.
         When: Load the comparison configuration.
-        Expect: A ValueError identifies comparison.models.
+        Expect: A ValueError identifies models.
         Why: A comparison without models cannot produce predictions.
         """
-        self.config["comparison"] = {"models": []}
-        with self.assertRaisesRegex(ValueError, "comparison.models"):
+        self.config["models"] = {}
+        with self.assertRaisesRegex(ValueError, "models"):
             self.load()
 
     def test_empty_folds_are_rejected(self):
@@ -303,11 +360,11 @@ class ComparisonConfigTests(unittest.TestCase):
         Test ID: CC20
         Given: An empty fold list.
         When: Load the comparison configuration.
-        Expect: A ValueError identifies comparison.folds.
+        Expect: A ValueError identifies data.folds.
         Why: A comparison needs a saved train, validation and test split.
         """
-        self.config["comparison"] = {"folds": []}
-        with self.assertRaisesRegex(ValueError, "comparison.folds"):
+        self.config["data"]["folds"] = []
+        with self.assertRaisesRegex(ValueError, "data.folds"):
             self.load()
 
     def test_root_derives_case_path_from_case_name(self):
@@ -366,6 +423,9 @@ class ComparisonConfigTests(unittest.TestCase):
         self.config["data"]["root"] = "results"
         del self.config["data"]["cases"][0]["path"]
         resolved = self.load()["experiment"]
+        resolved["model"] = {
+            "model": "lsno", "parameters": {"history": 10, "channels_per_frame": 1, "grid_size": 128}
+        }
         self.path.write_text(json.dumps(resolved))
         reloaded = load_experiment(self.path)
         self.assertEqual(reloaded["data"]["cases"][0]["path"],

@@ -1,19 +1,24 @@
 """Check end-to-end model comparisons and saved trajectory identities."""
 
 from copy import deepcopy
+from contextlib import nullcontext
 import json
+import csv
 from pathlib import Path
 import tempfile
 import unittest
+import sys
 from unittest.mock import patch
 
 import numpy as np
+from PIL import Image
 import torch
 
 from operatorbench import runner
 from operatorbench.experiment_config import load_comparison, load_experiment
+from operatorbench.visualization.rollout_plots import save_rollout_gif
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "unified_experiment.json"
+EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "all_experiments.json"
 
 
 def small_comparison(root):
@@ -21,18 +26,17 @@ def small_comparison(root):
     config = json.loads(EXAMPLE.read_text())
     config["data"]["workers"] = 1
     config["data"]["split"]["n_splits"] = 3
+    config["data"]["folds"] = [0]
     config["data"]["root"] = str(root / "campaign")
-    case = config["data"]["cases"][0]
-    del case["path"]
+    case = next(case for case in config["data"]["cases"] if case["name"] == "diffusion_isotropic")
+    case["name"] = "diffusion"
+    case["source"]["source_id"] = "diffusion"
+    config["data"]["cases"] = [case]
     case["source"]["n_records"] = 6
-    case["source"]["parameters"].update({"N": 8, "T": 4, "dt": 0.01})
+    case["source"]["parameters"].update({"N": 8, "T": 4, "dt": 0.01, "ic_max_mode": 2})
     config["rollout"] = {"history": 2, "frames": 4}
-    config["model"] = {
-        "model": "lsno",
-        "parameters": {
-            "history": 2,
-            "channels_per_frame": 1,
-            "grid_size": 8,
+    config["models"] = {
+        "lsno": {
             "shears": [],
             "core_width": 2,
             "core_layers": 1,
@@ -43,6 +47,8 @@ def small_comparison(root):
             "warp_sigma": 0.5,
             "warp_steps": 1,
         },
+        "sno": {"shears": [], "hidden_channels": 4, "n_layers": 1},
+        "fno": {"hidden_channels": 4, "n_modes": [4, 4], "n_layers": 1},
     }
     config["pretraining"] = {"enabled": False, "epochs": 1, "learning_rate": 0.001}
     config["training"].update({"epochs": 1, "batch_size": 1, "scheduler_step": 1})
@@ -53,13 +59,7 @@ def small_comparison(root):
         "workers": 0,
     }
     config["run"]["name"] = "comparison-test"
-    config["comparison"] = {
-        "trajectories_per_role": 1,
-        "model_parameters": {
-            "sno": {"shears": [], "hidden_channels": 4, "n_layers": 1},
-            "fno": {"hidden_channels": 4, "n_modes": [4, 4], "n_layers": 1},
-        },
-    }
+    config["visualization"]["trajectories_per_role"] = 1
     return config
 
 
@@ -92,13 +92,12 @@ class ComparisonRunnerTests(unittest.TestCase):
         Why: The all-case entry point must connect case selection to real training and plotting.
         """
         config = small_comparison(self.root / "all-cases")
-        del config["run"]["case"]
+        config["run"].pop("case", None)
         second = deepcopy(config["data"]["cases"][0])
         second["name"] = "second"
         second["source"]["source_id"] = "second-source"
         config["data"]["cases"].append(second)
-        config["comparison"]["models"] = ["fno"]
-        del config["comparison"]["model_parameters"]["sno"]
+        config["models"] = {"fno": config["models"]["fno"]}
         path = self.root / "all-cases.json"
         path.write_text(json.dumps(config))
         outputs = runner.run_all_comparisons(path)
@@ -127,6 +126,111 @@ class ComparisonRunnerTests(unittest.TestCase):
                         / "trajectory-000-channel-000.png"
                     )
                     self.assertTrue(path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+
+    def test_each_model_saves_a_loss_plot(self):
+        """This test aims to verify that each completed model saves its loss curves.
+
+        Test ID: CR17
+        Given: Three models with training and validation epoch metrics.
+        When: Finish the comparison.
+        Expect: Each run contains a PNG at plots/loss.png.
+        Why: The learning curves must be available for each trained model.
+        """
+        for model in ("lsno", "sno", "fno"):
+            with self.subTest(model=model):
+                self.assertTrue((self.run_path(model) / "plots/loss.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+
+    def test_each_model_saves_train_and_validation_gifs(self):
+        """This test aims to verify that each model saves animated forecasts.
+
+        Test ID: CR25
+        Given: Each model forecasts two frames for one train and validation record.
+        When: Finish the comparison.
+        Expect: Each selected record has a two-frame GIF.
+        Why: Both the training and validation predictions must be inspectable over time.
+        """
+        for model in ("lsno", "sno", "fno"):
+            for role in ("train", "val"):
+                path = self.run_path(model) / "plots" / "predictions" / role / "trajectory-000-channel-000.gif"
+                with self.subTest(model=model, role=role), Image.open(path) as animation:
+                    self.assertEqual(animation.n_frames, 2)
+
+    def test_saved_comparison_discovers_completed_models(self):
+        """This test aims to verify that saved comparisons include each completed model.
+
+        Test ID: CR26
+        Given: Completed LSNO, SNO and FNO runs for the same problem and fold.
+        When: Compare saved models on CPU.
+        Expect: One comparison contains all three best checkpoints and a test image.
+        Why: Already trained models must be comparable without repeating training.
+        """
+        with patch.object(runner, "_launch", side_effect=AssertionError("unexpected training")):
+            outputs = runner.plot_saved_comparisons(self.preparation)
+        self.assertEqual(len(outputs), 1)
+        metadata = json.loads((outputs[0] / "comparison.json").read_text())
+        self.assertEqual(set(metadata["checkpoints"]), {self.run_path(name).name for name in ("lsno", "sno", "fno")})
+        self.assertTrue(all(Path(value).name.startswith("best-epoch=") for value in metadata["checkpoints"].values()))
+        self.assertTrue((outputs[0] / "channel-000.png").is_file())
+
+    def test_saved_run_plots_without_training(self):
+        """This test aims to verify that plot_saved_run plots a saved model without training.
+
+        Test ID: CR18
+        Given: A completed LSNO run with metrics and its validation-selected checkpoint.
+        When: Regenerate its plots on CPU.
+        Expect: The loss and trajectory PNGs exist and no worker is launched.
+        Why: Existing training results must be inspectable without repeating training.
+        """
+        directory = self.run_path("lsno")
+        with patch.object(runner, "_launch", side_effect=AssertionError("unexpected training")):
+            result = runner.plot_saved_run(directory, trajectories_per_role=1)
+        self.assertEqual(result, directory / "plots")
+        self.assertTrue((result / "loss.png").is_file())
+        self.assertTrue((result / "predictions/val/trajectory-000-channel-000.png").is_file())
+
+    def test_inspection_images_include_prediction_errors(self):
+        """This test aims to verify that inspection images request signed error panels.
+
+        Test ID: CR19
+        Given: A saved LSNO checkpoint and one train and validation trajectory.
+        When: Generate the inspection figures.
+        Expect: Each plot includes model prediction minus numerical solution.
+        Why: Field errors must be visible alongside the numerical and predicted fields.
+        """
+        directory = self.run_path("lsno")
+        settings = load_experiment(directory / "config.json")
+        case = runner._load_case(settings)
+        with patch.object(runner, "plot_rollout_comparison", wraps=runner.plot_rollout_comparison) as plot:
+            runner._inspection_images(settings, case, directory, 1, device="cpu")
+        self.assertEqual(plot.call_count, 2)
+        self.assertTrue(all(call.kwargs["show_error"] for call in plot.call_args_list))
+
+    def test_saved_model_comparison_includes_signed_error_panels(self):
+        """This test aims to verify that saved model comparisons show signed errors.
+
+        Test ID: CR33
+        Given: Completed models evaluated on the same test trajectory.
+        When: Generate the saved comparison figure.
+        Expect: Each model's error panel contains prediction minus numerical data.
+        Why: Model comparisons should reveal both the magnitude and sign of errors.
+        """
+        actual_plot = runner.plot_rollout_comparison
+        checked = []
+
+        def check_plot(reference, predictions, **kwargs):
+            figure, axes = actual_plot(reference, predictions, **kwargs)
+            self.assertTrue(kwargs["show_error"])
+            for row, prediction in enumerate(predictions.values(), start=1):
+                np.testing.assert_allclose(
+                    axes[row, 1].images[0].get_array(),
+                    prediction[0].astype(np.float64) - reference[0].astype(np.float64),
+                )
+            checked.append(True)
+            return figure, axes
+
+        with patch.object(runner, "plot_rollout_comparison", side_effect=check_plot):
+            runner.plot_saved_comparisons(self.preparation)
+        self.assertTrue(checked)
 
     def test_comparison_uses_each_models_best_validation_checkpoint(self):
         """This test aims to verify that the final image uses each model's best validation checkpoint.
@@ -167,7 +271,7 @@ class ComparisonRunnerTests(unittest.TestCase):
             val = inspection["records"]["val"][0]
             self.assertNotEqual(test_record["group_id"], train["group_id"])
             self.assertNotEqual(test_record["group_id"], val["group_id"])
-        settings = load_comparison(self.path)["experiment"]
+        settings = runner._select_case(load_comparison(self.path)["experiment"], 0)
         case = runner._comparison_case(settings, 0, 1)
         self.assertEqual(test_record["record_id"], case.test.record_ids[0])
 
@@ -256,6 +360,33 @@ class ComparisonRunnerTests(unittest.TestCase):
                 runner.run_comparison(self.path, 0, resume=True), self.output
             )
 
+    def test_resume_accepts_equivalent_older_plan_without_retraining(self):
+        """This test aims to verify that resume accepts an equivalent older plan.
+
+        Test ID: CR16
+        Given: Completed model checkpoints and a saved plan with the earlier model section.
+        When: Resume the unchanged campaign with the new configuration layout.
+        Expect: The existing checkpoints are reused without starting training.
+        Why: Reorganizing settings should not discard completed work.
+        """
+        plan_path = self.output / "plan.json"
+        original = plan_path.read_text()
+        try:
+            saved = json.loads(original)
+            run_settings = json.loads((self.run_path("lsno") / "config.json").read_text())
+            saved["configuration"]["experiment"]["model"] = run_settings["model"]
+            old_parameters = deepcopy(run_settings["model"]["parameters"])
+            for name in ("channels_per_frame", "grid_size", "train_grid_size"):
+                old_parameters[name] = None
+            saved["configuration"]["comparison"]["model_parameters"]["lsno"] = old_parameters
+            plan_path.write_text(json.dumps(saved))
+            with patch.object(
+                runner, "run_experiment", side_effect=AssertionError("unexpected training")
+            ), patch.object(runner, "_inspection_images"), patch.object(runner, "_comparison_images"):
+                self.assertEqual(runner.run_comparison(self.path, 0, resume=True), self.output)
+        finally:
+            plan_path.write_text(original)
+
     def test_resume_rejects_changed_comparison_plan(self):
         """This test aims to verify that resume rejects changes to the comparison plan.
 
@@ -266,7 +397,7 @@ class ComparisonRunnerTests(unittest.TestCase):
         Why: Saved outputs must not be silently mixed with a different request.
         """
         config = small_comparison(self.root)
-        config["comparison"]["trajectories_per_role"] = 2
+        config["visualization"]["trajectories_per_role"] = 2
         changed = self.root / "changed.json"
         changed.write_text(json.dumps(config))
         with self.assertRaisesRegex(ValueError, "comparison settings.*saved plan"):
@@ -286,7 +417,7 @@ class ComparisonRunnerTests(unittest.TestCase):
         config["data"]["root"] = str(self.root / "five-fold-data")
         config["data"]["split"]["n_splits"] = 5
         config["data"]["cases"][0]["source"]["n_records"] = 10
-        config["comparison"]["folds"] = [0, 1, 2, 3, 4]
+        config["data"]["folds"] = [0, 1, 2, 3, 4]
         path = self.root / "five-folds.json"
         path.write_text(json.dumps(config))
         trained, compared = [], []
@@ -300,7 +431,7 @@ class ComparisonRunnerTests(unittest.TestCase):
 
         with patch.object(runner, "_comparison_run", side_effect=train), patch.object(
             runner, "_inspection_images"
-        ), patch.object(runner, "_comparison_images", side_effect=compare):
+        ), patch.object(runner, "_loss_plot"), patch.object(runner, "_comparison_images", side_effect=compare):
             runner.run_comparison(path, 0)
         expected = [
             (fold, model) for fold in range(5) for model in ("lsno", "sno", "fno")
@@ -308,6 +439,46 @@ class ComparisonRunnerTests(unittest.TestCase):
         self.assertEqual(trained, expected)
         self.assertEqual([value[0] for value in compared], [0, 1, 2, 3, 4])
         self.assertTrue(all(value[2] == ["lsno", "sno", "fno"] for value in compared))
+
+    def test_each_fold_is_compared_after_all_its_models_finish(self):
+        """This test aims to verify that each fold is compared after its models finish.
+
+        Test ID: CR34
+        Given: Two folds and the configured LSNO, SNO and FNO models.
+        When: Run the case with training and rendering recorded as events.
+        Expect: Each fold trains all three models, then saves its own comparison,
+            before the next fold starts.
+        Why: A fold's comparison must include every configured model and use its
+            own test trajectory.
+        """
+        config = small_comparison(self.root)
+        config["run"]["name"] = "comparison-order"
+        config["data"]["root"] = str(self.root / "comparison-order-data")
+        config["data"]["folds"] = [0, 1]
+        path = self.root / "comparison-order.json"
+        path.write_text(json.dumps(config))
+        events = []
+
+        def train(settings, case_index, **kwargs):
+            events.append(("train", settings["data"]["fold"], settings["model"]["model"]))
+            return self.root / "unused"
+
+        def compare(case, models, output):
+            events.append(("compare", case.fold, output.name))
+
+        with patch.object(runner, "_comparison_run", side_effect=train), patch.object(
+            runner, "_inspection_images"
+        ), patch.object(runner, "_loss_plot"), patch.object(
+            runner, "_comparison_images", side_effect=compare
+        ):
+            runner.run_comparison(path, 0)
+
+        self.assertEqual(events, [
+            ("train", 0, "lsno"), ("train", 0, "sno"), ("train", 0, "fno"),
+            ("compare", 0, "fold-0"),
+            ("train", 1, "lsno"), ("train", 1, "sno"), ("train", 1, "fno"),
+            ("compare", 1, "fold-1"),
+        ])
 
     def test_selected_folds_use_their_own_test_groups(self):
         """This test aims to verify that distinct cyclic folds select distinct test groups.
@@ -318,7 +489,7 @@ class ComparisonRunnerTests(unittest.TestCase):
         Expect: Their selected first test groups are different.
         Why: The comparison for each fold must use that fold's own test membership.
         """
-        settings = load_comparison(self.path)["experiment"]
+        settings = runner._select_case(load_comparison(self.path)["experiment"], 0)
         first = runner._comparison_case(settings, 0, 1)
         second = runner._comparison_case(settings, 1, 1)
         self.assertNotEqual(first.test.group_ids[0], second.test.group_ids[0])
@@ -334,7 +505,7 @@ class ComparisonRunnerTests(unittest.TestCase):
         """
         config = small_comparison(self.root)
         config["run"]["name"] = "too-many"
-        config["comparison"]["trajectories_per_role"] = 3
+        config["visualization"]["trajectories_per_role"] = 3
         path = self.root / "too-many.json"
         path.write_text(json.dumps(config))
         with patch.object(runner, "_comparison_run") as train:
@@ -376,13 +547,272 @@ class ComparisonRunnerTests(unittest.TestCase):
         """
         config = small_comparison(self.root)
         config["run"]["name"] = "invalid-model"
-        config["comparison"]["model_parameters"]["fno"]["in_channels"] = 1
+        config["models"]["fno"]["in_channels"] = 1
         path = self.root / "invalid-model.json"
         path.write_text(json.dumps(config))
         with patch.object(runner, "_comparison_run") as train:
             with self.assertRaisesRegex(ValueError, "input channels"):
                 runner.run_comparison(path, 0)
         train.assert_not_called()
+
+
+class LossSeriesTests(unittest.TestCase):
+    def test_plot_saved_run_rejects_an_alias_to_another_fold(self):
+        """This test aims to verify that saved-run plotting rejects an alias to another fold.
+
+        Test ID: CR32
+        Given: A fold-zero run path links to a fold-one run in the same problem.
+        When: Request saved-run plots through the alias.
+        Expect: ValueError occurs before loading any data or checkpoint.
+        Why: Plotting must not silently use the linked fold's saved model.
+        """
+        with tempfile.TemporaryDirectory() as temporary:
+            preparation = Path(temporary) / "problem"
+            other = preparation / "runs" / "fold-1"
+            other.mkdir(parents=True)
+            alias = preparation / "runs" / "fold-0"
+            alias.symlink_to(other)
+            settings = {
+                "data": {"cases": [{"name": "problem", "path": str(preparation)}]},
+                "run": {"case": "problem", "name": "fold-1"},
+            }
+            with patch.object(runner, "load_experiment", return_value=settings), patch.object(
+                runner, "_load_case"
+            ) as load:
+                with self.assertRaisesRegex(ValueError, "run directory must match"):
+                    runner.plot_saved_run(alias, trajectories_per_role=1)
+            load.assert_not_called()
+
+    def test_saved_comparisons_reject_run_link_to_another_problem(self):
+        """This test aims to verify that saved comparisons reject an unrelated linked run.
+
+        Test ID: CR31
+        Given: Problem A's runs directory links to a completed run for problem B.
+        When: Discover saved models for problem A.
+        Expect: A ValueError identifies the mismatched problem directory.
+        Why: The comparison must not load another problem's trained model.
+        """
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            problem_a = root / "a"
+            problem_b = root / "b"
+            other = problem_b / "runs" / "trained"
+            other.mkdir(parents=True)
+            (other / "run.json").write_text('{"status": "completed"}')
+            (problem_a / "runs").mkdir(parents=True)
+            (problem_a / "runs" / "linked").symlink_to(other)
+            settings = {
+                "data": {"cases": [{"name": "b", "path": str(problem_b)}]},
+                "run": {"case": "b", "name": "trained"},
+            }
+            with patch.object(runner, "load_experiment", return_value=settings):
+                with self.assertRaisesRegex(ValueError, "run data path does not match"):
+                    runner.plot_saved_comparisons(problem_a)
+
+    def test_failed_gif_save_preserves_existing_file(self):
+        """This test aims to verify that a failed GIF render preserves the saved animation.
+
+        Test ID: CR30
+        Given: An existing GIF and a writer that fails on its first frame.
+        When: Save a replacement animation.
+        Expect: The error propagates and the original file remains unchanged.
+        Why: An interrupted render must not replace a usable previous result.
+        """
+        class Writer:
+            def __init__(self, fps):
+                pass
+            def saving(self, figure, path, dpi):
+                return nullcontext()
+            def grab_frame(self):
+                raise RuntimeError("render failed")
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "forecast.gif"
+            path.write_bytes(b"previous")
+            with patch("matplotlib.animation.PillowWriter", Writer):
+                with self.assertRaisesRegex(RuntimeError, "render failed"):
+                    save_rollout_gif(np.zeros((1, 2, 2)), np.ones((1, 2, 2)), path, first_frame=10, model_name="LSNO")
+            self.assertEqual(path.read_bytes(), b"previous")
+
+    def test_saved_comparisons_separate_folds_and_histories(self):
+        """This test aims to verify that saved comparisons group compatible forecasts.
+
+        Test ID: CR28
+        Given: Completed runs from two folds and two history lengths, and one active run.
+        When: Compare the saved models.
+        Expect: Each fold and history has its own image, and the active run is omitted.
+        Why: Models must share a test trajectory and forecast origin in a comparison.
+        """
+        with tempfile.TemporaryDirectory() as temporary:
+            preparation = Path(temporary) / "problem"
+            settings_by_name = {}
+            for name, fold, history, status in (
+                ("a", 0, 10, "completed"), ("b", 0, 10, "completed"),
+                ("c", 1, 10, "completed"), ("d", 0, 5, "completed"),
+                ("active", 0, 10, "running"),
+            ):
+                directory = preparation / "runs" / name
+                directory.mkdir(parents=True)
+                (directory / "run.json").write_text(json.dumps({"status": status}))
+                settings_by_name[name] = {
+                    "data": {"fold": fold, "cases": [{"name": "problem", "path": str(preparation)}]},
+                    "run": {"case": "problem", "name": name, "test_checkpoint": "last"},
+                    "rollout": {"history": history, "frames": 50},
+                    "model": {"model": "lsno"},
+                }
+            groups = []
+            def compare(case, models, output, *, device):
+                groups.append((output.name, set(models)))
+            with patch.object(runner, "load_experiment", side_effect=lambda path: settings_by_name[path.parent.name]), patch.object(
+                runner, "verify_run"
+            ), patch.object(runner, "_load_case", return_value=object()), patch.object(
+                runner, "_checkpoint", return_value=Path("best.ckpt")
+            ), patch.object(runner, "_comparison_images", side_effect=compare):
+                runner.plot_saved_comparisons(preparation)
+        self.assertEqual(groups, [
+            ("fold-0-history-5-frames-50", {"d"}),
+            ("fold-0-history-10-frames-50", {"a", "b"}),
+            ("fold-1-history-10-frames-50", {"c"}),
+        ])
+
+    def test_plot_comparison_command_uses_problem_directory(self):
+        """This test aims to verify that the comparison command uses the selected problem.
+
+        Test ID: CR29
+        Given: A problem directory and the CPU plotting option.
+        When: Run the saved comparison entry point.
+        Expect: plot_saved_comparisons receives that directory and device.
+        Why: The command must compare the requested problem without launching training.
+        """
+        arguments = ["operatorbench", "--plot-comparison", "/tmp/problem", "--plot-device", "cpu"]
+        with patch.object(sys, "argv", arguments), patch.object(runner, "plot_saved_comparisons", return_value=[]) as plot:
+            runner.main()
+        plot.assert_called_once_with(Path("/tmp/problem"), device="cpu")
+
+    def test_gif_animates_prediction_and_signed_error(self):
+        """This test aims to verify that GIF frames use matching predictions and errors.
+
+        Test ID: CR27
+        Given: Two numerical frames and different predictions at both times.
+        When: Render the forecast GIF.
+        Expect: Each frame contains the numerical field, prediction and prediction minus numerical field.
+        Why: The animation must show the actual forecast and error at every time.
+        """
+        reference = np.array([[[1., 2.]], [[3., 4.]]])
+        prediction = np.array([[[2., 4.]], [[1., 7.]]])
+        captured = []
+        class Writer:
+            def __init__(self, fps):
+                self.figure = None
+            def saving(self, figure, path, dpi):
+                self.figure = figure
+                return nullcontext()
+            def grab_frame(self):
+                captured.append([np.array(axis.images[0].get_array()) for axis in self.figure.axes])
+        with tempfile.TemporaryDirectory() as temporary, patch("matplotlib.animation.PillowWriter", Writer):
+            save_rollout_gif(reference, prediction, Path(temporary) / "forecast.gif", first_frame=10, model_name="LSNO")
+        self.assertEqual(len(captured), 2)
+        for step, panels in enumerate(captured):
+            np.testing.assert_array_equal(panels[0], reference[step])
+            np.testing.assert_array_equal(panels[1], prediction[step])
+            np.testing.assert_array_equal(panels[2], prediction[step] - reference[step])
+
+    def test_plot_saved_run_checks_preparation_before_loading_data(self):
+        """This test aims to verify that plot_saved_run checks saved data before loading.
+
+        Test ID: CR24
+        Given: A run whose saved preparation cannot be verified.
+        When: Request its saved plots.
+        Expect: The verification error propagates and no data are loaded or generated.
+        Why: A plotting command must never silently recreate a missing dataset.
+        """
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch.object(runner, "load_experiment", return_value={}), patch.object(
+                runner, "_check_run_directory"
+            ), patch.object(
+                runner, "verify_run", side_effect=FileNotFoundError("missing preparation")
+            ), patch.object(runner, "_load_case") as load:
+                with self.assertRaisesRegex(FileNotFoundError, "missing preparation"):
+                    runner.plot_saved_run(temporary, trajectories_per_role=1)
+        load.assert_not_called()
+
+    def test_plot_saved_run_rejects_a_locked_run(self):
+        """This test aims to verify that plot_saved_run does not modify an active run's plots.
+
+        Test ID: CR22
+        Given: A model run whose coordinator holds the run lock.
+        When: Request plots for that run.
+        Expect: A RuntimeError reports that another coordinator is using the run.
+        Why: Plotting and training must not publish conflicting images and provenance.
+        """
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            with runner._run_lock(directory):
+                with self.assertRaisesRegex(RuntimeError, "another coordinator"):
+                    runner.plot_saved_run(directory, trajectories_per_role=1)
+
+    def test_plot_command_uses_requested_run_and_device(self):
+        """This test aims to verify that the plot command passes its options to plot_saved_run.
+
+        Test ID: CR23
+        Given: A saved run path, a trajectory count of two and the CPU device.
+        When: Run the plotting entry point.
+        Expect: plot_saved_run receives the path, count and device.
+        Why: Plot-only jobs must use the selected checkpoint directory and resource settings.
+        """
+        arguments = ["operatorbench", "--plot-run", "/tmp/run", "--trajectories-per-role", "2", "--plot-device", "cpu"]
+        with patch.object(sys, "argv", arguments), patch.object(runner, "plot_saved_run") as plot:
+            runner.main()
+        plot.assert_called_once_with(Path("/tmp/run"), trajectories_per_role=2, device="cpu")
+
+    def test_resumed_epoch_replaces_previous_metrics(self):
+        """This test aims to verify that resumed epoch metrics replace older values.
+
+        Test ID: CR20
+        Given: An initial log for epochs zero and one and a resumed log for epoch one.
+        When: Read the saved metric series.
+        Expect: Epoch zero stays and epoch one uses the resumed values.
+        Why: A restarted epoch must not appear twice or show stale measurements.
+        """
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            columns = ("epoch", "train/task_per_step", "val/task_per_step", "val/relative_l2_full")
+            for version, rows in (
+                (0, [(0, 4, 5, 6), (1, 3, 4, 5)]),
+                (1, [(1, 2, 3, 4)]),
+            ):
+                path = directory / "metrics" / f"version_{version}" / "metrics.csv"
+                path.parent.mkdir(parents=True)
+                with path.open("w", newline="") as file:
+                    writer = csv.writer(file)
+                    writer.writerow(columns)
+                    writer.writerows(rows)
+            series = runner._loss_series(directory)
+        self.assertEqual(series["train/task_per_step"], {0: 4.0, 1: 2.0})
+
+    def test_plots_are_created_before_test_evaluation(self):
+        """This test aims to verify that training plots are saved before test evaluation.
+
+        Test ID: CR21
+        Given: A completed training stage and a request for one inspection trajectory.
+        When: Execute the remaining model-run stages.
+        Expect: The loss and inspection plots are requested before the test worker.
+        Why: Readers need the training results even if the later test stage fails.
+        """
+        events = []
+        def launch(directory, stage, **kwargs):
+            events.append(stage)
+            if stage == "test":
+                kwargs["output"].write_text('{"metrics": {}}')
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            settings = {"pretraining": {"enabled": False}}
+            with patch.object(runner, "_launch", side_effect=launch), patch.object(
+                runner, "_loss_plot", side_effect=lambda *args: events.append("loss")
+            ), patch.object(runner, "_load_case", return_value=object()), patch.object(
+                runner, "_inspection_images", side_effect=lambda *args: events.append("images")
+            ), patch.object(runner, "_checkpoint", return_value=directory / "best.ckpt"):
+                runner._execute(settings, directory, resume=False, inspection_count=1)
+        self.assertEqual(events, ["fit", "loss", "images", "test"])
 
 
 if __name__ == "__main__":

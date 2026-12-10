@@ -105,18 +105,26 @@ class WindowTests(unittest.TestCase):
         Expect: The dataset has 80 windows and its first pair matches the saved training trajectory.
         Why: Real generated data must enter pretraining without replacing its split or frame order.
         """
-        example = Path(__file__).resolve().parents[1] / "examples" / "experiment.json"
+        example = Path(__file__).resolve().parents[1] / "examples" / "all_experiments.json"
         config = json.loads(example.read_text(encoding="utf-8"))
+        case_config = next(
+            case for case in config["data"]["cases"]
+            if case["name"] == "diffusion_isotropic"
+        )
+        config["data"].pop("root")
+        config["data"]["cases"] = [case_config]
         config["data"]["workers"] = 1
         config["data"]["split"]["n_splits"] = 3
         source = config["data"]["cases"][0]["source"]
         source["n_records"] = 6
         source["parameters"]["N"] = 8
+        source["parameters"]["ic_max_mode"] = 3
+        config = {"data": config["data"], "rollout": config["rollout"]}
         with tempfile.TemporaryDirectory() as directory:
             config["data"]["cases"][0]["path"] = "data"
             path = Path(directory) / "experiment.json"
             path.write_text(json.dumps(config), encoding="utf-8")
-            case = load_case(path, "diffusion")
+            case = load_case(path, "diffusion_isotropic")
             dataset = data_module(case).loader.dataset
             context, target = dataset[0]
         self.assertEqual(len(dataset), 80)

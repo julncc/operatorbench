@@ -341,61 +341,96 @@ def _comparison(value, experiment):
     )
     models = settings["models"]
     if not isinstance(models, list) or not models:
-        raise ValueError("comparison.models must be a nonempty list")
+        raise ValueError("models must be a nonempty object")
     if any(not isinstance(name, str) or name not in _MODELS for name in models):
-        raise ValueError("comparison.models must contain lsno, sno or fno")
+        raise ValueError("models must contain lsno, sno or fno")
     if len(set(models)) != len(models):
-        raise ValueError("comparison.models must not contain duplicates")
+        raise ValueError("models must not contain duplicates")
 
-    parameters = settings["model_parameters"]
+    parameters = deepcopy(settings["model_parameters"])
+    settings["model_parameters"] = parameters
     if not isinstance(parameters, dict):
-        raise TypeError("comparison.model_parameters must be an object")
+        raise TypeError("models must be an object")
     if parameters.keys() - set(models):
-        raise ValueError("comparison.model_parameters must name selected models")
+        raise ValueError("model settings must name selected models")
     for name in models:
         values = parameters.get(name, {})
         if not isinstance(values, dict):
-            raise TypeError(f"comparison.model_parameters.{name} must be an object")
-        if name == experiment["model"]["model"]:
-            values = {**experiment["model"]["parameters"], **values}
+            raise TypeError(f"models.{name} must be an object")
+        if name in ("lsno", "sno") and values.get("shears") == "auto":
+            values["shears"] = None
+        if name == "lsno" and values.get("warp_sigma") == "auto":
+            values["warp_sigma"] = None
         parameters[name] = values
         try:
             signature(_MODELS[name].__init__).bind_partial(None, **values)
         except TypeError as error:
-            raise TypeError(f"comparison.model_parameters.{name}: {error}") from error
+            raise TypeError(f"models.{name}: {error}") from error
 
     folds = settings["folds"]
     if not isinstance(folds, list) or not folds:
-        raise ValueError("comparison.folds must be a nonempty list")
+        raise ValueError("data.folds must be a nonempty list")
     split = _split_config(data["split"])
     count = split.n_splits if isinstance(split, GroupKFoldConfig) else split.n_repeats
     for fold in folds:
-        _integer(fold, "comparison.folds entry", 0)
+        _integer(fold, "data.folds entry", 0)
         if fold >= count:
-            raise ValueError("comparison.folds entry exceeds configured fold count")
+            raise ValueError("data.folds entry exceeds configured fold count")
     if len(set(folds)) != len(folds):
-        raise ValueError("comparison.folds must not contain duplicates")
-    _integer(settings["trajectories_per_role"], "comparison.trajectories_per_role", 1)
+        raise ValueError("data.folds must not contain duplicates")
+    _integer(settings["trajectories_per_role"], "visualization.trajectories_per_role", 1)
     return settings
 
 
 def load_comparison(path):
-    """Resolve a comparison request without training models or generating data.
+    """Resolve an ordered model campaign and its selected data folds.
 
-    The optional comparison section chooses ordered models, model constructor
-    overrides, folds and the number of train and validation trajectories to
-    plot. Defaults are LSNO, SNO, FNO; the experiment's selected fold; and five
-    trajectories per role. The experiment's model settings are the starting
-    settings for that named model; its comparison overrides take precedence.
-    Other models use their constructor defaults and comparison overrides.
-    Required inputs absent from those settings are supplied from the selected
-    data when a model is constructed. Constructors validate values at that
-    time. The single-model runner does not yet execute comparison requests.
+    Each key in models selects a model, in order; its value supplies constructor
+    settings. data.folds selects the folds. The runner derives channel counts and
+    grids from each case and saves resolved model settings with each run.
+    visualization.trajectories_per_role controls the train and validation plots.
     """
     path = Path(path).resolve()
     config = _read_config(path)
-    if not isinstance(config, dict):
-        raise TypeError("experiment must be an object")
-    comparison = config.pop("comparison", {})
-    experiment = _experiment(config, path)
-    return {"experiment": experiment, "comparison": _comparison(comparison, experiment)}
+    _keys(
+        config,
+        ("data", "rollout", "models", "training", "pretraining", "execution", "run", "visualization"),
+        "experiment",
+    )
+    config = deepcopy(config)
+    models = config.pop("models")
+    if not isinstance(models, dict) or not models:
+        raise ValueError("models must be a nonempty object")
+    visualization = config.pop("visualization")
+    _keys(visualization, ("trajectories_per_role",), "visualization")
+    data = config["data"]
+    if not isinstance(data, dict):
+        raise TypeError("data must be an object")
+    folds = data.pop("folds", None)
+    if not isinstance(folds, list) or not folds:
+        raise ValueError("data.folds must be a nonempty list")
+    for fold in folds:
+        _integer(fold, "data.folds entry", 0)
+    if len(set(folds)) != len(folds):
+        raise ValueError("data.folds must not contain duplicates")
+    if "fold" in data:
+        raise ValueError("data.fold cannot be combined with data.folds")
+    data["fold"] = folds[0]
+    config["run"] = _run(config["run"])
+    _data(data, path.parent, config["run"]["case"])
+    _rollout(config["rollout"])
+    config["training"] = _training(config["training"])
+    config["pretraining"] = _pretraining(
+        config["pretraining"], "lsno", config["training"]["epochs"]
+    )
+    config["execution"] = _execution(config["execution"])
+    comparison = {
+        "models": list(models),
+        "model_parameters": models,
+        "folds": folds,
+        "trajectories_per_role": visualization["trajectories_per_role"],
+    }
+    return {
+        "experiment": config,
+        "comparison": _comparison(comparison, config),
+    }

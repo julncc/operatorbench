@@ -13,7 +13,7 @@ from operatorbench.experiment_config import load_experiment
 from operatorbench.model_config import load_model
 from operatorbench.models import LSNO
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "unified_experiment.json"
+EXAMPLE = Path(__file__).resolve().parent / "fixtures" / "single_experiment.json"
 
 
 class ExperimentConfigTests(unittest.TestCase):

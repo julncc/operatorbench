@@ -12,6 +12,100 @@ Relative-error, shared-spectrum and shearlet comparisons also use the local
 test and why it matters. The two-worker training checks also need local
 networking; they are skipped if it is unavailable.
 
+## Fold comparison order — 10 December 2026
+
+Four focused checks and three subtests passed on CPU. They verify that each
+fold's comparison follows all configured model runs, uses the fold's saved
+test group and each model's best validation checkpoint, and shows signed errors.
+The ordering check records calls; the other checks use small trained models.
+
+## Visualization refactor — 10 December 2026
+
+The rollout, metric-plot and comparison-runner checks passed 49 tests and 35
+subtests on CPU. They include saved-run plotting, signed errors in each model's
+comparison row, animated prediction and error values, and loss-curve metrics.
+The visualization tests passed separately with an additional check that GIF
+errors cannot overflow silently: 17 tests and 12 subtests. These small CPU runs
+do not check an existing server job or multi-GPU execution.
+
+## Saved model plots — 10 December 2026
+
+The comparison runner checks passed 30 tests and 23 subtests on CPU. They
+include real small-model training, loss plots, train and validation GIFs and
+error panels, saved-model comparisons, plotting without retraining, run locking
+and resumed metrics. GIF checks verify the displayed numerical fields,
+predictions and signed errors at every selected step.
+The single-run checks passed 34 tests and two subtests; two distributed-worker
+checks were deselected because local network sockets are blocked in the sandbox.
+These checks do not verify eight-GPU training or an active server job.
+
+## Checkpoint scope — 10 December 2026
+
+Twelve focused checkpoint checks cover fresh training, resume with or without
+the selected run's checkpoint, separate pretraining, and checkpoint links to
+other runs. Plotting checks also reject linked runs from another problem or
+fold. Three small CPU runs cover fresh FNO training, LSNO pretraining and joint
+training, and resume after interrupted evaluation. These checks validate paths
+and links; they cannot identify a checkpoint copied into the correct directory
+or reproduce the reported server run without its files.
+
+## Campaign configuration and resume — 10 December 2026
+
+The configuration and all-experiment tests passed 57 tests and 110 subtests.
+Seven focused automatic-setting and resume checks passed after adding the
+explicit automatic warp-smoothing option.
+The comparison runner passed 16 tests and 14 subtests, including a small run
+of all three models, plotting, resume and reuse of checkpoints from an
+equivalent older plan. The single-run configuration and file checks passed
+69 tests and 14 subtests. The full runner file passed 36 tests and two
+subtests, including the two distributed CPU worker checks. The distributed checks used
+PyTorch 2.10 with local networking; PyTorch 2.6 reported `Invalid scalar type`
+in Gloo's model broadcast for these tests. Eight-GPU execution was not tested.
+
+## Explicit comparison model settings — 10 December 2026
+
+Five standard-library checks exercised the actual configuration and runner
+resolution functions with stand-in model constructors. They checked the
+automatic schedules on 64, 128 and 256 grids and compared resolved settings
+against the preceding configuration for all three models on one- and
+two-channel fields. The PyTorch, NeuralOperator and Lightning tests were not
+rerun because those dependencies are unavailable in this environment.
+
+## Configurable training loss — 10 December 2026
+
+The campaign selects MSE and forwards `training.loss` to joint training and
+transport pretraining. A standard-library check of the configuration and the
+runner's two constructor functions passed four checks for MSE, relative L2
+and the new run name. The PyTorch test suite was not rerun in this environment
+because its training dependencies are unavailable.
+
+## Forced-flow campaign case — 10 December 2026
+
+The all-experiments checks passed 17 tests and 92 subtests on CPU. They cover
+case selection, the configured generation settings, model shapes at 64×64,
+and a small prepared forced-flow dataset with disjoint roles. The small test
+uses a reduced grid and fewer integration steps; it does not establish the
+runtime or numerical convergence of the full configured generation. Eight-GPU
+training and SLURM execution were not tested.
+Three forced-flow-specific tests then passed separately, including the check
+that the first two saved physical times are one and two.
+
+## Joint-training gradient diagnostic — 10 December 2026
+
+The joint-training and rollout tests check that a nonfinite gradient or
+overflowing gradient norm stops training before the optimizer changes weights,
+and that finite gradients retain the same update. Two-rank CPU tests include a
+NaN originating on one rank. These checks do not reproduce the reported
+eight-GPU diffusion failure or identify the operation that caused it.
+
+## Nonfinite rollout diagnostic — 10 December 2026
+
+The focused loss, training and pretraining checks passed 87 tests and 78
+subtests on CPU, with six skips and two distributed tests deselected. They
+include checks that nonfinite predictions report the first forecast step,
+batch sample and NaN/infinity counts. This does not reproduce the reported
+eight-GPU diffusion failure or determine its cause.
+
 ## All-problem runner check — 10 December 2026
 
 The focused configuration, comparison and runner checks passed on CPU. They

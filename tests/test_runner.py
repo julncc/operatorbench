@@ -11,7 +11,7 @@ import sys
 import tempfile
 from threading import Event
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from lightning.fabric.plugins.environments import LightningEnvironment
 from lightning.pytorch.strategies import DDPStrategy
@@ -31,7 +31,7 @@ from operatorbench.runner import (
     run_experiment,
 )
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "unified_experiment.json"
+EXAMPLE = Path(__file__).resolve().parent / "fixtures" / "single_experiment.json"
 
 
 def small_config(root, model="fno"):
@@ -87,7 +87,229 @@ def small_config(root, model="fno"):
         "workers": 0,
     }
     config["run"]["name"] = "small-run"
+    config["run"]["test_checkpoint"] = "last"
     return config
+
+
+def campaign_config(single):
+    """Build a campaign around the single-model test fixture."""
+    config = deepcopy(single)
+    model = config.pop("model")
+    config["models"] = {model["model"]: model["parameters"]}
+    config["data"]["folds"] = [config["data"].pop("fold")]
+    config["visualization"] = {"trajectories_per_role": 1}
+    return config
+
+
+class CheckpointScopeTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.current = self.root / "problem-a" / "runs" / "lsno-fold-0"
+        self.other = self.root / "problem-b" / "runs" / "lsno-fold-0"
+        (self.current / "checkpoints").mkdir(parents=True)
+        (self.other / "checkpoints").mkdir(parents=True)
+        self.other_checkpoint = self.other / "checkpoints" / "last.ckpt"
+        self.other_checkpoint.touch()
+        self.trainer = MagicMock()
+        self.settings = {"pretraining": {"enabled": False}}
+
+    def fit(self, *, resume):
+        with patch.object(runner_module, "_trainer", return_value=self.trainer), patch.object(
+            runner_module, "_joint_module", return_value=object()
+        ), patch.object(runner_module, "_data_module", return_value=object()):
+            runner_module._fit_worker(self.settings, object(), object(), self.current, resume)
+        return self.trainer.fit.call_args.kwargs["ckpt_path"]
+
+    def test_fresh_training_does_not_load_local_checkpoint(self):
+        """This test aims to verify that a fresh fit does not load a saved joint checkpoint.
+
+        Test ID: RU40
+        Given: The selected run contains a joint-training checkpoint.
+        When: Start joint training without resume.
+        Expect: Lightning receives no checkpoint path.
+        Why: Existing weights must never be loaded into a fresh training run.
+        """
+        (self.current / "checkpoints" / "last.ckpt").touch()
+        self.assertIsNone(self.fit(resume=False))
+
+    def test_resume_does_not_search_other_problem_for_checkpoint(self):
+        """This test aims to verify that resume ignores a different problem's checkpoint.
+
+        Test ID: RU41
+        Given: Problem B has a checkpoint and problem A has none.
+        When: Resume problem A's joint training.
+        Expect: Lightning receives no checkpoint path.
+        Why: A missing local checkpoint must not cause a search in another problem.
+        """
+        self.assertIsNone(self.fit(resume=True))
+
+    def test_resume_loads_only_current_run_checkpoint(self):
+        """This test aims to verify that resume selects the current run's checkpoint.
+
+        Test ID: RU42
+        Given: Both the selected run and a different problem have checkpoints.
+        When: Resume the selected run.
+        Expect: Lightning receives the selected run's last.ckpt path.
+        Why: Checkpoint ownership follows the problem, model and fold directory.
+        """
+        checkpoint = self.current / "checkpoints" / "last.ckpt"
+        checkpoint.touch()
+        self.assertEqual(self.fit(resume=True), str(checkpoint))
+
+    def test_resume_rejects_checkpoint_linked_to_another_run(self):
+        """This test aims to verify that resume rejects a link to another run's checkpoint.
+
+        Test ID: RU43
+        Given: The current last.ckpt links to a different problem's checkpoint.
+        When: Resume the current run.
+        Expect: ValueError identifies the checkpoint directory boundary.
+        Why: A local-looking link must not load another problem's weights.
+        """
+        (self.current / "checkpoints" / "last.ckpt").symlink_to(self.other_checkpoint)
+        with self.assertRaisesRegex(ValueError, "own stage directory"):
+            self.fit(resume=True)
+
+    def test_resume_accepts_checkpoint_link_within_current_stage(self):
+        """This test aims to verify that resume accepts a checkpoint link within its own stage.
+
+        Test ID: RU44
+        Given: last.ckpt links to another checkpoint in the same checkpoints directory.
+        When: Resume the current run.
+        Expect: Lightning receives the local last.ckpt path.
+        Why: Local checkpoint links may identify the same run's saved weights.
+        """
+        checkpoint_dir = self.current / "checkpoints"
+        (checkpoint_dir / "epoch.ckpt").touch()
+        (checkpoint_dir / "last.ckpt").symlink_to("epoch.ckpt")
+        self.assertEqual(self.fit(resume=True), str(checkpoint_dir / "last.ckpt"))
+
+    def test_best_checkpoint_rejects_link_to_another_run(self):
+        """This test aims to verify that evaluation rejects a best-checkpoint link to another run.
+
+        Test ID: RU45
+        Given: The current best-epoch file links to a different problem's checkpoint.
+        When: Select the best checkpoint for evaluation.
+        Expect: ValueError identifies the checkpoint directory boundary.
+        Why: Test plots and metrics must not use another run's weights.
+        """
+        (self.current / "checkpoints" / "best-epoch=001.ckpt").symlink_to(self.other_checkpoint)
+        with self.assertRaisesRegex(ValueError, "own stage directory"):
+            _checkpoint({"run": {"test_checkpoint": "best"}}, self.current)
+
+    def test_pretraining_rejects_link_to_another_run(self):
+        """This test aims to verify that joint training rejects a pretraining link to another run.
+
+        Test ID: RU46
+        Given: The current transport checkpoint links to another problem's checkpoint.
+        When: Load the pretrained transport for joint training.
+        Expect: ValueError occurs before any checkpoint is read.
+        Why: Pretraining weights must come from the selected run's own stage.
+        """
+        stage = self.current / "pretraining" / "checkpoints"
+        stage.mkdir(parents=True)
+        (stage / "last.ckpt").symlink_to(self.other_checkpoint)
+        with patch.object(runner_module, "_pretraining_module"), patch.object(
+            runner_module.torch, "load"
+        ) as load:
+            with self.assertRaisesRegex(ValueError, "own stage directory"):
+                runner_module._joint_model({"pretraining": {"enabled": True}}, object(), self.current)
+        load.assert_not_called()
+
+    def test_pretraining_resume_does_not_load_joint_checkpoint(self):
+        """This test aims to verify that pretraining resume ignores the joint checkpoint.
+
+        Test ID: RU48
+        Given: The same run has a joint checkpoint but no pretraining checkpoint.
+        When: Resume transport pretraining.
+        Expect: Lightning receives no checkpoint path.
+        Why: Transport pretraining and joint training have separate optimizer states.
+        """
+        (self.current / "checkpoints" / "last.ckpt").touch()
+        settings = {
+            "pretraining": {"epochs": 1}, "training": {"epochs": 1},
+            "execution": {"accelerator": "cpu", "devices": 1, "strategy": "auto"},
+        }
+        with patch.object(runner_module, "make_pretrainer", return_value=self.trainer), patch.object(
+            runner_module, "_logger"
+        ), patch.object(runner_module, "_pretraining_module", return_value=object()), patch.object(
+            runner_module, "_data_module", return_value=object()
+        ):
+            runner_module._pretrain_worker(settings, object(), object(), self.current, True)
+        self.assertIsNone(self.trainer.fit.call_args.kwargs["ckpt_path"])
+
+    def test_pretraining_rejects_linked_stage_from_another_run(self):
+        """This test aims to verify that pretraining cannot follow an unrelated stage directory.
+
+        Test ID: RU50
+        Given: The selected run's pretraining directory links to another problem's stage.
+        When: Load the pretrained transport for joint training.
+        Expect: ValueError occurs before any checkpoint is read.
+        Why: The pretraining directory itself must stay inside the selected run.
+        """
+        other_stage = self.other / "pretraining" / "checkpoints"
+        other_stage.mkdir(parents=True)
+        (other_stage / "last.ckpt").touch()
+        (self.current / "pretraining").symlink_to(self.other / "pretraining")
+        with patch.object(runner_module, "_pretraining_module"), patch.object(
+            runner_module.torch, "load"
+        ) as load:
+            with self.assertRaisesRegex(ValueError, "own stage directory"):
+                runner_module._joint_model({"pretraining": {"enabled": True}}, object(), self.current)
+        load.assert_not_called()
+
+    def test_prediction_rejects_checkpoint_from_another_run(self):
+        """This test aims to verify that prediction rejects an explicitly unrelated checkpoint.
+
+        Test ID: RU49
+        Given: A selected problem A run and a checkpoint from problem B.
+        When: Load a prediction model with problem B's checkpoint path.
+        Expect: ValueError occurs before reading checkpoint weights.
+        Why: Inspection and comparison figures must use the selected model's weights.
+        """
+        with patch.object(runner_module, "_model", return_value=object()), patch.object(
+            runner_module, "_joint_module", return_value=object()
+        ), patch.object(runner_module.torch, "load") as load:
+            with self.assertRaisesRegex(ValueError, "selected run"):
+                runner_module._prediction_model({}, object(), self.current, checkpoint_path=self.other_checkpoint)
+        load.assert_not_called()
+
+    def test_saved_run_directory_must_match_configuration(self):
+        """This test aims to verify that a saved run is read from its configured directory.
+
+        Test ID: RU47
+        Given: A configuration for problem A and an unrelated problem B directory.
+        When: Check the directory used to load that saved run.
+        Expect: ValueError identifies the expected problem A run directory.
+        Why: A copied run configuration must not redirect workers to a different problem.
+        """
+        settings = {
+            "data": {"cases": [{"name": "a", "path": str(self.root / "problem-a")}]},
+            "run": {"case": "a", "name": "lsno-fold-0"},
+        }
+        with self.assertRaisesRegex(ValueError, "run directory must match"):
+            runner_module._check_run_directory(settings, self.other)
+
+    def test_saved_run_alias_must_match_configured_run_name(self):
+        """This test aims to verify that a linked run cannot masquerade as another fold.
+
+        Test ID: RU51
+        Given: A fold-zero directory links to a fold-one run in the same problem.
+        When: Check the linked path against the fold-one run's configuration.
+        Expect: ValueError reports that the directory does not match.
+        Why: A link to another fold must not hide the checkpoint's run identity.
+        """
+        fold_one = self.root / "problem-a" / "runs" / "lsno-fold-1"
+        fold_one.mkdir(parents=True)
+        alias = self.root / "problem-a" / "runs" / "alias-fold-0"
+        alias.symlink_to(fold_one)
+        settings = {
+            "data": {"cases": [{"name": "a", "path": str(self.root / "problem-a")}]},
+            "run": {"case": "a", "name": "lsno-fold-1"},
+        }
+        with self.assertRaisesRegex(ValueError, "run directory must match"):
+            runner_module._check_run_directory(settings, alias)
 
 
 class RunnerTests(unittest.TestCase):
@@ -101,6 +323,9 @@ class RunnerTests(unittest.TestCase):
 
     def write(self):
         self.path.write_text(json.dumps(self.config))
+
+    def write_campaign(self):
+        self.path.write_text(json.dumps(campaign_config(self.config)))
 
     def test_index_selects_case_in_configuration_order(self):
         """This test aims to verify that case index selects the corresponding configured problem.
@@ -286,7 +511,7 @@ class RunnerTests(unittest.TestCase):
         Why: Every problem must receive its own comparison.
         """
         del self.config["run"]["case"]
-        self.write()
+        self.write_campaign()
         with patch.object(runner_module, "run_comparison", return_value=Path("output")) as run:
             runner_module.run_all_comparisons(self.path)
         self.assertEqual([call.args[1] for call in run.call_args_list], [0, 1])
@@ -301,6 +526,7 @@ class RunnerTests(unittest.TestCase):
         Why: An interrupted multi-problem run must continue without losing provenance.
         """
         directory = self.root / "diffusion" / "comparisons" / "small-run"
+        self.write_campaign()
         directory.mkdir(parents=True)
         revisions = {"datum": "revision", "operatorbench": "revision"}
         (directory / "plan.json").write_text(json.dumps({"source_revisions": revisions}))
@@ -319,6 +545,7 @@ class RunnerTests(unittest.TestCase):
         Why: Existing results must not be overwritten after earlier cases finish training.
         """
         (self.root / "second" / "comparisons" / "small-run").mkdir(parents=True)
+        self.write_campaign()
         with patch.object(runner_module, "run_comparison") as run:
             with self.assertRaises(FileExistsError):
                 runner_module.run_all_comparisons(self.path)
@@ -333,6 +560,7 @@ class RunnerTests(unittest.TestCase):
         Expect: A FileNotFoundError is raised.
         Why: Resume should not silently start an unrelated new campaign.
         """
+        self.write_campaign()
         with self.assertRaisesRegex(FileNotFoundError, "no existing comparisons"):
             runner_module.run_all_comparisons(self.path, resume=True)
 
@@ -345,6 +573,7 @@ class RunnerTests(unittest.TestCase):
         Expect: A ValueError identifies the inconsistent revisions.
         Why: One campaign should not mix different source versions silently.
         """
+        self.write_campaign()
         for case, revision in (("diffusion", "a"), ("second", "b")):
             directory = self.root / case / "comparisons" / "small-run"
             directory.mkdir(parents=True)
@@ -361,9 +590,11 @@ class RunnerTests(unittest.TestCase):
         Expect: It raises an error before starting the second case.
         Why: All problems in a campaign must use the same configured settings.
         """
+        self.write_campaign()
+
         def change_config(*args, **kwargs):
             self.config["run"]["seed"] += 1
-            self.write()
+            self.write_campaign()
             return Path("output")
 
         with patch.object(runner_module, "run_comparison", side_effect=change_config) as run:
@@ -756,8 +987,7 @@ class RunnerTests(unittest.TestCase):
         Expect: The run saves its final checkpoint and test result.
         Why: SLURM task rank must not suppress the local rank-zero output.
         """
-        self.config["comparison"] = {"models": ["fno"], "trajectories_per_role": 1}
-        self.write()
+        self.write_campaign()
         values = {
             "SLURM_NTASKS": "52",
             "SLURM_PROCID": "7",

@@ -284,6 +284,53 @@ class RolloutTests(unittest.TestCase):
                 lambda x: torch.full_like(x, float("inf")), torch.ones(1, 1, 1, 1, 1), 1
             )
 
+    def test_nonfinite_prediction_reports_first_forecast_step(self):
+        """This test aims to verify that rollout reports the earliest nonfinite forecast step.
+
+        Test ID: LO40
+        Given: Two trajectories whose predictions become nonfinite on steps three and two.
+        When: Forecast four frames after two history frames.
+        Expect: The error identifies step two, trajectory frame three and batch sample one.
+        Why: The first failure helps distinguish an immediate model error from rollout instability.
+        """
+        class FailingModel(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.step = 0
+
+            def forward(self, history):
+                self.step += 1
+                result = torch.ones_like(history[:, -1:])
+                if self.step == 2:
+                    result[1] = float("inf")
+                if self.step == 3:
+                    result[0] = float("nan")
+                return result
+
+        context = torch.ones(2, 2, 1, 1, 1)
+        with self.assertRaisesRegex(
+            ValueError,
+            r"forecast step 2, trajectory frame 3 \(zero-based\), "
+            r"batch sample 1 \(zero-based\), NaN=0, Inf=1",
+        ):
+            rollout(FailingModel(), context, 4)
+
+    def test_nonfinite_prediction_reports_nan_count(self):
+        """This test aims to verify that rollout reports NaNs in the first invalid frame.
+
+        Test ID: LO41
+        Given: One predicted frame containing two NaNs and one finite value.
+        When: Forecast the first frame.
+        Expect: The error reports NaN=2 and Inf=0.
+        Why: The traceback must distinguish NaNs from infinities when diagnosing a failure.
+        """
+        context = torch.ones(1, 1, 1, 3, 1)
+        def model(history):
+            return torch.tensor([[[[float("nan"), 1.0, float("nan")]]]])
+
+        with self.assertRaisesRegex(ValueError, r"NaN=2, Inf=0"):
+            rollout(model, context, 1)
+
     def test_predictions_feed_back_into_history(self):
         """This test aims to verify that rollout feeds each prediction into the next step.
 

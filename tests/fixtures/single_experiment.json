@@ -1,0 +1,29 @@
+{
+  "data": {
+    "workers": 52,
+    "fold": 0,
+    "split": {"policy": "group_kfold", "n_splits": 10, "seed": 43},
+    "cases": [{
+      "name": "diffusion",
+      "path": "../runs/diffusion-data",
+      "field": "state",
+      "source": {
+        "source_id": "diffusion",
+        "provider": "datum",
+        "problem": "controlled_diffusion",
+        "n_records": 1280,
+        "generation_seed": 31,
+        "parameters": {"N": 128, "T": 50, "dt": 0.01, "ic_max_mode": 2}
+      }
+    }]
+  },
+  "rollout": {"history": 10, "frames": 50},
+  "model": {
+    "model": "lsno",
+    "parameters": {"history": 10, "channels_per_frame": 1, "grid_size": 128, "shears": null}
+  },
+  "training": {"loss": "relative_l2"},
+  "pretraining": {"enabled": true},
+  "execution": {"accelerator": "gpu", "devices": 8, "strategy": "ddp", "workers": 4},
+  "run": {"name": "history-10", "case": "diffusion", "seed": 17, "test_checkpoint": "best"}
+}

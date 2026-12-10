@@ -121,6 +121,25 @@ def _frame(value, context, name):
     return value.permute(0, 2, 3, 1).unsqueeze(1)
 
 
+def _check_predictions(predictions, history):
+    """Report the first forecast step and batch sample with a nonfinite value."""
+    _tensor(predictions, "predictions", 5, finite=False)
+    if torch.isfinite(predictions).all():
+        return
+    invalid = ~torch.isfinite(predictions).flatten(start_dim=2).all(dim=2)
+    step, sample = torch.nonzero(invalid.transpose(0, 1), as_tuple=False)[0].tolist()
+    frame = predictions[sample, step]
+    nan_count = torch.isnan(frame).sum().item()
+    infinity_count = torch.isinf(frame).sum().item()
+    raise ValueError(
+        "predictions must contain finite values; "
+        f"first nonfinite forecast step {step + 1}, "
+        f"trajectory frame {history + step} (zero-based), "
+        f"batch sample {sample} (zero-based), "
+        f"NaN={nan_count}, Inf={infinity_count}"
+    )
+
+
 def rollout(model, context, steps, *, checkpoint_steps=False):
     """Forecast consecutive frames autoregressively without detaching feedback.
 
@@ -160,7 +179,7 @@ def rollout(model, context, steps, *, checkpoint_steps=False):
     predictions = torch.cat(predictions, dim=1)
     aligned = torch.cat(alignments, dim=1) if has_alignment else None
     velocity = torch.stack(penalties)
-    _tensor(predictions, "predictions", 5)
+    _check_predictions(predictions, context.shape[1])
     if aligned is not None:
         _tensor(aligned, "aligned", 5)
     _tensor(velocity, "velocity", 1)

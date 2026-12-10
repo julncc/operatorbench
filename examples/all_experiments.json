@@ -2,7 +2,7 @@
   "data": {
     "root": "../runs/all-experiments",
     "workers": 52,
-    "fold": 0,
+    "folds": [0, 1, 2, 3, 4],
     "split": {
       "policy": "group_kfold",
       "n_splits": 5,
@@ -343,6 +343,29 @@
             "cy": -0.5
           }
         }
+      },
+      {
+        "name": "forced_navier_stokes",
+        "field": "state",
+        "source": {
+          "source_id": "forced_navier_stokes",
+          "provider": "datum",
+          "problem": "forced_navier_stokes",
+          "n_records": 1280,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 64,
+            "solve_N": 256,
+            "T": 50,
+            "dt": 1.0,
+            "solver_dt": 0.0001,
+            "nu": 0.001,
+            "alpha": 2.5,
+            "tau": 7.0,
+            "max_steps": 500000,
+            "dtype": "float32"
+          }
+        }
       }
     ]
   },
@@ -350,19 +373,36 @@
     "history": 10,
     "frames": 50
   },
-  "model": {
-    "model": "lsno",
-    "parameters": {
-      "history": 10,
-      "channels_per_frame": 1,
-      "grid_size": 128,
-      "shears": null
+  "models": {
+    "lsno": {
+      "shears": "auto",
+      "core_width": 10,
+      "core_layers": 4,
+      "warp_flows": 2,
+      "warp_width": 8,
+      "warp_modes": 8,
+      "warp_layers": 3,
+      "warp_sigma": "auto",
+      "warp_steps": 7,
+      "warp_scale": 20.0,
+      "w_align": 0.2,
+      "w_v": 0.001
+    },
+    "sno": {
+      "shears": "auto",
+      "hidden_channels": 20,
+      "n_layers": 4
+    },
+    "fno": {
+      "hidden_channels": 20,
+      "n_modes": [24, 22],
+      "n_layers": 4
     }
   },
   "training": {
-    "loss": "relative_l2",
+    "loss": "mse",
     "epochs": 500,
-    "batch_size": 4,
+    "batch_size": 32,
     "learning_rate": 0.001,
     "weight_decay": 0.0001,
     "scheduler_step": 100,
@@ -382,31 +422,11 @@
     "workers": 4
   },
   "run": {
-    "name": "history-10",
+    "name": "history-10-mse",
     "seed": 17,
     "test_checkpoint": "best"
   },
-  "comparison": {
-    "models": [
-      "lsno",
-      "sno",
-      "fno"
-    ],
-    "folds": [
-      0,
-      1,
-      2,
-      3,
-      4
-    ],
-    "trajectories_per_role": 5,
-    "model_parameters": {
-      "lsno": {
-        "channels_per_frame": null,
-        "grid_size": null,
-        "train_grid_size": null,
-        "shears": null
-      }
-    }
+  "visualization": {
+    "trajectories_per_role": 5
   }
 }

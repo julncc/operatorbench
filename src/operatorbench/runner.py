@@ -1,10 +1,12 @@
 """Run configured problem cases with one local Lightning coordinator."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from copy import deepcopy
+import csv
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -32,7 +34,8 @@ from .experiment_files import (
 from .pretraining import PretrainingData, TransportPretraining, make_pretrainer
 from .losses import rollout
 from .training import RolloutTraining, TrajectoryData, make_trainer
-from .visualization.rollout_plots import plot_rollout_comparison
+from .visualization.experiment_plots import plot_loss_curves, save_figure
+from .visualization.rollout_plots import plot_rollout_comparison, save_rollout_gif
 
 
 def _select_case(settings, case_index):
@@ -54,6 +57,34 @@ def _run_dir(settings):
     name = settings["run"]["case"]
     case = next(case for case in settings["data"]["cases"] if case["name"] == name)
     return Path(case["path"]) / "runs" / settings["run"]["name"]
+
+
+def _check_run_directory(settings, directory):
+    """Require a saved run to be in its configured problem and run directory."""
+    expected = Path(os.path.abspath(_run_dir(settings)))
+    actual = Path(os.path.abspath(directory))
+    if actual != expected:
+        raise ValueError(f"run directory must match the saved configuration: {expected}")
+
+
+def _local_checkpoint(directory, name, *, required, pretraining=False):
+    """Select a checkpoint only from this stage's own checkpoints directory."""
+    directory = Path(directory)
+    stage = directory / "pretraining" if pretraining else directory
+    expected = directory.resolve()
+    if pretraining:
+        expected = expected / "pretraining"
+    expected = expected / "checkpoints"
+    path = stage / "checkpoints" / name
+    if not path.exists() and not path.is_symlink():
+        if required:
+            raise FileNotFoundError(f"missing checkpoint: {path}")
+        return None
+    if not path.is_file():
+        raise ValueError(f"checkpoint is not a file: {path}")
+    if path.resolve().parent != expected:
+        raise ValueError(f"checkpoint must stay in its own stage directory: {path}")
+    return path
 
 
 def _load_case(settings):
@@ -282,11 +313,9 @@ def _joint_model(settings, model, directory):
     if not settings["pretraining"]["enabled"]:
         return model
     module = _pretraining_module(settings, model)
-    checkpoint = torch.load(
-        directory / "pretraining" / "checkpoints" / "last.ckpt",
-        map_location="cpu",
-        weights_only=True,
-    )
+    path = _local_checkpoint(directory, "last.ckpt", required=True, pretraining=True)
+    print(f"Loading transport pretraining checkpoint: {path}", flush=True)
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     module.load_state_dict(checkpoint["state_dict"])
     return module.joint_model()
 
@@ -317,8 +346,12 @@ def _pretrain_worker(settings, case, model, directory, resume):
     )
     _logger(trainer, stage)
     module = _pretraining_module(settings, model)
-    checkpoint = stage / "checkpoints" / "last.ckpt"
-    checkpoint_path = str(checkpoint) if resume and checkpoint.exists() else None
+    checkpoint = (
+        _local_checkpoint(directory, "last.ckpt", required=False, pretraining=True)
+        if resume else None
+    )
+    checkpoint_path = str(checkpoint) if checkpoint is not None else None
+    print(f"Transport pretraining resume checkpoint: {checkpoint_path}", flush=True)
     trainer.fit(
         module,
         datamodule=_data_module(settings, case, pretraining=True),
@@ -329,8 +362,9 @@ def _pretrain_worker(settings, case, model, directory, resume):
 def _fit_worker(settings, case, model, directory, resume):
     model = _joint_model(settings, model, directory)
     trainer = _trainer(settings, directory)
-    checkpoint = directory / "checkpoints" / "last.ckpt"
-    checkpoint_path = str(checkpoint) if resume and checkpoint.exists() else None
+    checkpoint = _local_checkpoint(directory, "last.ckpt", required=False) if resume else None
+    checkpoint_path = str(checkpoint) if checkpoint is not None else None
+    print(f"Joint-training resume checkpoint: {checkpoint_path}", flush=True)
     trainer.fit(
         _joint_module(settings, model),
         datamodule=_data_module(settings, case, pretraining=False),
@@ -341,14 +375,11 @@ def _fit_worker(settings, case, model, directory, resume):
 def _checkpoint(settings, directory):
     checkpoint_dir = directory / "checkpoints"
     if settings["run"]["test_checkpoint"] == "last":
-        checkpoint = checkpoint_dir / "last.ckpt"
-        if not checkpoint.is_file():
-            raise FileNotFoundError(f"missing final checkpoint: {checkpoint}")
-        return checkpoint
+        return _local_checkpoint(directory, "last.ckpt", required=True)
     best = list(checkpoint_dir.glob("best-epoch=*.ckpt"))
     if len(best) != 1:
         raise ValueError(f"expected one best checkpoint, found {len(best)}")
-    return best[0]
+    return _local_checkpoint(directory, best[0].name, required=True)
 
 
 def _test_worker(settings, case, model, directory, output):
@@ -365,6 +396,7 @@ def _test_worker(settings, case, model, directory, output):
 
 def _worker(stage, directory, *, resume=False, output=None):
     settings = load_experiment(directory / "config.json")
+    _check_run_directory(settings, directory)
     verify_run(directory, settings)
     case = _load_case(settings)
     pl.seed_everything(settings["run"]["seed"], workers=True)
@@ -412,10 +444,15 @@ def _pretrain(settings, directory, *, resume):
         raise
 
 
-def _execute(settings, directory, *, resume):
+def _execute(settings, directory, *, resume, inspection_count=None):
     if settings["pretraining"]["enabled"]:
         _pretrain(settings, directory, resume=resume)
     _launch(directory, "fit", resume=resume)
+    _loss_plot(settings, directory)
+    if inspection_count is not None:
+        case = _load_case(settings)
+        _inspection_images(settings, case, directory, inspection_count)
+        del case
     checkpoint = _checkpoint(settings, directory)
     with tempfile.TemporaryDirectory(prefix="operatorbench-test-") as temporary:
         output = Path(temporary) / "metrics.json"
@@ -425,7 +462,9 @@ def _execute(settings, directory, *, resume):
     return {"checkpoint": str(checkpoint.relative_to(directory)), "test": metrics}
 
 
-def run_experiment(path, case_index, *, resume=False, source_revisions=None):
+def run_experiment(
+    path, case_index, *, resume=False, source_revisions=None, inspection_count=None
+):
     """Train and evaluate one zero-based case on a single node.
 
     Call once per case, for example from a SLURM job array. Lightning launches
@@ -467,7 +506,9 @@ def run_experiment(path, case_index, *, resume=False, source_revisions=None):
                 with result_path.open(encoding="utf-8") as file:
                     result = json.load(file)
             else:
-                result = _execute(settings, directory, resume=resume)
+                result = _execute(
+                    settings, directory, resume=resume, inspection_count=inspection_count
+                )
                 save_result(directory, result)
             set_status(directory, "completed")
         except BaseException:
@@ -528,7 +569,40 @@ def _comparison_model_settings(experiment, comparison, case, name):
     return resolved
 
 
-def _comparison_run(settings, case_index, *, resume, source_revisions):
+def _same_comparison_plan(saved, current, case):
+    """Check that a saved plan describes the same runs on this case."""
+    if saved == current:
+        return True
+    if not isinstance(saved, dict) or set(saved) != {"experiment", "comparison"}:
+        return False
+    if not isinstance(saved["experiment"], dict):
+        return False
+    saved_experiment = deepcopy(saved["experiment"])
+    current_experiment = deepcopy(current["experiment"])
+    saved_experiment.pop("model", None)
+    current_experiment.pop("model", None)
+    if saved_experiment != current_experiment:
+        return False
+    previous = saved["comparison"]
+    selected = current["comparison"]
+    if not isinstance(previous, dict) or set(previous) != {
+        "models", "folds", "trajectories_per_role", "model_parameters"
+    }:
+        return False
+    for key in ("models", "folds", "trajectories_per_role"):
+        if previous.get(key) != selected[key]:
+            return False
+    for name in selected["models"]:
+        old = _comparison_model_settings(saved["experiment"], previous, case, name)
+        new = _comparison_model_settings(current["experiment"], selected, case, name)
+        if old != new:
+            return False
+    return True
+
+
+def _comparison_run(
+    settings, case_index, *, resume, source_revisions, inspection_count=None
+):
     """Train one model or verify a completed run during an explicit resume."""
     directory = _run_dir(settings)
     if resume and directory.exists() and _status(directory) == "completed":
@@ -548,22 +622,31 @@ def _comparison_run(settings, case_index, *, resume, source_revisions):
             case_index,
             resume=resume and existing,
             source_revisions=None if existing else source_revisions,
+            inspection_count=inspection_count,
         )
 
 
-def _prediction_model(settings, case, directory):
+def _prediction_model(settings, case, directory, *, device=None, checkpoint_path=None):
     """Restore the validation-selected checkpoint for evaluation."""
     model = _model(settings, case)
     module = _joint_module(settings, model)
-    checkpoint = torch.load(
-        _checkpoint(settings, directory), map_location="cpu", weights_only=True
-    )
+    if checkpoint_path is None:
+        checkpoint_path = _checkpoint(settings, directory)
+    else:
+        expected = Path(directory) / "checkpoints" / Path(checkpoint_path).name
+        if Path(checkpoint_path).absolute() != expected.absolute():
+            raise ValueError(f"checkpoint must belong to the selected run: {checkpoint_path}")
+        checkpoint_path = _local_checkpoint(directory, expected.name, required=True)
+    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     module.load_state_dict(checkpoint["state_dict"])
-    device = torch.device(
-        "cuda"
-        if settings["execution"]["accelerator"] != "cpu" and torch.cuda.is_available()
-        else "cpu"
-    )
+    if device is None:
+        device = (
+            "cuda"
+            if settings["execution"]["accelerator"] != "cpu"
+            and torch.cuda.is_available()
+            else "cpu"
+        )
+    device = torch.device(device)
     return module.model.to(device).eval(), device
 
 
@@ -575,23 +658,48 @@ def _predict_trajectory(model, device, trajectory, history):
     return predictions[0].cpu().numpy()
 
 
-def _save_figure(figure, path):
-    """Publish a complete PNG and release its Matplotlib figure."""
-    import matplotlib.pyplot as plt
+def _loss_series(directory):
+    """Read epoch metrics, replacing interrupted epochs with resumed values."""
+    metrics = ("train/task_per_step", "val/task_per_step", "val/relative_l2_full")
+    series = {name: {} for name in metrics}
+    files = sorted(
+        (directory / "metrics").glob("version_*/metrics.csv"),
+        key=lambda path: int(path.parent.name.removeprefix("version_")),
+    )
+    for path in files:
+        with path.open(newline="", encoding="utf-8") as file:
+            rows = list(csv.DictReader(file))
+        training_epochs = [
+            int(row["epoch"]) for row in rows
+            if row.get("epoch") and row.get("train/task_per_step")
+        ]
+        if not training_epochs:
+            continue
+        first_epoch = min(training_epochs)
+        for values in series.values():
+            for epoch in list(values):
+                if epoch >= first_epoch:
+                    del values[epoch]
+        for row in rows:
+            if not row.get("epoch"):
+                continue
+            epoch = int(row["epoch"])
+            for name in metrics:
+                if row.get(name):
+                    value = float(row[name])
+                    if not math.isfinite(value):
+                        raise ValueError(f"nonfinite {name} in {path}")
+                    series[name][epoch] = value
+    if not series["train/task_per_step"] or not series["val/task_per_step"]:
+        raise ValueError(f"training and validation metrics not found in {directory}")
+    return series
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            dir=path.parent, suffix=".png", delete=False
-        ) as file:
-            temporary = Path(file.name)
-        figure.savefig(temporary, format="png")
-        os.replace(temporary, path)
-    finally:
-        plt.close(figure)
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+
+def _loss_plot(settings, directory):
+    """Save training and validation curves from the epoch logs."""
+    series = _loss_series(directory)
+    figure, _ = plot_loss_curves(series, settings["training"]["loss"])
+    save_figure(figure, directory / "plots" / "loss.png")
 
 
 def _identity(role, index):
@@ -603,9 +711,12 @@ def _identity(role, index):
     }
 
 
-def _inspection_images(settings, case, directory, count):
+def _inspection_images(settings, case, directory, count, *, device=None):
     """Save best-checkpoint predictions for the first train and validation records."""
-    model, device = _prediction_model(settings, case, directory)
+    checkpoint_path = _checkpoint(settings, directory)
+    model, device = _prediction_model(
+        settings, case, directory, device=device, checkpoint_path=checkpoint_path
+    )
     output = directory / "plots" / "predictions"
     records = {}
     for role_name in ("train", "val"):
@@ -622,6 +733,7 @@ def _inspection_images(settings, case, directory, count):
                     reference[..., channel],
                     {settings["model"]["model"]: prediction[..., channel]},
                     first_frame=case.history,
+                    show_error=True,
                     title=f"{case.name} · fold {case.fold} · {role_name} · {identity['record_id']}",
                 )
                 path = (
@@ -629,7 +741,14 @@ def _inspection_images(settings, case, directory, count):
                     / role_name
                     / f"trajectory-{index:03d}-channel-{channel:03d}.png"
                 )
-                _save_figure(figure, path)
+                save_figure(figure, path)
+                save_rollout_gif(
+                    reference[..., channel],
+                    prediction[..., channel],
+                    path.with_suffix(".gif"),
+                    first_frame=case.history,
+                    model_name=settings["model"]["model"].upper(),
+                )
     del model
     if device.type == "cuda":
         torch.cuda.empty_cache()
@@ -638,7 +757,7 @@ def _inspection_images(settings, case, directory, count):
         output / "inspection.json",
         {
             "fold": case.fold,
-            "checkpoint": str(_checkpoint(settings, directory).relative_to(directory)),
+            "checkpoint": str(checkpoint_path.relative_to(directory)),
             "history": case.history,
             "records": records,
         },
@@ -646,7 +765,35 @@ def _inspection_images(settings, case, directory, count):
     )
 
 
-def _comparison_images(case, models, output):
+def plot_saved_run(directory, *, trajectories_per_role=5, device="cpu"):
+    """Regenerate a saved run's loss and train/validation prediction figures."""
+    directory = Path(os.path.abspath(directory))
+    if (
+        not isinstance(trajectories_per_role, int)
+        or isinstance(trajectories_per_role, bool)
+        or trajectories_per_role < 1
+    ):
+        raise ValueError("trajectories_per_role must be a positive integer")
+    if device not in ("cpu", "cuda"):
+        raise ValueError("plot device must be cpu or cuda")
+    with _run_lock(directory):
+        settings = load_experiment(directory / "config.json")
+        _check_run_directory(settings, directory)
+        verify_run(directory, settings)
+        _checkpoint(settings, directory)
+        case = _load_case(settings)
+        for role in ("train", "val"):
+            available = len(getattr(case, role).trajectories)
+            if trajectories_per_role > available:
+                raise ValueError(
+                    f"{role} has {available} trajectories; cannot plot {trajectories_per_role}"
+                )
+        _loss_plot(settings, directory)
+        _inspection_images(settings, case, directory, trajectories_per_role, device=device)
+    return directory / "plots"
+
+
+def _comparison_images(case, models, output, *, device=None):
     """Compare best checkpoints on one common test trajectory in a fold."""
     role = case.test
     trajectory = role.trajectories[0]
@@ -655,11 +802,16 @@ def _comparison_images(case, models, output):
     predictions = {}
     checkpoints = {}
     for name, (settings, directory) in models.items():
-        model, device = _prediction_model(settings, case, directory)
-        predictions[name] = _predict_trajectory(model, device, trajectory, case.history)
-        checkpoints[name] = str(_checkpoint(settings, directory))
+        checkpoint_path = _checkpoint(settings, directory)
+        model, model_device = _prediction_model(
+            settings, case, directory, device=device, checkpoint_path=checkpoint_path
+        )
+        predictions[name] = _predict_trajectory(
+            model, model_device, trajectory, case.history
+        )
+        checkpoints[name] = str(checkpoint_path)
         del model
-        if device.type == "cuda":
+        if model_device.type == "cuda":
             torch.cuda.empty_cache()
     output.mkdir(parents=True, exist_ok=True)
     for channel in range(reference.shape[-1]):
@@ -671,7 +823,7 @@ def _comparison_images(case, models, output):
             show_error=True,
             title=f"{case.name} · fold {case.fold} · test · {identity['record_id']}",
         )
-        _save_figure(figure, output / f"channel-{channel:03d}.png")
+        save_figure(figure, output / f"channel-{channel:03d}.png")
     _write_json(
         output / "comparison.json",
         {
@@ -684,12 +836,63 @@ def _comparison_images(case, models, output):
     )
 
 
+def plot_saved_comparisons(preparation, *, device="cpu"):
+    """Compare completed saved models on the first test record of each fold."""
+    preparation = Path(preparation).resolve()
+    if device not in ("cpu", "cuda"):
+        raise ValueError("plot device must be cpu or cuda")
+    groups = {}
+    for directory in sorted((preparation / "runs").iterdir()):
+        if not directory.is_dir() or not (directory / "run.json").is_file():
+            continue
+        if _status(directory) != "completed":
+            continue
+        settings = load_experiment(directory / "config.json")
+        if _run_dir(settings).parent.parent.resolve() != preparation:
+            raise ValueError(f"run data path does not match {preparation}: {directory}")
+        _check_run_directory(settings, directory)
+        key = (
+            settings["data"]["fold"],
+            settings["rollout"]["history"],
+            settings["rollout"]["frames"],
+        )
+        groups.setdefault(key, []).append((settings, directory))
+    if not groups:
+        raise ValueError(f"no completed model runs found in {preparation / 'runs'}")
+
+    output_root = preparation / "comparisons" / "saved-models"
+    output_root.mkdir(parents=True, exist_ok=True)
+    outputs = []
+    order = {"lsno": 0, "sno": 1, "fno": 2}
+    with _file_lock(output_root / ".comparison.lock", blocking=False):
+        for (fold, history, frames), runs in sorted(groups.items()):
+            runs.sort(key=lambda item: (order[item[0]["model"]["model"]], item[1].name))
+            with ExitStack() as locks:
+                for settings, directory in runs:
+                    locks.enter_context(_run_lock(directory))
+                    if _status(directory) != "completed":
+                        raise ValueError(f"model run is no longer completed: {directory}")
+                    verify_run(directory, settings)
+                case = _load_case(runs[0][0])
+                models = {}
+                for settings, directory in runs:
+                    selected = deepcopy(settings)
+                    selected["run"]["test_checkpoint"] = "best"
+                    _checkpoint(selected, directory)
+                    models[directory.name] = (selected, directory)
+                output = output_root / f"fold-{fold}-history-{history}-frames-{frames}"
+                _comparison_images(case, models, output, device=device)
+                outputs.append(output)
+    return outputs
+
+
 def run_comparison(path, case_index, *, resume=False, source_revisions=None):
     """Train configured models and compare their best checkpoints for one case.
 
     Each fold uses its saved train, validation and test memberships. The first
-    configured number of train and validation records are plotted per model;
-    the first test record is shared by all models in the final figure. A resume
+    configured number of train and validation records are plotted per model.
+    After all models in a fold finish, their best validation checkpoints are
+    compared on the first test record before the next fold starts. A resume
     verifies the saved comparison plan and completed runs before reuse.
     """
     _check_coordinator_environment()
@@ -706,7 +909,6 @@ def run_comparison(path, case_index, *, resume=False, source_revisions=None):
     for name in comparison["models"]:
         _comparison_model_settings(experiment, comparison, first_case, name)
     preparation = first_case.path
-    del first_case
     output = preparation / "comparisons" / experiment["run"]["name"]
     if resume and not output.is_dir():
         raise FileNotFoundError(f"comparison does not exist: {output}")
@@ -717,13 +919,14 @@ def run_comparison(path, case_index, *, resume=False, source_revisions=None):
         if resume:
             with plan_path.open(encoding="utf-8") as file:
                 saved = json.load(file)
-            if saved["configuration"] != plan:
+            if not _same_comparison_plan(saved["configuration"], plan, first_case):
                 raise ValueError("comparison settings do not match the saved plan")
             source_revisions = saved["source_revisions"]
         else:
             _write_json(
                 plan_path, {"configuration": plan, "source_revisions": source_revisions}
             )
+        del first_case
         for fold in comparison["folds"]:
             case = _comparison_case(experiment, fold, count)
             settings_by_model = {
@@ -739,12 +942,18 @@ def run_comparison(path, case_index, *, resume=False, source_revisions=None):
                     case_index,
                     resume=resume,
                     source_revisions=source_revisions,
+                    inspection_count=count,
                 )
+                if not (directory / "plots" / "loss.png").is_file():
+                    _loss_plot(settings, directory)
                 case = _comparison_case(experiment, fold, count)
-                _inspection_images(settings, case, directory, count)
+                inspection = directory / "plots" / "predictions" / "inspection.json"
+                if resume or not inspection.is_file():
+                    _inspection_images(settings, case, directory, count)
                 del case
                 models[name] = (settings, directory)
             case = _comparison_case(experiment, fold, count)
+            print(f"Fold {fold}: comparing best validation checkpoints", flush=True)
             _comparison_images(case, models, output / f"fold-{fold}")
             del case
     return output
@@ -816,6 +1025,14 @@ def main():
     parser.add_argument("config", nargs="?", help="unified experiment JSON")
     parser.add_argument("case_index", nargs="?", type=int, help="zero-based case index")
     parser.add_argument("--resume", action="store_true", help="resume an existing run")
+    parser.add_argument(
+        "--plot-run", type=Path, help="regenerate plots for one saved model run"
+    )
+    parser.add_argument(
+        "--plot-comparison", type=Path, help="compare saved model runs for one problem"
+    )
+    parser.add_argument("--trajectories-per-role", type=int, default=5)
+    parser.add_argument("--plot-device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--datum-revision", help="record the Datum source revision")
     parser.add_argument(
         "--operatorbench-revision", help="record the operatorbench source revision"
@@ -826,7 +1043,29 @@ def main():
     parser.add_argument("--run-dir", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--output", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.worker:
+    if args.plot_run or args.plot_comparison:
+        if (
+            (args.plot_run and args.plot_comparison)
+            or args.worker
+            or args.config
+            or args.case_index is not None
+            or args.resume
+        ):
+            parser.error("plot commands cannot be combined with training arguments")
+        if args.plot_run:
+            print(
+                plot_saved_run(
+                    args.plot_run,
+                    trajectories_per_role=args.trajectories_per_role,
+                    device=args.plot_device,
+                )
+            )
+        else:
+            for output in plot_saved_comparisons(
+                args.plot_comparison, device=args.plot_device
+            ):
+                print(output)
+    elif args.worker:
         if args.run_dir is None:
             parser.error("worker requires --run-dir")
         _worker(args.worker, args.run_dir, resume=args.resume, output=args.output)

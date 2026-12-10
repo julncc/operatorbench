@@ -4,15 +4,75 @@ Each test checks one behavior; see the test file for its executable assertions.
 
 ## test_all_experiments.py
 
-### AllExperimentsTests.test_campaign_schedules_all_fifteen_cases
+### AllExperimentsTests.test_campaign_uses_mse_for_training
 
-This test aims to verify that the complete campaign schedules every problem.
+This test aims to verify that the campaign selects MSE for training.
 
-- **Test ID:** AE15
-- **Given:** The all-experiments configuration with CPU execution for the scheduling check.
-- **When:** Start the campaign without a case index.
-- **Expect:** Each of the fifteen case indices is passed to the comparison runner.
-- **Why:** No problem should be omitted from the configured campaign.
+- **Test ID:** AE19
+- **Given:** The all-experiments configuration.
+- **When:** Load its resolved training settings.
+- **Expect:** The selected loss is mse.
+- **Why:** This diagnostic run must not optimize the relative L2 objective.
+
+### AllExperimentsTests.test_comparison_declares_each_model_architecture
+
+This test aims to verify that the campaign declares each model's settings.
+
+- **Test ID:** AE23
+- **Given:** The all-experiments configuration.
+- **When:** Inspect its comparison model parameters.
+- **Expect:** LSNO, SNO and FNO each have explicit architecture settings.
+- **Why:** Readers must be able to find each model's configurable settings in one place.
+
+### AllExperimentsTests.test_campaign_has_one_model_section_and_data_folds
+
+This test aims to verify that the campaign declares models and folds once.
+
+- **Test ID:** AE24
+- **Given:** The all-experiments JSON configuration.
+- **When:** Inspect its top-level sections and data settings.
+- **Expect:** Models are in models, folds are in data.folds, and model and comparison are absent.
+- **Why:** The configuration should have one clear place for each choice.
+
+### AllExperimentsTests.test_resume_accepts_equivalent_older_plan
+
+This test aims to verify that an equivalent older plan can resume.
+
+- **Test ID:** AE25
+- **Given:** A saved plan with the earlier base-model section and equivalent resolved models.
+- **When:** Compare it with the current campaign plan for a 64-point case.
+- **Expect:** The plans match after resolving all model settings.
+- **Why:** Reorganizing the configuration must not prevent an unchanged run from resuming.
+
+### AllExperimentsTests.test_resume_rejects_a_changed_model_architecture
+
+This test aims to verify that resume rejects a changed model architecture.
+
+- **Test ID:** AE26
+- **Given:** A saved plan with a different LSNO core width.
+- **When:** Compare it with the current campaign plan for a 64-point case.
+- **Expect:** The plans do not match.
+- **Why:** A checkpoint must not be resumed with a different architecture.
+
+### AllExperimentsTests.test_loss_setting_reaches_joint_training
+
+This test aims to verify that the runner passes the selected loss to joint training.
+
+- **Test ID:** AE20
+- **Given:** Experiment settings selecting either mse or relative_l2.
+- **When:** Construct the joint-training module for each selection.
+- **Expect:** The constructor receives the selected loss.
+- **Why:** Changing the configuration must change the objective used in joint training.
+
+### AllExperimentsTests.test_loss_setting_reaches_transport_pretraining
+
+This test aims to verify that the runner passes the selected loss to pretraining.
+
+- **Test ID:** AE21
+- **Given:** Experiment settings selecting either mse or relative_l2.
+- **When:** Construct the transport-pretraining module for each selection.
+- **Expect:** The constructor receives the selected loss.
+- **Why:** The diagnostic must also remove relative L2 from transport pretraining.
 
 ### AllExperimentsTests.test_campaign_does_not_select_a_single_case
 
@@ -24,6 +84,16 @@ This test aims to verify that the campaign does not require a problem selection.
 - **Expect:** The configuration has no case field.
 - **Why:** Every configured problem should be included by default.
 
+### AllExperimentsTests.test_campaign_schedules_all_sixteen_cases
+
+This test aims to verify that the complete campaign schedules every problem.
+
+- **Test ID:** AE15
+- **Given:** The all-experiments configuration with CPU execution for the scheduling check.
+- **When:** Start the campaign without a case index.
+- **Expect:** Each of the sixteen case indices is passed to the comparison runner.
+- **Why:** No problem should be omitted from the configured campaign.
+
 ### AllExperimentsTests.test_all_generated_problem_variants_are_present
 
 This test aims to verify that the configuration includes every planned generated variant.
@@ -31,7 +101,7 @@ This test aims to verify that the configuration includes every planned generated
 - **Test ID:** AE01
 - **Given:** The requested diffusion, wave, advection, Burgers, Navier-Stokes and Euler variants.
 - **When:** Read the complete configuration.
-- **Expect:** All fifteen named cases appear once with distinct preparation paths.
+- **Expect:** All sixteen named cases appear once with distinct preparation paths.
 - **Why:** Each requested problem must be addressable as a separate array job.
 
 ### AllExperimentsTests.test_each_case_uses_requested_trajectory_count_and_observations
@@ -41,15 +111,45 @@ This test aims to verify that every case requests the same trajectory and time s
 - **Test ID:** AE02
 - **Given:** The complete generated-data configuration.
 - **When:** Read the source settings of each case.
-- **Expect:** Each requests 1,280 trajectories, 50 frames and an interval of 0.01.
-- **Why:** All comparisons must use the requested sample count and forecast duration.
+- **Expect:** Each requests 1,280 trajectories and 50 frames.
+- **Why:** All comparisons must use the requested sample count and frame count.
+
+### AllExperimentsTests.test_forced_flow_uses_reference_generation_settings
+
+This test aims to verify that the forced-flow case specifies its numerical recipe.
+
+- **Test ID:** AE16
+- **Given:** The appended forced_navier_stokes campaign case.
+- **When:** Inspect the source parameters.
+- **Expect:** It uses a 256-point solve grid, 64-point output, unit observations and 1e-4 integration steps.
+- **Why:** A data comparison needs the intended grid and time scales to be explicit.
+
+### AllExperimentsTests.test_forced_flow_observations_begin_at_one
+
+This test aims to verify that the forced-flow case starts observations at time one.
+
+- **Test ID:** AE18
+- **Given:** The forced-flow case with a small grid and a shorter integration run.
+- **When:** Generate two observations at the configured interval of one.
+- **Expect:** Their physical times are one and two.
+- **Why:** This recipe starts after one observation interval, not at time zero.
+
+### AllExperimentsTests.test_forced_flow_case_prepares_disjoint_trajectories
+
+This test aims to verify that load_case prepares the configured forced-flow source.
+
+- **Test ID:** AE17
+- **Given:** The forced-flow case reduced to ten trajectories on an eight-point grid.
+- **When:** Prepare it through the training data API using five folds.
+- **Expect:** Train, validation and test contain six, two and two disjoint groups.
+- **Why:** Training must consume generated trajectories without leaking their groups.
 
 ### AllExperimentsTests.test_each_case_can_generate_its_declared_field
 
 This test aims to verify that every configured problem can generate its declared field.
 
 - **Test ID:** AE03
-- **Given:** Each case's actual grid and numerical settings, with one record and two frames.
+- **Given:** Each case's settings with one record and two frames, using a small forced-flow grid.
 - **When:** Generate a trajectory using Datum.
 - **Expect:** The declared field is finite and has the configured grid and expected channels.
 - **Why:** A case with incompatible solver settings must fail before a large array job.
@@ -59,7 +159,7 @@ This test aims to verify that every configured problem can generate its declared
 This test aims to verify that every case records observations at the configured interval.
 
 - **Test ID:** AE09
-- **Given:** Each case's numerical settings, with one record and two frames.
+- **Given:** The original cases' numerical settings, with one record and two frames.
 - **When:** Generate a trajectory using Datum.
 - **Expect:** Its observation times are zero and 0.01.
 - **Why:** Forecast steps must correspond to the requested physical time interval.
@@ -69,17 +169,27 @@ This test aims to verify that every case records observations at the configured 
 This test aims to verify that all models fit scalar, wave and ridge data dimensions.
 
 - **Test ID:** AE04
-- **Given:** A scalar 128 grid, two-channel 128 grid and scalar 256 grid.
+- **Given:** Scalar 64, scalar 128, two-channel 128 and scalar 256 grids.
 - **When:** Resolve and construct each configured model for each data shape.
 - **Expect:** Model input channels, output channels and shearlet grids match the data.
 - **Why:** A shared campaign must handle both wave channels and the larger ridge grid.
+
+### AllExperimentsTests.test_automatic_shears_follow_each_case_grid
+
+This test aims to verify that comparison shear schedules follow each case grid.
+
+- **Test ID:** AE22
+- **Given:** Scalar 64, 128 and 256 grids with automatic shear schedules.
+- **When:** Resolve LSNO and SNO for each grid.
+- **Expect:** The 64 and 128 grids use six levels and the 256 grid uses seven.
+- **Why:** A shared configuration must not reuse the base model's grid schedule.
 
 ### AllExperimentsTests.test_models_predict_for_each_distinct_data_shape
 
 This test aims to verify that each model predicts the configured field dimensions.
 
 - **Test ID:** AE07
-- **Given:** Ten-frame histories on scalar 128, two-channel 128 and scalar 256 grids.
+- **Given:** Ten-frame histories on scalar 64, scalar 128, two-channel 128 and scalar 256 grids.
 - **When:** Run one forward pass of each configured model for each data shape.
 - **Expect:** Each prediction has the corresponding channel and spatial dimensions.
 - **Why:** Correct constructor settings must also produce fields matching the target.
@@ -154,7 +264,161 @@ This test aims to verify that the wave case runs all three models end to end.
 - **Expect:** The comparison saves one image for displacement and one for velocity.
 - **Why:** Wave experiments must carry both channels through training and plotting.
 
+## test_experiment_plots.py
+
+### ExperimentPlotTests.test_loss_curves_use_per_step_and_full_rollout_metrics
+
+- **Test ID:** EP01
+- **Given:** Per-step train and validation losses and full-rollout validation metrics.
+- **When:** Plot the metrics.
+- **Expect:** The first panel contains both per-step curves in epoch order; the second contains the full-rollout curve.
+- **Why:** Losses with different reductions must remain clearly separated.
+
 ## test_comparison_runner.py
+
+### ComparisonRunnerTests.test_each_fold_is_compared_after_all_its_models_finish
+
+- **Test ID:** CR34
+- **Given:** Two folds and three configured models.
+- **When:** Record training and comparison events for one problem.
+- **Expect:** Each fold trains all three models, then saves its own comparison before the next fold begins.
+- **Why:** Comparisons need every configured model and the correct fold's test data.
+
+### ComparisonRunnerTests.test_saved_model_comparison_includes_signed_error_panels
+
+- **Test ID:** CR33
+- **Given:** Completed models and the same numerical test trajectory.
+- **When:** Create a saved-model comparison.
+- **Expect:** Each model's error panel shows prediction minus numerical data.
+- **Why:** Model errors must be visible in comparisons with their sign preserved.
+
+### LossSeriesTests.test_plot_saved_run_rejects_an_alias_to_another_fold
+
+- **Test ID:** CR32
+- **Given:** A fold-zero path links to a fold-one model run.
+- **When:** Request saved-run plots through that alias.
+- **Expect:** A ValueError occurs before data or checkpoints are loaded.
+- **Why:** Plotting must use the selected fold's model.
+
+### LossSeriesTests.test_saved_comparisons_reject_run_link_to_another_problem
+
+- **Test ID:** CR31
+- **Given:** A problem's runs directory links to another problem's completed run.
+- **When:** Discover saved models for the first problem.
+- **Expect:** A ValueError reports the mismatched data path.
+- **Why:** A comparison must not use an unrelated problem's checkpoint.
+
+### ComparisonRunnerTests.test_each_model_saves_train_and_validation_gifs
+
+- **Test ID:** CR25
+- **Given:** Two predicted frames for a train and validation record for each model.
+- **When:** Finish the model comparison.
+- **Expect:** Each record has a two-frame GIF.
+- **Why:** Predictions must be inspectable over the complete rollout.
+
+### ComparisonRunnerTests.test_saved_comparison_discovers_completed_models
+
+- **Test ID:** CR26
+- **Given:** Completed LSNO, SNO and FNO runs for one problem and fold.
+- **When:** Compare saved models.
+- **Expect:** All three best checkpoints appear in one test comparison.
+- **Why:** Models can be compared without training them again.
+
+### LossSeriesTests.test_gif_animates_prediction_and_signed_error
+
+- **Test ID:** CR27
+- **Given:** Two distinct numerical frames and model predictions.
+- **When:** Render the forecast animation.
+- **Expect:** Every frame shows its reference, prediction and signed difference.
+- **Why:** An animation must show the correct fields at each forecast step.
+
+### LossSeriesTests.test_saved_comparisons_separate_folds_and_histories
+
+- **Test ID:** CR28
+- **Given:** Completed runs with different folds and history lengths, plus an active run.
+- **When:** Compare saved models.
+- **Expect:** Compatible runs are grouped, while the active run is omitted.
+- **Why:** Each comparison must use a common test trajectory and forecast origin.
+
+### LossSeriesTests.test_plot_comparison_command_uses_problem_directory
+
+- **Test ID:** CR29
+- **Given:** A problem directory and a CPU plotting option.
+- **When:** Invoke the saved-model comparison command.
+- **Expect:** The plotting function receives the selected path and device.
+- **Why:** The command must compare the requested problem without training.
+
+### LossSeriesTests.test_failed_gif_save_preserves_existing_file
+
+- **Test ID:** CR30
+- **Given:** An existing GIF and a writer that fails during rendering.
+- **When:** Attempt to save a replacement.
+- **Expect:** The error propagates and the original file remains unchanged.
+- **Why:** Failed rendering must not damage a previous result.
+
+### LossSeriesTests.test_plot_saved_run_checks_preparation_before_loading_data
+
+- **Test ID:** CR24
+- **Given:** A run whose saved preparation cannot be verified.
+- **When:** Request its saved plots.
+- **Expect:** Verification fails before loading or generating data.
+- **Why:** Plotting must not silently recreate a missing dataset.
+
+### ComparisonRunnerTests.test_each_model_saves_a_loss_plot
+
+- **Test ID:** CR17
+- **Given:** Completed LSNO, SNO and FNO runs with epoch metrics.
+- **When:** Finish the comparison.
+- **Expect:** Each model saves `plots/loss.png`.
+- **Why:** The learning curves must be available for every model.
+
+### ComparisonRunnerTests.test_saved_run_plots_without_training
+
+- **Test ID:** CR18
+- **Given:** A completed LSNO run with metrics and a best checkpoint.
+- **When:** Regenerate its plots on CPU.
+- **Expect:** Loss and validation PNGs exist without launching training.
+- **Why:** Saved models must remain inspectable without retraining.
+
+### ComparisonRunnerTests.test_inspection_images_include_prediction_errors
+
+- **Test ID:** CR19
+- **Given:** An LSNO checkpoint and train and validation trajectories.
+- **When:** Create inspection plots.
+- **Expect:** Every figure requests prediction error panels.
+- **Why:** Prediction differences must be visible alongside the fields.
+
+### LossSeriesTests.test_resumed_epoch_replaces_previous_metrics
+
+- **Test ID:** CR20
+- **Given:** A resumed log repeats an epoch from an earlier log.
+- **When:** Read the metric series.
+- **Expect:** The repeated epoch uses the resumed values.
+- **Why:** Curves must not show stale measurements for a restarted epoch.
+
+### LossSeriesTests.test_plots_are_created_before_test_evaluation
+
+- **Test ID:** CR21
+- **Given:** Training has finished and inspection plots are requested.
+- **When:** Run the model stages.
+- **Expect:** Both plots are created before test evaluation.
+- **Why:** Plots remain available if later evaluation fails.
+
+### LossSeriesTests.test_plot_saved_run_rejects_a_locked_run
+
+- **Test ID:** CR22
+- **Given:** Another coordinator holds a model run's lock.
+- **When:** Request its saved plots.
+- **Expect:** A RuntimeError identifies the active coordinator.
+- **Why:** Concurrent processes must not publish conflicting figures and metadata.
+
+### LossSeriesTests.test_plot_command_uses_requested_run_and_device
+
+- **Test ID:** CR23
+- **Given:** A run path, two trajectories per role and CPU plotting.
+- **When:** Invoke the plot command.
+- **Expect:** The plotting function receives those values.
+- **Why:** The command must honor the selected run and resources.
 
 ### ComparisonRunnerTests.test_all_cases_create_separate_comparison_images
 
@@ -246,6 +510,16 @@ This test aims to verify that resuming a comparison does not retrain completed m
 - **Expect:** No new model training starts.
 - **Why:** An interrupted image stage must not require repeating completed training.
 
+### ComparisonRunnerTests.test_resume_accepts_equivalent_older_plan_without_retraining
+
+This test aims to verify that resume accepts an equivalent older plan.
+
+- **Test ID:** CR16
+- **Given:** Completed model checkpoints and a saved plan with the earlier model section.
+- **When:** Resume the unchanged campaign with the new configuration layout.
+- **Expect:** The existing checkpoints are reused without starting training.
+- **Why:** Reorganizing settings should not discard completed work.
+
 ### ComparisonRunnerTests.test_resume_rejects_changed_comparison_plan
 
 This test aims to verify that resume rejects changes to the comparison plan.
@@ -318,32 +592,32 @@ This test aims to verify that a comparison configuration can omit a selected cas
 - **Expect:** The resolved run has no selected case.
 - **Why:** The runner can compare every configured problem without a default problem.
 
-### ComparisonConfigTests.test_default_model_order
+### ComparisonConfigTests.test_configured_model_order
 
-This test aims to verify that comparison models default to LSNO, SNO, FNO.
+This test aims to verify that comparison keeps the configured model order.
 
 - **Test ID:** CC01
-- **Given:** An experiment without a comparison section.
+- **Given:** A models object listing LSNO, SNO and FNO in that order.
 - **When:** Load the comparison configuration.
 - **Expect:** The model names are lsno, sno and fno in that order.
-- **Why:** The requested default order must be explicit in the resolved settings.
+- **Why:** Models must run in the order chosen in the configuration.
 
-### ComparisonConfigTests.test_default_folds_follow_selected_experiment_fold
+### ComparisonConfigTests.test_selected_fold_is_kept
 
-This test aims to verify that the default comparison uses the selected fold.
+This test aims to verify that the comparison uses the selected fold.
 
 - **Test ID:** CC02
-- **Given:** An experiment selecting fold three and no comparison section.
+- **Given:** An experiment selecting fold three in data.folds.
 - **When:** Load the comparison configuration.
 - **Expect:** The selected comparison folds contain only fold three.
-- **Why:** A default comparison should use the experiment's explicit split.
+- **Why:** The comparison must use the experiment's explicit split.
 
-### ComparisonConfigTests.test_default_trajectory_count_is_five
+### ComparisonConfigTests.test_configured_trajectory_count_is_five
 
-This test aims to verify that the image count defaults to five trajectories per role.
+This test aims to verify that the image count is five trajectories per role.
 
 - **Test ID:** CC03
-- **Given:** An experiment without a comparison section.
+- **Given:** An experiment specifying five trajectories per role.
 - **When:** Load the comparison configuration.
 - **Expect:** trajectories_per_role is five.
 - **Why:** The requested train and validation inspection count must be explicit.
@@ -388,15 +662,55 @@ This test aims to verify that each selected model keeps its constructor override
 - **Expect:** Each override remains attached to its named model.
 - **Why:** Architectures have different constructor settings.
 
-### ComparisonConfigTests.test_existing_model_settings_are_used
+### ComparisonConfigTests.test_explicit_architecture_settings_are_used
 
-This test aims to verify that the comparison retains the experiment's model settings.
+This test aims to verify that comparison retains explicit architecture settings.
 
 - **Test ID:** CC16
-- **Given:** An LSNO experiment with grid size 128 and six explicit shear levels.
-- **When:** Load the comparison with no LSNO override.
-- **Expect:** The comparison's LSNO parameters include that grid and shear schedule.
-- **Why:** Selecting several models must not discard the existing model configuration.
+- **Given:** An LSNO model with core width six.
+- **When:** Load the campaign configuration.
+- **Expect:** The LSNO comparison parameters contain core width six.
+- **Why:** An explicit architecture choice should carry through to its comparison.
+
+### ComparisonConfigTests.test_grid_is_derived_from_comparison_data
+
+This test aims to verify that the comparison leaves grid selection to the data.
+
+- **Test ID:** CC29
+- **Given:** An LSNO model with no grid override.
+- **When:** Load a campaign configuration.
+- **Expect:** The LSNO comparison parameters do not contain grid_size.
+- **Why:** The runner must obtain the grid size from each selected case.
+
+### ComparisonConfigTests.test_automatic_shears_are_resolved_per_case
+
+This test aims to verify that comparison accepts an automatic shear schedule.
+
+- **Test ID:** CC30
+- **Given:** LSNO and SNO comparison settings with shears set to auto.
+- **When:** Load the comparison settings.
+- **Expect:** Both models receive the automatic schedule marker None.
+- **Why:** Each case must choose its schedule using its own training grid.
+
+### ComparisonConfigTests.test_explicit_comparison_shears_are_preserved
+
+This test aims to verify that comparison keeps a user-supplied shear schedule.
+
+- **Test ID:** CC31
+- **Given:** An LSNO comparison with shear schedule [1, 2].
+- **When:** Load the comparison settings.
+- **Expect:** The LSNO schedule is [1, 2].
+- **Why:** Users must be able to select directional scales explicitly.
+
+### ComparisonConfigTests.test_automatic_warp_smoothing_is_selected
+
+This test aims to verify that automatic warp smoothing reaches the model.
+
+- **Test ID:** CC32
+- **Given:** LSNO settings with warp_sigma set to auto.
+- **When:** Load the campaign settings.
+- **Expect:** The resolved LSNO setting uses None for its automatic smoothing.
+- **Why:** The model must derive its default smoothing from the actual grid.
 
 ### ComparisonConfigTests.test_unknown_model_parameter_is_rejected
 
@@ -408,24 +722,24 @@ This test aims to verify that misspelled model constructor parameters are reject
 - **Expect:** A TypeError identifies the FNO parameter section.
 - **Why:** An architecture typo must not silently use a different model.
 
-### ComparisonConfigTests.test_parameters_for_unselected_model_are_rejected
+### ComparisonConfigTests.test_model_parameters_must_be_an_object
 
-This test aims to verify that overrides belong to a selected model.
+This test aims to verify that model settings must be an object.
 
 - **Test ID:** CC09
-- **Given:** A comparison selecting FNO with an LSNO parameter override.
+- **Given:** An FNO model whose settings are a list.
 - **When:** Load the comparison configuration.
-- **Expect:** A ValueError identifies model_parameters.
-- **Why:** Unused settings must not silently give a false impression of the run.
+- **Expect:** A TypeError identifies models.fno.
+- **Why:** Each model must have an explicit parameter object.
 
 ### ComparisonConfigTests.test_duplicate_models_are_rejected
 
 This test aims to verify that the same model cannot be selected twice.
 
 - **Test ID:** CC10
-- **Given:** A comparison model list containing fno twice.
+- **Given:** A models object containing fno twice.
 - **When:** Load the comparison configuration.
-- **Expect:** A ValueError identifies duplicate models.
+- **Expect:** A ValueError identifies the duplicate JSON key.
 - **Why:** Duplicate names would collide in comparison results and run directories.
 
 ### ComparisonConfigTests.test_unknown_model_is_rejected
@@ -435,7 +749,7 @@ This test aims to verify that comparison model names must be supported.
 - **Test ID:** CC11
 - **Given:** A comparison containing the misspelled model name snn.
 - **When:** Load the comparison configuration.
-- **Expect:** A ValueError identifies comparison.models.
+- **Expect:** A ValueError identifies models.
 - **Why:** A misspelling must not silently select another architecture.
 
 ### ComparisonConfigTests.test_duplicate_folds_are_rejected
@@ -468,15 +782,15 @@ This test aims to verify that the requested trajectory count is a positive integ
 - **Expect:** Each count raises a TypeError or ValueError naming trajectories_per_role.
 - **Why:** The number of inspection images must be explicit and usable.
 
-### ComparisonConfigTests.test_single_run_loader_rejects_comparison_section
+### ComparisonConfigTests.test_single_run_loader_rejects_campaign
 
-This test aims to verify that the single-run loader rejects comparison settings.
+This test aims to verify that the single-run loader rejects campaign settings.
 
 - **Test ID:** CC15
-- **Given:** An experiment file with a comparison section.
+- **Given:** A campaign configuration with a models section.
 - **When:** Load it with the single-model experiment loader.
-- **Expect:** A ValueError identifies the comparison section.
-- **Why:** The current runner must not silently ignore the requested model sequence.
+- **Expect:** A ValueError identifies the models section.
+- **Why:** A worker must not silently ignore the requested model sequence.
 
 ### ComparisonConfigTests.test_repeated_holdout_uses_repeat_count
 
@@ -495,7 +809,7 @@ This test aims to verify that a comparison fold index is an integer.
 - **Test ID:** CC18
 - **Given:** A fold list containing true.
 - **When:** Load the comparison configuration.
-- **Expect:** A TypeError identifies comparison.folds.
+- **Expect:** A TypeError identifies data.folds.
 - **Why:** A boolean must not silently select a numbered fold.
 
 ### ComparisonConfigTests.test_empty_models_are_rejected
@@ -503,9 +817,9 @@ This test aims to verify that a comparison fold index is an integer.
 This test aims to verify that at least one model is selected.
 
 - **Test ID:** CC19
-- **Given:** An empty model list.
+- **Given:** An empty models object.
 - **When:** Load the comparison configuration.
-- **Expect:** A ValueError identifies comparison.models.
+- **Expect:** A ValueError identifies models.
 - **Why:** A comparison without models cannot produce predictions.
 
 ### ComparisonConfigTests.test_empty_folds_are_rejected
@@ -515,7 +829,7 @@ This test aims to verify that at least one fold is selected.
 - **Test ID:** CC20
 - **Given:** An empty fold list.
 - **When:** Load the comparison configuration.
-- **Expect:** A ValueError identifies comparison.folds.
+- **Expect:** A ValueError identifies data.folds.
 - **Why:** A comparison needs a saved train, validation and test split.
 
 ### ComparisonConfigTests.test_root_derives_case_path_from_case_name
@@ -589,6 +903,14 @@ This test aims to verify that the shared root names a directory explicitly.
 - **Why:** An invalid root must not silently select the working directory.
 
 ## test_rollout_plots.py
+
+### RolloutPlotTests.test_gif_rejects_overflow_in_error
+
+- **Test ID:** RP16
+- **Given:** Opposite finite values whose difference exceeds float64.
+- **When:** Save an animated forecast.
+- **Expect:** A ValueError reports that the error cannot be represented.
+- **Why:** GIF error panels must not silently display an overflowing difference.
 
 ### RolloutPlotTests.test_displays_numerical_fields_and_model_outputs
 
@@ -742,75 +1064,101 @@ This test aims to verify that an unrepresentable error is reported.
 
 ## test_runner.py
 
-### RunnerTests.test_cli_runs_all_cases_when_index_is_omitted
+### CheckpointScopeTests.test_saved_run_alias_must_match_configured_run_name
 
-This test aims to verify that the command line runs all cases without an index.
+- **Test ID:** RU51
+- **Given:** A run directory is an alias to another fold's directory.
+- **When:** Check it against the linked run's configuration.
+- **Expect:** A ValueError reports the directory mismatch.
+- **Why:** Links must not hide a checkpoint's model and fold identity.
 
-- **Test ID:** RU11
-- **Given:** A command containing an experiment path but no case index.
-- **When:** Run the command-line entry point.
-- **Expect:** The all-cases runner receives the experiment path.
-- **Why:** A user can run the whole campaign without specifying a problem.
+### CheckpointScopeTests.test_fresh_training_does_not_load_local_checkpoint
 
-### RunnerTests.test_all_cases_are_run_in_configuration_order
+- **Test ID:** RU40
+- **Given:** The selected run has a joint checkpoint.
+- **When:** Start a fresh fit.
+- **Expect:** Lightning receives no checkpoint path.
+- **Why:** A fresh run must not silently reuse weights.
 
-This test aims to verify that all configured cases are passed to the runner.
+### CheckpointScopeTests.test_resume_does_not_search_other_problem_for_checkpoint
 
-- **Test ID:** RU31
-- **Given:** Two configured cases and no selected run case.
-- **When:** Run the complete comparison campaign.
-- **Expect:** The runner receives indices zero and one in order.
-- **Why:** Every problem must receive its own comparison.
+- **Test ID:** RU41
+- **Given:** Only a different problem has a checkpoint.
+- **When:** Resume the selected run.
+- **Expect:** Lightning receives no checkpoint path.
+- **Why:** A missing local checkpoint must not trigger a search elsewhere.
 
-### RunnerTests.test_resume_starts_unfinished_cases_with_saved_revisions
+### CheckpointScopeTests.test_resume_loads_only_current_run_checkpoint
 
-This test aims to verify that resume also starts cases not yet reached.
+- **Test ID:** RU42
+- **Given:** Both the selected run and another problem have checkpoints.
+- **When:** Resume the selected run.
+- **Expect:** Lightning receives the selected run's checkpoint.
+- **Why:** Checkpoints belong to their problem, model and fold.
 
-- **Test ID:** RU32
-- **Given:** The first case has a saved plan with source revisions and the second has not started.
-- **When:** Resume the complete comparison campaign.
-- **Expect:** The first case resumes and the second starts with the saved revisions.
-- **Why:** An interrupted multi-problem run must continue without losing provenance.
+### CheckpointScopeTests.test_resume_rejects_checkpoint_linked_to_another_run
 
-### RunnerTests.test_all_case_run_rejects_existing_comparison_before_starting
+- **Test ID:** RU43
+- **Given:** The selected run's last checkpoint links to another problem.
+- **When:** Resume joint training.
+- **Expect:** A ValueError stops the load.
+- **Why:** A local-looking link must not select another run's weights.
 
-This test aims to verify that a new campaign checks all case destinations first.
+### CheckpointScopeTests.test_resume_accepts_checkpoint_link_within_current_stage
 
-- **Test ID:** RU33
-- **Given:** The second case already has a comparison directory.
-- **When:** Start a new campaign without resume.
-- **Expect:** The runner raises an error before starting either case.
-- **Why:** Existing results must not be overwritten after earlier cases finish training.
+- **Test ID:** RU44
+- **Given:** The last checkpoint links to a file in the same checkpoint directory.
+- **When:** Resume joint training.
+- **Expect:** Lightning receives the local link.
+- **Why:** Local links can identify the selected run's own weights.
 
-### RunnerTests.test_all_case_resume_requires_an_existing_comparison
+### CheckpointScopeTests.test_best_checkpoint_rejects_link_to_another_run
 
-This test aims to verify that resume requires a previously started campaign.
+- **Test ID:** RU45
+- **Given:** A best checkpoint links to a different problem's checkpoint.
+- **When:** Select it for evaluation.
+- **Expect:** A ValueError stops the load.
+- **Why:** Evaluation must use the selected run's weights.
 
-- **Test ID:** RU34
-- **Given:** A configuration for which no comparison directory exists.
-- **When:** Resume the complete campaign.
-- **Expect:** A FileNotFoundError is raised.
-- **Why:** Resume should not silently start an unrelated new campaign.
+### CheckpointScopeTests.test_pretraining_rejects_link_to_another_run
 
-### RunnerTests.test_all_case_resume_rejects_inconsistent_revisions
+- **Test ID:** RU46
+- **Given:** A transport checkpoint links to a different problem.
+- **When:** Load it for joint training.
+- **Expect:** A ValueError occurs before reading weights.
+- **Why:** Pretraining weights must come from the same run.
 
-This test aims to verify that resumed cases share source revisions.
+### CheckpointScopeTests.test_saved_run_directory_must_match_configuration
 
-- **Test ID:** RU35
-- **Given:** Two existing case plans recording different source revisions.
-- **When:** Resume the complete campaign.
-- **Expect:** A ValueError identifies the inconsistent revisions.
-- **Why:** One campaign should not mix different source versions silently.
+- **Test ID:** RU47
+- **Given:** A problem A configuration and a problem B run directory.
+- **When:** Check the saved run directory.
+- **Expect:** A ValueError identifies the configured directory.
+- **Why:** A copied configuration must not redirect a worker to another run.
 
-### RunnerTests.test_all_case_run_rejects_changed_configuration
+### CheckpointScopeTests.test_pretraining_resume_does_not_load_joint_checkpoint
 
-This test aims to verify that changing the configuration stops the campaign.
+- **Test ID:** RU48
+- **Given:** A joint checkpoint exists but a pretraining checkpoint does not.
+- **When:** Resume transport pretraining.
+- **Expect:** Lightning receives no checkpoint path.
+- **Why:** The two stages have different weights and optimizer states.
 
-- **Test ID:** RU36
-- **Given:** A two-case campaign whose configuration changes after the first case.
-- **When:** The runner moves to the second case.
-- **Expect:** It raises an error before starting the second case.
-- **Why:** All problems in a campaign must use the same configured settings.
+### CheckpointScopeTests.test_prediction_rejects_checkpoint_from_another_run
+
+- **Test ID:** RU49
+- **Given:** A problem A run and a checkpoint path from problem B.
+- **When:** Load a prediction model.
+- **Expect:** A ValueError occurs before reading weights.
+- **Why:** Prediction plots must use the selected model's checkpoint.
+
+### CheckpointScopeTests.test_pretraining_rejects_linked_stage_from_another_run
+
+- **Test ID:** RU50
+- **Given:** The pretraining directory links to another problem's stage.
+- **When:** Load the pretrained transport.
+- **Expect:** A ValueError occurs before reading weights.
+- **Why:** The stage itself must stay in the selected run directory.
 
 ### RunnerTests.test_index_selects_case_in_configuration_order
 
@@ -911,6 +1259,76 @@ This test aims to verify that LSNO pretraining is handed to joint training.
 - **When:** Run the first case through pretraining, joint training and testing.
 - **Expect:** Pretraining and run statuses are completed with separate checkpoints.
 - **Why:** The trained warp must be available to the joint training stage.
+
+### RunnerTests.test_cli_runs_all_cases_when_index_is_omitted
+
+This test aims to verify that the command line runs all cases without an index.
+
+- **Test ID:** RU11
+- **Given:** A command containing an experiment path but no case index.
+- **When:** Run the command-line entry point.
+- **Expect:** The all-cases runner receives the experiment path.
+- **Why:** A user can run the whole campaign without specifying a problem.
+
+### RunnerTests.test_all_cases_are_run_in_configuration_order
+
+This test aims to verify that all configured cases are passed to the runner.
+
+- **Test ID:** RU31
+- **Given:** Two configured cases and no selected run case.
+- **When:** Run the complete comparison campaign.
+- **Expect:** The runner receives indices zero and one in order.
+- **Why:** Every problem must receive its own comparison.
+
+### RunnerTests.test_resume_starts_unfinished_cases_with_saved_revisions
+
+This test aims to verify that resume also starts cases not yet reached.
+
+- **Test ID:** RU32
+- **Given:** The first case has a saved plan with source revisions and the second has not started.
+- **When:** Resume the complete comparison campaign.
+- **Expect:** The first case resumes and the second starts with the saved revisions.
+- **Why:** An interrupted multi-problem run must continue without losing provenance.
+
+### RunnerTests.test_all_case_run_rejects_existing_comparison_before_starting
+
+This test aims to verify that a new campaign checks all case destinations first.
+
+- **Test ID:** RU33
+- **Given:** The second case already has a comparison directory.
+- **When:** Start a new campaign without resume.
+- **Expect:** The runner raises an error before starting either case.
+- **Why:** Existing results must not be overwritten after earlier cases finish training.
+
+### RunnerTests.test_all_case_resume_requires_an_existing_comparison
+
+This test aims to verify that resume requires a previously started campaign.
+
+- **Test ID:** RU34
+- **Given:** A configuration for which no comparison directory exists.
+- **When:** Resume the complete campaign.
+- **Expect:** A FileNotFoundError is raised.
+- **Why:** Resume should not silently start an unrelated new campaign.
+
+### RunnerTests.test_all_case_resume_rejects_inconsistent_revisions
+
+This test aims to verify that resumed cases share source revisions.
+
+- **Test ID:** RU35
+- **Given:** Two existing case plans recording different source revisions.
+- **When:** Resume the complete campaign.
+- **Expect:** A ValueError identifies the inconsistent revisions.
+- **Why:** One campaign should not mix different source versions silently.
+
+### RunnerTests.test_all_case_run_rejects_changed_configuration
+
+This test aims to verify that changing the configuration stops the campaign.
+
+- **Test ID:** RU36
+- **Given:** A two-case campaign whose configuration changes after the first case.
+- **When:** The runner moves to the second case.
+- **Expect:** It raises an error before starting the second case.
+- **Why:** All problems in a campaign must use the same configured settings.
 
 ### RunnerTests.test_two_cpu_workers_train_with_slurm_allocation_variables
 
@@ -2160,6 +2578,56 @@ This test aims to verify that two-rank pretraining matches single-rank predictio
 
 ## test_training.py
 
+### TrainingTests.test_nonfinite_gradient_identifies_parameter
+
+This test aims to verify that the gradient check identifies a nonfinite parameter gradient.
+
+- **Test ID:** TR19
+- **Given:** A model whose weight gradient contains NaN.
+- **When:** Check its gradients before an optimizer update.
+- **Expect:** The error names the weight and the number of nonfinite values.
+- **Why:** A bad backward pass should be traced before it corrupts model weights.
+
+### TrainingTests.test_gradient_norm_overflow_is_rejected
+
+This test aims to verify that the gradient check rejects an overflowing norm.
+
+- **Test ID:** TR20
+- **Given:** A weight gradient with finite values whose float32 norm overflows.
+- **When:** Check its gradients before an optimizer update.
+- **Expect:** The error names the weight and reports zero nonfinite values.
+- **Why:** An infinite clipping norm can corrupt weights even when entries are finite.
+
+### TrainingTests.test_finite_gradients_are_unchanged_by_check
+
+This test aims to verify that checking finite gradients does not modify them.
+
+- **Test ID:** TR21
+- **Given:** A model with a finite weight gradient.
+- **When:** Check its gradients before an optimizer update.
+- **Expect:** The gradient retains its original value.
+- **Why:** Diagnostic validation must not change a valid training update.
+
+### TrainingTests.test_training_stops_before_update_for_nonfinite_backward
+
+This test aims to verify that Lightning stops before applying a nonfinite gradient.
+
+- **Test ID:** TR22
+- **Given:** A model with finite forward predictions and a backward pass returning NaN.
+- **When:** Train one joint rollout batch.
+- **Expect:** Training reports the bad weight gradient and leaves its weight unchanged.
+- **Why:** Finite predictions and loss do not guarantee a safe optimizer update.
+
+### TrainingTests.test_two_rank_training_stops_for_one_rank_nonfinite_gradient
+
+This test aims to verify that distributed training stops on a nonfinite gradient.
+
+- **Test ID:** TR23
+- **Given:** Two training ranks and a backward pass that returns NaN on rank one.
+- **When:** Train one batch with distributed gradient averaging.
+- **Expect:** Training raises an error identifying the nonfinite gradient.
+- **Why:** A bad gradient on one device must not silently corrupt all model replicas.
+
 ### TrainingTests.test_training_logs_each_loss_component_per_step
 
 This test aims to verify that Lightning reports each training loss component.
@@ -2623,6 +3091,26 @@ This test aims to verify that set_epoch requires a nonnegative integer.
 - **Why:** The shuffle seed must correspond to an explicit epoch number.
 
 ## test_losses.py
+
+### RolloutTests.test_nonfinite_prediction_reports_first_forecast_step
+
+This test aims to verify that rollout reports the earliest nonfinite forecast step.
+
+- **Test ID:** LO40
+- **Given:** Two trajectories whose predictions become nonfinite on steps three and two.
+- **When:** Forecast four frames after two history frames.
+- **Expect:** The error identifies step two, trajectory frame three and batch sample one.
+- **Why:** The first failure helps distinguish an immediate model error from rollout instability.
+
+### RolloutTests.test_nonfinite_prediction_reports_nan_count
+
+This test aims to verify that rollout reports NaNs in the first invalid frame.
+
+- **Test ID:** LO41
+- **Given:** One predicted frame containing two NaNs and one finite value.
+- **When:** Forecast the first frame.
+- **Expect:** The error reports NaN=2 and Inf=0.
+- **Why:** The traceback must distinguish NaNs from infinities when diagnosing a failure.
 
 ### StepLossTests.test_relative_l2_has_the_expected_prediction_gradient
 

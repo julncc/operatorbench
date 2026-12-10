@@ -9,7 +9,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from operatorbench.visualization.rollout_plots import plot_rollout_comparison
+from operatorbench.visualization.rollout_plots import plot_rollout_comparison, save_rollout_gif
 
 
 class RolloutPlotTests(unittest.TestCase):
@@ -247,6 +247,20 @@ class RolloutPlotTests(unittest.TestCase):
         prediction = np.full((1, 2, 2), 1e308)
         with self.assertRaisesRegex(ValueError, "errors.*finite"):
             self.plot(reference, {"FNO": prediction}, show_error=True)
+
+    def test_gif_rejects_overflow_in_error(self):
+        """This test aims to verify that GIF errors cannot overflow silently.
+
+        Test ID: RP16
+        Given: Opposite finite float64 fields near the largest representable value.
+        When: Save the predicted trajectory as a GIF.
+        Expect: A ValueError reports the unrepresentable error.
+        Why: Animated errors must be subject to the same checks as static plots.
+        """
+        reference = np.full((1, 2, 2), -1e308)
+        prediction = np.full((1, 2, 2), 1e308)
+        with self.assertRaisesRegex(ValueError, "errors.*finite"):
+            save_rollout_gif(reference, prediction, "unused.gif", first_frame=0, model_name="FNO")
 
 
 if __name__ == "__main__":

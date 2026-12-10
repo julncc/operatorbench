@@ -9,7 +9,7 @@ experiment runner are implemented.
 ## Run the experiments
 
 The [all-experiments configuration](examples/all_experiments.json) contains
-15 generated problem cases. Each case trains LSNO, SNO and FNO on all five
+16 generated problem cases. Each case trains LSNO, SNO and FNO on all five
 folds by default. Run every case, in configuration order, with:
 
 ```sh
@@ -17,7 +17,7 @@ MPLBACKEND=Agg python -m operatorbench.runner operatorbench/examples/all_experim
 ```
 
 The cases run sequentially on the allocated node. To distribute them across a
-SLURM array, use indices `0-14` and pass `"$SLURM_ARRAY_TASK_ID"` as the final
+SLURM array, use indices `0-15` and pass `"$SLURM_ARRAY_TASK_ID"` as the final
 argument. Each job then runs one case and all its selected folds. The case
 order is:
 
@@ -38,34 +38,48 @@ order is:
 | 12 | advection_fourier |
 | 13 | advection_bent_ridge |
 | 14 | advection_anisotropic_ridge |
+| 15 | forced_navier_stokes |
 
-Each case has 1,280 independent trajectories, 50 observations spaced by 0.01,
-and five group folds. One fold has 768 training, 256 validation and 256 test
-trajectories. The grid is 128×128 except for the two ridge cases, which require
+Each case has 1,280 independent trajectories, 50 observations and five group
+folds. One fold has 768 training, 256 validation and 256 test trajectories.
+Observations are spaced by 0.01 except for forced Navier–Stokes, which saves
+times 1 through 50. Its output grid is 64×64; the solve grid is 256×256. The
+remaining grids are 128×128 except for the two ridge cases, which require
 256×256. The wave cases have two channels. Training, validation and testing
 currently use the same grid; this configuration does not perform resolution
-transfer. The 15 raw trajectory collections occupy about 90 GiB in total;
+transfer. The raw trajectory collections occupy about 91 GiB in total;
 check available storage and host memory before launching the full array.
 The configuration includes the generated variants currently implemented;
-multi-orientation diffusion and external datasets are not included.
+multi-orientation diffusion and external datasets are not included. Forced
+Navier–Stokes uses 500,000 numerical steps per trajectory, or 640 million steps
+for the configured population, so its generation can take substantial time.
+
+The campaign selects `"training": {"loss": "mse", ...}`. Set `loss` to
+`"relative_l2"` to use the relative objective instead. The choice applies to
+both transport pretraining and joint training. LSNO's configured alignment
+and velocity terms remain active; validation and checkpoint selection still
+use full-rollout relative L2. The `history-10-mse` run name separates this
+diagnostic from earlier runs while allowing the same saved data to be reused.
 
 `data.root` sets the common directory for all cases; a relative root is resolved
 against the configuration file. Each case's data and results live under a
 subdirectory named after the case. Set `data.root` to an absolute path to use a
-different filesystem. The full array trains 15 cases × 5 folds × 3 models, or
-225 model runs.
+different filesystem. The full array trains 16 cases × 5 folds × 3 models, or
+240 model runs.
 
 For a single-case example, run:
 
 ```sh
-MPLBACKEND=Agg python -m operatorbench.runner operatorbench/examples/unified_experiment.json 0
+MPLBACKEND=Agg python -m operatorbench.runner operatorbench/examples/all_experiments.json 15
 ```
 
 The optional final argument is the **zero-based index** into `data.cases`;
 without it the runner processes every case. The selected case is recorded in
 each saved configuration. The runner generates the Datum preparation if needed, then
 trains the selected models for each selected fold. The default order is LSNO,
-SNO, FNO, on the fold in `data.fold`. LSNO uses transport pretraining when enabled.
+SNO, FNO, on each fold in `data.folds`. After all configured models finish a
+fold, the runner makes that fold's multi-model comparison before starting the
+next fold. LSNO uses transport pretraining when enabled.
 The example requests eight GPUs, 52 generation workers (`data.workers`) and
 four loading workers (`execution.workers`) per training process. On eight GPUs,
 that means 32 loading workers. Generation and training are separate stages.
@@ -121,14 +135,26 @@ continue an interrupted comparison with the same settings and saved data.
 Completed models are verified and reused; an unfinished model resumes from its
 latest available checkpoint. Without a case index, resume also starts cases
 that the campaign had not reached, using its recorded source revisions. The
-runner checks saved settings and preparation
+runner accepts an earlier configuration layout when its resolved models, data,
+folds and training settings match the current request. It checks saved settings and preparation
 files before resuming; Datum checks trajectory arrays when loading them.
 Optional `--datum-revision` and `--operatorbench-revision` arguments record
 explicit source revisions; omitted revisions remain unknown.
 
+Joint training uses no joint checkpoint for a new run. With `--resume`, it
+checks only that model and fold's `checkpoints/last.ckpt`; if absent, joint
+training starts without a joint checkpoint. Transport pretraining uses only
+the same run's `pretraining/checkpoints/last.ckpt`. Evaluation uses the
+selected checkpoint in the same run. Checkpoint links must resolve within the
+appropriate stage's checkpoint directory. The worker logs the selected resume
+paths. A checkpoint copied into that directory cannot be identified as belonging
+to a different run from its path alone.
+
 Training and pretraining metrics are saved as CSV files in each stage's
-`metrics/` folder. Loss plots, GIFs and an expanded evaluation report are not
-yet generated. Eight-GPU and multi-node SLURM execution have not been tested here.
+`metrics/` folder. Each trained model also saves `plots/loss.png`: one panel
+compares train and validation prediction losses per step, and another shows
+validation full-rollout relative L2. An expanded evaluation report is not yet
+generated. Eight-GPU and multi-node SLURM execution have not been tested here.
 
 Each local worker loads all three data roles into host memory. For 1,280
 single-channel trajectories of 50 frames at 128×128, the field arrays alone
@@ -145,20 +171,24 @@ color scale. Optional error panels show prediction minus numerical solution on
 a shared symmetric scale.
 
 ```python
-from operatorbench.visualization.rollout_plots import plot_rollout_comparison
+from operatorbench.visualization.rollout_plots import plot_rollout_comparison, save_rollout_gif
 import matplotlib.pyplot as plt
 
 # reference and prediction contain one scalar field per forecast step.
 figure, axes = plot_rollout_comparison(
-    reference, {"LSNO": prediction}, first_frame=10
+    reference, {"LSNO": prediction}, first_frame=10, show_error=True
 )
 figure.savefig("rollout.png")
 plt.close(figure)
+save_rollout_gif(reference, prediction, "rollout.gif", first_frame=10, model_name="LSNO")
 ```
 
 Each model run saves images under `plots/predictions/train/` and
 `plots/predictions/val/`, plus an `inspection.json` listing the record, group,
-source and checkpoint for each image. The first five saved trajectories per
+source and checkpoint for each image. Each figure shows the numerical field,
+the prediction and their signed difference. Each selected trajectory also has
+a GIF showing every forecast step with the same three panels. Field and error
+color scales stay fixed throughout each GIF. The first five saved trajectories per
 role are used by default. Each fold's comparison is saved under
 `comparisons/<run.name>/fold-<fold>/` with its test record and model checkpoints
 in `comparison.json`. All models use the first saved test trajectory in that
@@ -166,78 +196,90 @@ fold. The comparison selects checkpoints using validation, without using test
 results for selection. At least the configured number of trajectories must be
 available in both training and validation roles.
 
+To regenerate plots for a saved model without training, use its run directory:
+
+```sh
+python -m operatorbench.runner --plot-run /path/to/runs/history-10-mse-lsno-fold-0
+```
+
+This uses CPU and plots five trajectories per role by default. Set
+`--trajectories-per-role 2` to change the count, or `--plot-device cuda` to use
+one visible GPU. The selected checkpoint and completed-epoch metrics must exist.
+The command refuses to plot a model run while another process owns its run lock;
+other models and jobs can continue. It reads the saved data but does not retrain
+or change checkpoints.
+
+To compare every completed model run for a problem, use the problem's data
+directory rather than a model run directory:
+
+```sh
+python -m operatorbench.runner --plot-comparison /path/to/diffusion_isotropic
+```
+
+This discovers completed runs, uses each run's best validation checkpoint and
+places every run in its own row with signed error panels. It creates separate images for each fold,
+history length and trajectory length, using the first saved test trajectory in
+that fold. Outputs and checkpoint provenance are saved under
+`comparisons/saved-models/`. Plotting uses CPU by default; `--plot-device cuda`
+selects a visible GPU. Active or incomplete runs are not included.
+
 For the example's first fold, the relevant output is organized as:
 
 ```text
 diffusion-data/
   runs/
-    history-10-lsno-fold-0/
+    history-10-mse-lsno-fold-0/
       checkpoints/
       metrics/
+      plots/loss.png
       plots/predictions/train/
       plots/predictions/val/
       plots/predictions/inspection.json
       result.json
-    history-10-sno-fold-0/
-    history-10-fno-fold-0/
-  comparisons/history-10/
+    history-10-mse-sno-fold-0/
+    history-10-mse-fno-fold-0/
+  comparisons/history-10-mse/
     plan.json
     fold-0/channel-000.png
     fold-0/comparison.json
 ```
 
-## Comparison configuration
+## Experiment configuration
 
-`load_comparison` reads the experiment settings and an optional `comparison`
-section. The comparison defaults to `lsno`, `sno`, `fno`, the experiment's
-selected fold, and five train and validation trajectories per model. For
-example, this section selects two models and two folds:
+The `models` object selects the models and their order. Set `data.folds` to
+choose the saved folds and `visualization.trajectories_per_role` to choose
+the number of train and validation examples plotted for each model. For example:
 
 ```json
-"comparison": {
-  "models": ["lsno", "fno"],
-  "folds": [0, 1],
-  "trajectories_per_role": 5,
-  "model_parameters": {
-    "lsno": {"core_width": 10},
-    "fno": {"hidden_channels": 20}
-  }
+"models": {
+  "lsno": {"shears": "auto", "core_width": 10},
+  "fno": {"hidden_channels": 20, "n_modes": [24, 22]}
 }
 ```
 
-The experiment's `model` settings are the starting settings for that model;
-the comparison's model-specific settings override them. Other models use their
-constructor defaults and specified overrides. Missing required constructor
-inputs are to be supplied from the selected data during model construction.
-In `comparison.model_parameters`, setting `history`, `channels_per_frame`,
-`grid_size`, `in_channels` or `out_channels` to `null` uses the selected data's
-history, channel count or grid. This is useful when cases have different shapes.
-Constructor values are checked when the models are built.
+The runner obtains history, channel count and grid size from the rollout and
+selected case, and saves each model's resolved settings with its run. Omitted
+architecture parameters use the model's defaults.
+
+For LSNO and SNO, `"shears": "auto"` chooses `[1, 1, 2, 2, 4, 4]` for
+training grids up to 128 and `[1, 1, 2, 2, 4, 4, 8]` for larger grids. Supply
+a list instead to choose the schedule explicitly. The comparison resolves the
+automatic choice separately for each case. Constructor values are checked when
+the models are built.
+
+For LSNO, `"warp_sigma": "auto"` uses the grid-dependent default smoothing;
+set a positive number to choose it explicitly in training-grid pixels.
 
 ```python
 from operatorbench.experiment_config import load_comparison
 
-settings = load_comparison("experiment.json")
-print(settings["comparison"])
+settings = load_comparison("operatorbench/examples/all_experiments.json")
+print(settings["experiment"]["data"]["cases"][0]["path"])
 ```
 
-This loader only reads and validates settings. The runner uses it to execute
-the comparison; the separate `load_experiment` loader accepts single-model
-settings and rejects a `comparison` section.
-
-## Experiment configuration
-
-[unified_experiment.json](examples/unified_experiment.json) puts Datum cases,
-rollout, model, training, pretraining, execution and run settings in one file.
-
-```python
-from operatorbench.experiment_config import load_experiment
-
-settings = load_experiment("operatorbench/examples/unified_experiment.json")
-print(settings["data"]["cases"][0]["path"])
-print(settings["model"]["parameters"])
-print(settings["training"])
-```
+This loader only reads and validates settings. It does not generate data or
+train models. The runner creates a resolved single-model configuration for
+each model and fold before launching its worker.
 
 The `run.name` names a comparison within each case, and `run.seed` controls
 training. No `run.case` is needed: the runner selects each problem from
@@ -308,8 +350,7 @@ architecture, preparation and split files. It does not independently verify
 trajectory arrays, the checkpoint, source revision or dependency compatibility.
 The recorded preparation path is absolute, so moving the data requires a new
 run until relocation is supported. The runner coordinates this check and
-distributed writes; loss and prediction plots and expanded evaluation remain
-separate work.
+distributed writes. An expanded evaluation report remains separate work.
 
 ## Model configuration
 

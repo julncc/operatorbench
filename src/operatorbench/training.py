@@ -15,6 +15,28 @@ from .losses import rollout, rollout_loss
 from .metrics import relative_l2_full
 
 
+def _check_gradients(model):
+    """Reject nonfinite gradients or a norm that would break gradient clipping."""
+    gradients = [
+        (name, parameter.grad.detach())
+        for name, parameter in model.named_parameters()
+        if parameter.grad is not None
+    ]
+    if not gradients:
+        return
+    norms = torch.stack([torch.linalg.vector_norm(value) for _, value in gradients])
+    total = torch.linalg.vector_norm(norms)
+    if torch.isfinite(total):
+        return
+    invalid = []
+    for (name, value), norm in zip(gradients, norms):
+        if not torch.isfinite(norm):
+            count = int((~torch.isfinite(value)).sum().item())
+            invalid.append(f"{name} ({count} nonfinite values)")
+    detail = ", ".join(invalid) if invalid else "all parameter norms are finite"
+    raise ValueError(f"gradient norm is nonfinite before optimizer update: {detail}")
+
+
 class TrajectoryData(pl.LightningDataModule):
     """Create one disjoint trajectory shard per Lightning process."""
 
@@ -51,8 +73,9 @@ class RolloutTraining(pl.LightningModule):
 
     ``loss`` is ``relative_l2`` or ``mse``. LSNO's configured ``w_align`` and
     already-weighted velocity penalty are included. The model is optimized with
-    Adam and an epoch-based StepLR. This module implements joint training; it
-    does not perform transport-only pretraining.
+    Adam and an epoch-based StepLR. Nonfinite gradients and gradient norms stop
+    training before clipping or an optimizer update. This module implements
+    joint training; it does not perform transport-only pretraining.
     """
 
     def __init__(
@@ -100,6 +123,10 @@ class RolloutTraining(pl.LightningModule):
 
     def forward(self, inputs):
         return self.model(inputs)
+
+    def on_before_optimizer_step(self, optimizer):
+        """Check gradients after distributed reduction and before clipping."""
+        _check_gradients(self.model)
 
     def training_step(self, batch, batch_idx):
         context, targets = batch

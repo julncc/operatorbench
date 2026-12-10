@@ -19,7 +19,7 @@ from operatorbench.experiment_files import (
     verify_run,
 )
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "unified_experiment.json"
+EXAMPLE = Path(__file__).resolve().parent / "fixtures" / "single_experiment.json"
 
 
 class ExperimentFilesTests(unittest.TestCase):
