@@ -184,6 +184,7 @@ def _model(value, history):
 
 
 def _training(value):
+    has_normalization = isinstance(value, dict) and "normalization" in value
     settings = _section(
         value,
         ("loss",),
@@ -196,11 +197,14 @@ def _training(value):
             "scheduler_gamma": 0.5,
             "gradient_clip_val": 10.0,
             "checkpoint_steps": True,
+            "normalization": "max_abs",
         },
         "training",
     )
     if settings["loss"] not in ("relative_l2", "mse"):
         raise ValueError("training.loss must be relative_l2 or mse")
+    if settings["normalization"] not in ("none", "max_abs"):
+        raise ValueError("training.normalization must be none or max_abs")
     for name in ("epochs", "batch_size", "scheduler_step"):
         _integer(settings[name], f"training.{name}", 1)
     for name in ("learning_rate", "scheduler_gamma"):
@@ -209,6 +213,8 @@ def _training(value):
         _real(settings[name], f"training.{name}", allow_zero=True)
     if not isinstance(settings["checkpoint_steps"], bool):
         raise TypeError("training.checkpoint_steps must be a boolean")
+    if not has_normalization:
+        del settings["normalization"]
     return settings
 
 

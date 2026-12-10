@@ -116,13 +116,15 @@ def _selected_preparation(settings):
     return preparation.resolve(), run
 
 
-def create_run(settings, *, architecture, source_revisions=None):
+def create_run(settings, *, architecture, normalization=None, source_revisions=None):
     """Create one new run inside an existing Datum preparation.
 
     settings must be the resolved configuration returned by load_experiment;
     the caller must load and validate the Datum preparation before this call.
     architecture is a nonempty JSON object supplied by the caller. No model is
-    inspected. Source revisions are explicit; unavailable revisions are null.
+    inspected. For max-absolute normalization, normalization contains the
+    training-fitted scales and their fold provenance. Source revisions are
+    explicit; unavailable revisions are null.
     The four preparation file hashes identify the saved manifests and split,
     but do not independently verify the numerical arrays.
 
@@ -133,6 +135,11 @@ def create_run(settings, *, architecture, source_revisions=None):
     preparation, run = _selected_preparation(settings)
     if not isinstance(architecture, dict) or not architecture:
         raise ValueError("architecture must be a nonempty object")
+    method = settings["training"].get("normalization", "none")
+    if method == "max_abs" and not isinstance(normalization, dict):
+        raise ValueError("max_abs normalization requires fitted statistics")
+    if method == "none" and normalization is not None:
+        raise ValueError("normalization statistics require max_abs normalization")
     revisions = _revisions(source_revisions)
     config_bytes = _json_bytes(settings)
     architecture_bytes = _json_bytes(architecture)
@@ -152,6 +159,10 @@ def create_run(settings, *, architecture, source_revisions=None):
         "source_revisions": revisions,
         "versions": _versions(),
     }
+    if normalization is not None:
+        metadata["normalization_sha256"] = hashlib.sha256(
+            _json_bytes(normalization)
+        ).hexdigest()
     _json_bytes(metadata)
     runs = preparation / "runs"
     runs.mkdir(exist_ok=True)
@@ -161,6 +172,8 @@ def create_run(settings, *, architecture, source_revisions=None):
     directory.mkdir()
     _write_json(directory / "config.json", settings)
     _write_json(directory / "architecture.json", architecture)
+    if normalization is not None:
+        _write_json(directory / "normalization.json", normalization)
     _write_json(directory / "run.json", metadata)
     return directory
 
@@ -236,6 +249,12 @@ def verify_run(run_dir, settings):
         raise ValueError("saved config.json has changed")
     if _hash(run_dir / "architecture.json") != metadata["architecture_sha256"]:
         raise ValueError("saved architecture.json has changed")
+    if settings["training"].get("normalization", "none") == "max_abs":
+        path = run_dir / "normalization.json"
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("saved normalization.json must be a local file")
+        if _hash(path) != metadata.get("normalization_sha256"):
+            raise ValueError("saved normalization.json has changed")
     if _json_bytes(settings) != (run_dir / "config.json").read_bytes():
         raise ValueError("resolved settings do not match the saved run")
     preparation = Path(metadata["preparation"])

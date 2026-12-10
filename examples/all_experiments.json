@@ -401,6 +401,7 @@
   },
   "training": {
     "loss": "mse",
+    "normalization": "max_abs",
     "epochs": 500,
     "batch_size": 32,
     "learning_rate": 0.001,
@@ -422,7 +423,7 @@
     "workers": 4
   },
   "run": {
-    "name": "history-10-mse",
+    "name": "history-10-mse-maxabs",
     "seed": 17,
     "test_checkpoint": "best"
   },

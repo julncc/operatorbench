@@ -13,6 +13,7 @@ from threading import Event
 import unittest
 from unittest.mock import MagicMock, patch
 
+import torch
 from lightning.fabric.plugins.environments import LightningEnvironment
 from lightning.pytorch.strategies import DDPStrategy
 
@@ -662,6 +663,34 @@ class RunnerTests(unittest.TestCase):
         )
         self.assertTrue((resumed / "result.json").is_file())
 
+    def test_normalized_resume_reuses_saved_statistics(self):
+        """This test aims to verify that normalized resume reuses its saved statistics.
+
+        Test ID: RU53
+        Given: A normalized run interrupted after its training checkpoint was saved.
+        When: Resume the run with fitting replaced by an error if called.
+        Expect: The run completes and normalization.json is unchanged.
+        Why: Resuming must use the original training units instead of refitting them.
+        """
+        self.config["training"]["normalization"] = "max_abs"
+        self.write()
+        launch = runner_module._launch
+
+        def interrupted(directory, stage, **kwargs):
+            if stage == "test":
+                raise RuntimeError("simulated interruption")
+            return launch(directory, stage, **kwargs)
+
+        with patch.object(runner_module, "_launch", side_effect=interrupted):
+            with self.assertRaisesRegex(RuntimeError, "simulated interruption"):
+                run_experiment(self.path, 0)
+        directory = self.root / "diffusion" / "runs" / "small-run"
+        before = (directory / "normalization.json").read_bytes()
+        with patch.object(runner_module, "_fit_normalization", side_effect=AssertionError("unexpected refit")):
+            resumed = run_experiment(self.path, 0, resume=True)
+        self.assertEqual((resumed / "normalization.json").read_bytes(), before)
+        self.assertTrue((resumed / "result.json").is_file())
+
     def test_best_checkpoint_is_selected_for_testing(self):
         """This test aims to verify that the best-validation checkpoint can be selected.
 
@@ -700,6 +729,31 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(
             json.loads((directory / "run.json").read_text())["status"], "completed"
         )
+
+    def test_two_cpu_workers_use_saved_normalization_in_both_stages(self):
+        """This test aims to verify that distributed stages use the saved training scale.
+
+        Test ID: RU52
+        Given: LSNO with max-absolute scaling and two CPU workers.
+        When: Run transport pretraining, joint training and test evaluation.
+        Expect: Both checkpoints contain the scale saved in normalization.json.
+        Why: All distributed workers and stages must use the same fitted units.
+        """
+        try:
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+        except PermissionError:
+            self.skipTest("local networking is unavailable")
+        self.config = small_config(self.root, model="lsno")
+        self.config["training"]["normalization"] = "max_abs"
+        self.config["execution"].update({"devices": 2, "strategy": "ddp"})
+        self.write()
+        directory = run_experiment(self.path, 0)
+        scale = torch.tensor(json.loads((directory / "normalization.json").read_text())["scale"])
+        for stage in (Path("pretraining/checkpoints/last.ckpt"), Path("checkpoints/last.ckpt")):
+            with self.subTest(stage=stage):
+                checkpoint = torch.load(directory / stage, map_location="cpu", weights_only=True)
+                torch.testing.assert_close(checkpoint["state_dict"]["normalization_scale"], scale)
 
     def test_revisions_cannot_change_on_resume(self):
         """This test aims to verify that resume does not silently change recorded revisions.

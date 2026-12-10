@@ -250,6 +250,68 @@ class ComparisonRunnerTests(unittest.TestCase):
                 )
                 self.assertTrue(Path(checkpoint).name.startswith("best-epoch="))
 
+    def test_comparison_records_each_models_normalization(self):
+        """This test aims to verify that a model comparison records each model's scales.
+
+        Test ID: CR35
+        Given: Three normalized models trained on the same fold.
+        When: Read the saved multi-model comparison provenance.
+        Expect: Each model points to its own saved normalization statistics.
+        Why: The physical-unit predictions must be traceable to each checkpoint's scale.
+        """
+        metadata = json.loads((self.output / "fold-0" / "comparison.json").read_text())
+        for model in ("lsno", "sno", "fno"):
+            with self.subTest(model=model):
+                self.assertEqual(
+                    Path(metadata["normalizations"][model]),
+                    self.run_path(model) / "normalization.json",
+                )
+
+    def test_saved_inspection_reports_scaling(self):
+        """This test aims to verify that saved inspection plots report their scaling.
+
+        Test ID: CR36
+        Given: A completed normalized LSNO run and its saved scale.
+        When: Regenerate its training and validation plots.
+        Expect: The messages show the saved scale for normalizing inputs and restoring predictions.
+        Why: The plotted fields must be identifiable as physical-unit predictions.
+        """
+        directory = self.run_path("lsno")
+        scale = json.loads((directory / "normalization.json").read_text())["scale"]
+        with patch.object(runner, "_progress", wraps=runner._progress) as progress:
+            runner.plot_saved_run(directory, trajectories_per_role=1)
+        messages = [call.args[1] for call in progress.call_args_list]
+        self.assertIn(f"Normalizing plot histories using per-channel scales {scale}", messages)
+        self.assertIn(
+            f"Denormalizing plot predictions to physical units using per-channel scales {scale}",
+            messages,
+        )
+
+    def test_saved_comparison_reports_each_models_scaling(self):
+        """This test aims to verify that saved comparisons report each model's scaling.
+
+        Test ID: CR37
+        Given: Completed normalized LSNO, SNO and FNO runs with saved scales.
+        When: Regenerate the fold's multi-model comparison.
+        Expect: Each model reports its own input and prediction scaling.
+        Why: Each checkpoint's predictions must use its own recorded physical scale.
+        """
+        with patch.object(runner, "_progress", wraps=runner._progress) as progress:
+            runner.plot_saved_comparisons(self.preparation)
+        messages = [(call.args[0].get("model", {}).get("model"), call.args[1])
+                    for call in progress.call_args_list]
+        for model in ("lsno", "sno", "fno"):
+            with self.subTest(model=model):
+                scale = json.loads((self.run_path(model) / "normalization.json").read_text())["scale"]
+                self.assertIn(
+                    (model, f"Normalizing comparison histories using per-channel scales {scale}"),
+                    messages,
+                )
+                self.assertIn(
+                    (model, f"Denormalizing comparison predictions to physical units using per-channel scales {scale}"),
+                    messages,
+                )
+
     def test_comparison_uses_only_saved_test_group(self):
         """This test aims to verify that the comparison uses a test trajectory from the saved fold.
 

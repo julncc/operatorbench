@@ -58,7 +58,7 @@ The campaign selects `"training": {"loss": "mse", ...}`. Set `loss` to
 `"relative_l2"` to use the relative objective instead. The choice applies to
 both transport pretraining and joint training. LSNO's configured alignment
 and velocity terms remain active; validation and checkpoint selection still
-use full-rollout relative L2. The `history-10-mse` run name separates this
+use full-rollout relative L2. The `history-10-mse-maxabs` run name separates this
 diagnostic from earlier runs while allowing the same saved data to be reused.
 
 `data.root` sets the common directory for all cases; a relative root is resolved
@@ -80,6 +80,10 @@ trains the selected models for each selected fold. The default order is LSNO,
 SNO, FNO, on each fold in `data.folds`. After all configured models finish a
 fold, the runner makes that fold's multi-model comparison before starting the
 next fold. LSNO uses transport pretraining when enabled.
+Progress messages identify the problem, fold and model, along with data
+generation or loading, checkpoints, training, testing and plot destinations.
+Fresh starts and resumes without checkpoints state whether training starts from
+scratch or uses pretrained transport weights.
 The example requests eight GPUs, 52 generation workers (`data.workers`) and
 four loading workers (`execution.workers`) per training process. On eight GPUs,
 that means 32 loading workers. Generation and training are separate stages.
@@ -161,6 +165,32 @@ single-channel trajectories of 50 frames at 128×128, the field arrays alone
 take about 3.9 GiB per worker, or about 31 GiB for eight workers, before
 loading and model overhead. Make sure each job has sufficient host memory.
 
+## Data scaling
+
+The standalone functions in `operatorbench.normalization` fit a per-channel
+maximum absolute value from training trajectories and apply or reverse that
+scale. They preserve zero and do not clip validation or test values. An all-zero
+training channel is rejected because its fitted scale would be zero.
+
+`RolloutTraining` accepts an explicit `normalization_scale` tensor. It uses
+that scale for training and loss calculations, restores validation and test
+predictions to physical units for relative L2, and includes the scale in its
+checkpoint state. The caller must supply scales fitted on the selected fold's
+training trajectories.
+
+Set `training.normalization` to `"max_abs"` to enable scaling or `"none"` to
+use physical values directly. If omitted, it is `"none"`. The example enables
+max-absolute scaling. Each
+run fits scales using only its fold's training trajectories and saves them in
+`normalization.json` with the fold, frame count and training record IDs. The
+saved statistics are checked on resume and must match each checkpoint's scales.
+Pretraining and joint training use the same scale. Validation and test relative
+L2 and prediction plots use physical units; the per-step training and validation
+losses use normalized units. Datum's saved fields remain in physical units.
+Stage messages show the per-channel scales when fields are normalized or
+predictions are restored to physical units, including for saved plots and
+multi-model comparisons.
+
 ## Rollout images
 
 `plot_rollout_comparison` accepts a numerical forecast and named predictions as
@@ -199,7 +229,7 @@ available in both training and validation roles.
 To regenerate plots for a saved model without training, use its run directory:
 
 ```sh
-python -m operatorbench.runner --plot-run /path/to/runs/history-10-mse-lsno-fold-0
+python -m operatorbench.runner --plot-run /path/to/runs/history-10-mse-maxabs-lsno-fold-0
 ```
 
 This uses CPU and plots five trajectories per role by default. Set
@@ -228,7 +258,8 @@ For the example's first fold, the relevant output is organized as:
 ```text
 diffusion-data/
   runs/
-    history-10-mse-lsno-fold-0/
+    history-10-mse-maxabs-lsno-fold-0/
+      normalization.json
       checkpoints/
       metrics/
       plots/loss.png
@@ -236,9 +267,9 @@ diffusion-data/
       plots/predictions/val/
       plots/predictions/inspection.json
       result.json
-    history-10-mse-sno-fold-0/
-    history-10-mse-fno-fold-0/
-  comparisons/history-10-mse/
+    history-10-mse-maxabs-sno-fold-0/
+    history-10-mse-maxabs-fno-fold-0/
+  comparisons/history-10-mse-maxabs/
     plan.json
     fold-0/channel-000.png
     fold-0/comparison.json

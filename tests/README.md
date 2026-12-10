@@ -12,6 +12,60 @@ Relative-error, shared-spectrum and shearlet comparisons also use the local
 test and why it matters. The two-worker training checks also need local
 networking; they are skipped if it is unavailable.
 
+## Normalization progress — 10 December 2026
+
+The runner progress suite passed 18 tests. A focused run passed five tests
+covering scale messages for workers, saved inspection plots and multi-model
+comparisons, including disabled normalization. The plot checks train small CPU
+models; they do not exercise multi-GPU execution.
+
+```bash
+PYTHONPATH=operatorbench/src:datum/src MPLBACKEND=Agg /tmp/operatorbench-validation/bin/python -m pytest -q operatorbench/tests/test_runner_progress.py
+PYTHONPATH=operatorbench/src:datum/src MPLBACKEND=Agg /tmp/operatorbench-validation/bin/python -m pytest -q operatorbench/tests/test_runner_progress.py operatorbench/tests/test_comparison_runner.py -k 'normalization_scales or prediction_denormalization or disabled_normalization or saved_inspection_reports_scaling or saved_comparison_reports_each_models_scaling'
+```
+
+## Saved normalization workflow — 10 December 2026
+
+The focused normalization, training and saved-run workflow passed 37 tests and
+two subtests on CPU. They cover training-only statistics, separate validation
+and test leakage checks, pretraining and joint checkpoints, physical-unit
+predictions and metrics, changed-statistic rejection and checkpoint mismatch.
+A separate interrupted-run test confirms that resume reuses the saved scale.
+The multi-model comparison checks include three trained models and their saved
+normalization paths. A two-worker CPU run covers normalized pretraining,
+joint training and testing. Eight-GPU and SLURM execution were not tested.
+
+## Normalization in the training module — 10 December 2026
+
+The focused training and normalization run passed 42 tests and eight
+subtests on CPU; five tests were skipped. It checks normalized training inputs
+and losses, a Lightning optimizer update, physical-unit validation and test
+metrics, and scale restoration through module checkpoint state. The experiment
+runner does not yet fit or supply normalization scales.
+
+## Data scaling — 10 December 2026
+
+Fourteen focused tests and two subtests passed on CPU. They check fitted
+per-channel scales, normalization and restoration, input ownership, invalid
+values and numerical overflow. These standalone checks do not yet exercise
+training, checkpoint restoration or saved normalization statistics.
+
+## Checkpoint initialization messages — 10 December 2026
+
+Twenty-nine focused checkpoint and progress checks passed on CPU. They cover
+fresh starts, resumes with and without local checkpoints, pretrained transport
+initialization, and the joint checkpoint taking precedence after resume. The
+message tests use stub trainers; they do not exercise an eight-GPU job.
+
+## Runner progress messages — 10 December 2026
+
+Eight focused checks passed for data generation and loading messages,
+rank filtering, checkpoint paths, training stages and plot destinations. The
+runner checks passed 49 tests and two subtests; two local distributed checks
+initially could not open sockets in the sandbox, then both passed with local
+socket access. Three comparison-runner checks also passed on CPU. These checks
+do not verify output from an eight-GPU or SLURM job.
+
 ## Fold comparison order — 10 December 2026
 
 Four focused checks and three subtests passed on CPU. They verify that each

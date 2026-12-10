@@ -274,6 +274,152 @@ This test aims to verify that the wave case runs all three models end to end.
 - **Expect:** The first panel contains both per-step curves in epoch order; the second contains the full-rollout curve.
 - **Why:** Losses with different reductions must remain clearly separated.
 
+## test_runner_progress.py
+
+### RunnerProgressTests.test_fresh_training_reports_starting_from_scratch
+
+- **Test ID:** RPR09
+- **Given:** A fresh run without transport pretraining.
+- **When:** Start joint training.
+- **Expect:** The log reports that no joint checkpoint is loaded and training starts from scratch.
+- **Why:** A new run's initialization must be clear.
+
+### RunnerProgressTests.test_resume_without_joint_checkpoint_reports_starting_from_scratch
+
+- **Test ID:** RPR10
+- **Given:** A resumed run without a joint checkpoint or transport pretraining.
+- **When:** Start joint training.
+- **Expect:** The log reports that the checkpoint is absent and training starts from scratch.
+- **Why:** A resumed experiment does not always restore model weights.
+
+### RunnerProgressTests.test_fresh_joint_training_reports_pretrained_initialization
+
+- **Test ID:** RPR11
+- **Given:** A fresh joint run with transport pretraining enabled.
+- **When:** Start joint training.
+- **Expect:** The log identifies pretrained initialization and says no joint checkpoint is loaded.
+- **Why:** Pretrained weights must not be described as starting from scratch.
+
+### RunnerProgressTests.test_fresh_pretraining_reports_starting_from_scratch
+
+- **Test ID:** RPR12
+- **Given:** Fresh transport pretraining.
+- **When:** Start its training stage.
+- **Expect:** The log says no checkpoint is loaded and pretraining starts from scratch.
+- **Why:** Users should know that pretraining uses new weights.
+
+### RunnerProgressTests.test_resume_without_pretraining_checkpoint_reports_starting_from_scratch
+
+- **Test ID:** RPR13
+- **Given:** A resumed run with no local pretraining checkpoint.
+- **When:** Start transport pretraining.
+- **Expect:** The log says the checkpoint is absent and pretraining starts from scratch.
+- **Why:** Resuming an experiment does not guarantee pretraining has a checkpoint.
+
+### RunnerProgressTests.test_joint_resume_reports_checkpoint_overrides_pretraining
+
+- **Test ID:** RPR14
+- **Given:** A joint-training checkpoint and enabled pretraining.
+- **When:** Resume joint training.
+- **Expect:** The log says the joint checkpoint replaces pretrained initialization.
+- **Why:** The last restored model weights are the ones used for training.
+
+### RunnerProgressTests.test_resume_without_joint_checkpoint_reports_pretrained_initialization
+
+- **Test ID:** RPR15
+- **Given:** A resumed run with pretraining enabled and no joint checkpoint.
+- **When:** Start joint training.
+- **Expect:** The log reports the absent joint checkpoint and pretrained weights.
+- **Why:** A restarted joint stage can still use completed pretraining.
+
+### RunnerProgressTests.test_workers_report_normalization_scales
+
+- **Test ID:** RPR16
+- **Given:** Pretraining, training and test workers with scales 2 and 4.
+- **When:** Start each worker with the training operation stubbed.
+- **Expect:** The stage reports its inputs, scales and run context.
+- **Why:** Users can see which fields are normalized and by how much.
+
+### RunnerProgressTests.test_evaluation_workers_report_prediction_denormalization
+
+- **Test ID:** RPR17
+- **Given:** Training and test workers with scales 2 and 4.
+- **When:** Start each worker with the training operation stubbed.
+- **Expect:** The stage reports restoration of validation or test predictions.
+- **Why:** Users can identify the units used for relative L2.
+
+### RunnerProgressTests.test_disabled_normalization_does_not_report_scaling
+
+- **Test ID:** RPR18
+- **Given:** Workers with no normalization scale.
+- **When:** Start pretraining, training and test stages.
+- **Expect:** No scaling or restoration message appears.
+- **Why:** Logs must not claim that disabled scaling is applied.
+
+### RunnerProgressTests.test_missing_preparation_reports_generation
+
+- **Test ID:** RPR01
+- **Given:** A missing data preparation and four generation workers.
+- **When:** Load the selected case.
+- **Expect:** The message names the problem, fold, destination and worker count.
+- **Why:** Data generation can take a long time and should be visible.
+
+### RunnerProgressTests.test_existing_preparation_reports_loading
+
+- **Test ID:** RPR02
+- **Given:** An existing preparation directory.
+- **When:** Load the selected case.
+- **Expect:** The message reports the saved preparation path.
+- **Why:** Loading existing data should be distinguishable from generation.
+
+### RunnerProgressTests.test_nonzero_distributed_rank_does_not_repeat_message
+
+- **Test ID:** RPR03
+- **Given:** A distributed worker with local rank three.
+- **When:** Report a stage.
+- **Expect:** No progress message is printed.
+- **Why:** Workers should not duplicate the same event on every GPU.
+
+### RunnerProgressTests.test_resume_reports_selected_training_checkpoint
+
+- **Test ID:** RPR04
+- **Given:** A local joint-training checkpoint.
+- **When:** Resume the selected run.
+- **Expect:** The log names its problem, fold, model and checkpoint.
+- **Why:** The user can verify which weights are restored.
+
+### RunnerProgressTests.test_loss_plot_reports_output_path
+
+- **Test ID:** RPR05
+- **Given:** A selected model run and training metrics.
+- **When:** Generate the loss figure.
+- **Expect:** The log includes the model context and image path.
+- **Why:** Users need to know when and where curves are saved.
+
+### RunnerProgressTests.test_training_and_test_stages_are_announced
+
+- **Test ID:** RPR06
+- **Given:** A joint run without transport pretraining.
+- **When:** Execute training and testing.
+- **Expect:** Messages announce training and evaluation in order and identify the test checkpoint.
+- **Why:** Evaluation must be distinguishable from training.
+
+### RunnerProgressTests.test_pretrained_weights_report_their_checkpoint
+
+- **Test ID:** RPR07
+- **Given:** A pretrained LSNO checkpoint.
+- **When:** Load it for joint training.
+- **Expect:** The log names the problem, fold, model and checkpoint.
+- **Why:** Users can identify the initialization used for the model.
+
+### RunnerProgressTests.test_plotting_reports_the_loaded_model_checkpoint
+
+- **Test ID:** RPR08
+- **Given:** A selected checkpoint and a model for plotting.
+- **When:** Restore the weights for a prediction figure.
+- **Expect:** The log identifies the problem, fold, model and checkpoint path.
+- **Why:** A plotted prediction should be traceable to its weights.
+
 ## test_comparison_runner.py
 
 ### ComparisonRunnerTests.test_each_fold_is_compared_after_all_its_models_finish
@@ -6151,3 +6297,586 @@ This test aims to verify that shearlet_basis returns independent storage.
 - **When:** Change the zero-frequency value in the first basis.
 - **Expect:** The corresponding value in the second basis remains one.
 - **Why:** One caller must not change another model's frequency features.
+
+## test_normalization.py
+
+### NormalizationTests.test_fit_max_abs_uses_each_training_channel
+
+This test aims to verify that fit_max_abs finds a maximum per channel.
+
+- **Test ID:** N01
+
+- **Given:** Training trajectories whose two channels reach absolute values three and eight.
+
+- **When:** Fit the scale.
+
+- **Expect:** The scales are three and eight in channel order.
+
+- **Why:** Distinct physical channels can have different units and magnitudes.
+
+### NormalizationTests.test_normalize_uses_the_supplied_training_scale
+
+This test aims to verify that normalize divides by the supplied scales.
+
+- **Test ID:** N02
+
+- **Given:** Two channels with values six and minus four and scales three and eight.
+
+- **When:** Normalize the fields.
+
+- **Expect:** The normalized values are two and minus one half.
+
+- **Why:** Validation data must use the training scale rather than refitting.
+
+### NormalizationTests.test_denormalize_restores_original_values
+
+This test aims to verify that denormalize restores the original units.
+
+- **Test ID:** N03
+
+- **Given:** Training fields normalized using their fitted scales.
+
+- **When:** Multiply them by the same scales.
+
+- **Expect:** The recovered tensor equals the original fields.
+
+- **Why:** Evaluation and plots must be expressible in physical units.
+
+### NormalizationTests.test_fit_rejects_zero_training_channel
+
+This test aims to verify that fit_max_abs rejects an all-zero training channel.
+
+- **Test ID:** N04
+
+- **Given:** A training trajectory containing only zero in its single channel.
+
+- **When:** Fit the channel scale.
+
+- **Expect:** A ValueError reports that the maximum absolute value must be nonzero.
+
+- **Why:** A zero divisor cannot define a reversible scaling.
+
+### NormalizationTests.test_fit_rejects_nonfinite_training_values
+
+This test aims to verify that fit_max_abs rejects nonfinite training values.
+
+- **Test ID:** N05
+
+- **Given:** A training trajectory containing a NaN.
+
+- **When:** Fit the scale.
+
+- **Expect:** A ValueError reports the nonfinite trajectories.
+
+- **Why:** Invalid data must not produce an invalid normalization scale.
+
+### NormalizationTests.test_normalize_rejects_wrong_channel_count
+
+This test aims to verify that normalize requires one scale per channel.
+
+- **Test ID:** N06
+
+- **Given:** Two-channel fields and a scale containing one value.
+
+- **When:** Normalize the fields.
+
+- **Expect:** A ValueError identifies the channel count mismatch.
+
+- **Why:** Broadcasting one channel's scale to another would change its meaning.
+
+### NormalizationTests.test_normalize_rejects_nonpositive_scale
+
+This test aims to verify that normalize rejects nonpositive scales.
+
+- **Test ID:** N07
+
+- **Given:** Scales zero or minus one for a channel.
+
+- **When:** Normalize the fields.
+
+- **Expect:** A ValueError reports that scales must be positive.
+
+- **Why:** A fitted maximum absolute value must be a positive divisor.
+
+### NormalizationTests.test_normalization_does_not_change_input
+
+This test aims to verify that normalize does not modify its input.
+
+- **Test ID:** N08
+
+- **Given:** Saved training fields and their fitted scales.
+
+- **When:** Normalize the fields.
+
+- **Expect:** The original tensor is unchanged.
+
+- **Why:** Shared physical data must remain available for other uses.
+
+### NormalizationTests.test_fit_requires_trajectory_layout
+
+This test aims to verify that fit_max_abs requires five trajectory axes.
+
+- **Test ID:** N09
+
+- **Given:** A tensor with four axes.
+
+- **When:** Fit a scale.
+
+- **Expect:** A ValueError reports the required five axes.
+
+- **Why:** Channel-wise scales require an unambiguous layout.
+
+### NormalizationTests.test_normalize_rejects_float_overflow
+
+This test aims to verify that normalize reports an overflowing result.
+
+- **Test ID:** N10
+
+- **Given:** A finite float32 value and a very small positive float32 scale.
+
+- **When:** Normalize the value.
+
+- **Expect:** A ValueError reports a nonfinite normalized trajectory.
+
+- **Why:** A valid input and scale can still produce an invalid division result.
+
+### NormalizationTests.test_denormalize_rejects_float_overflow
+
+This test aims to verify that denormalize reports an overflowing result.
+
+- **Test ID:** N11
+
+- **Given:** A finite float32 prediction and a large positive float32 scale.
+
+- **When:** Restore physical units.
+
+- **Expect:** A ValueError reports a nonfinite denormalized trajectory.
+
+- **Why:** A prediction must not silently become infinite in physical units.
+
+### NormalizationTests.test_normalize_rejects_nonfinite_scale
+
+This test aims to verify that normalize rejects a nonfinite scale.
+
+- **Test ID:** N12
+
+- **Given:** Two-channel trajectories and an infinite scale for one channel.
+
+- **When:** Normalize the fields.
+
+- **Expect:** A ValueError reports the invalid scale.
+
+- **Why:** An invalid fitted statistic must not silently turn data into zeros.
+
+### NormalizationTests.test_normalize_requires_matching_dtype
+
+This test aims to verify that normalize requires scales with the data dtype.
+
+- **Test ID:** N13
+
+- **Given:** Float32 trajectories and float64 scales.
+
+- **When:** Normalize the trajectories.
+
+- **Expect:** A ValueError reports the dtype mismatch.
+
+- **Why:** Unexpected dtype promotion can alter model inputs and memory use.
+
+### NormalizationTests.test_training_values_are_within_minus_one_and_one
+
+This test aims to verify that fitted scales bound the training fields.
+
+- **Test ID:** N14
+
+- **Given:** Finite training trajectories with nonzero channels.
+
+- **When:** Normalize them with scales fitted from those trajectories.
+
+- **Expect:** The absolute value of every normalized training entry is at most one.
+
+- **Why:** The training inputs should have the intended maximum magnitude.
+
+## test_training_normalization.py
+
+### TrainingNormalizationTests.test_training_uses_normalized_history
+
+This test aims to verify that training sends normalized histories to the model.
+
+- **Test ID:** TN01
+
+- **Given:** A physical history with channel values two and four and scales two and four.
+
+- **When:** Run one training step.
+
+- **Expect:** The model receives the values one and one.
+
+- **Why:** Field magnitude must be reduced before it reaches the model.
+
+### TrainingNormalizationTests.test_training_loss_uses_normalized_targets
+
+This test aims to verify that the training loss uses normalized targets.
+
+- **Test ID:** TN02
+
+- **Given:** A two-channel physical history of two and four and target of four and eight.
+
+- **When:** Compute MSE with channel scales two and four.
+
+- **Expect:** The loss is one, from a normalized prediction of one and target of two.
+
+- **Why:** Inputs and targets must use the same units throughout the rollout.
+
+### TrainingNormalizationTests.test_normalized_training_keeps_gradients
+
+This test aims to verify that normalized training propagates gradients.
+
+- **Test ID:** TN09
+
+- **Given:** A model predicting the normalized latest frame with a learnable multiplier.
+
+- **When:** Differentiate the normalized training MSE.
+
+- **Expect:** The model multiplier's gradient is minus two.
+
+- **Why:** Scaling the data must not detach the model from its training objective.
+
+### TrainingNormalizationTests.test_lightning_updates_model_with_normalized_data
+
+This test aims to verify that Lightning trains with normalized trajectories.
+
+- **Test ID:** TN10
+
+- **Given:** A model, physical training batch and two training-fitted channel scales.
+
+- **When:** Run one Lightning training epoch.
+
+- **Expect:** The model weight increases toward the larger normalized target.
+
+- **Why:** Normalization must work through a real optimizer step, not only a direct call.
+
+### TrainingNormalizationTests.test_validation_relative_error_uses_physical_units
+
+This test aims to verify that validation relative L2 uses physical fields.
+
+- **Test ID:** TN03
+
+- **Given:** Physical prediction (two, zero), target (zero, eight) and scales two and four.
+
+- **When:** Evaluate the validation batch.
+
+- **Expect:** The reported relative L2 is sqrt(68)/8.
+
+- **Why:** Separate channel scales otherwise change the combined relative error.
+
+### TrainingNormalizationTests.test_test_relative_error_uses_physical_units
+
+This test aims to verify that test relative L2 uses physical fields.
+
+- **Test ID:** TN04
+
+- **Given:** Physical prediction (two, zero), target (zero, eight) and scales two and four.
+
+- **When:** Evaluate the test batch.
+
+- **Expect:** The reported relative L2 is sqrt(68)/8.
+
+- **Why:** Test metrics must remain comparable to the physical numerical solution.
+
+### TrainingNormalizationTests.test_scale_is_saved_in_checkpoint_state
+
+This test aims to verify that the scale is saved in Lightning module state.
+
+- **Test ID:** TN05
+
+- **Given:** A training module with scales two and four.
+
+- **When:** Save and restore its state into a module with the same channel count.
+
+- **Expect:** The restored scale is two and four.
+
+- **Why:** Later model evaluation needs the scale used during training.
+
+### TrainingNormalizationTests.test_constructor_owns_scale
+
+This test aims to verify that the training module owns its supplied scale.
+
+- **Test ID:** TN06
+
+- **Given:** A scale tensor supplied to a training module.
+
+- **When:** Change the caller's scale tensor afterwards.
+
+- **Expect:** The module retains its original values.
+
+- **Why:** External mutation must not silently change a run's normalization.
+
+### TrainingNormalizationTests.test_rejects_nonpositive_scale
+
+This test aims to verify that training rejects a nonpositive normalization scale.
+
+- **Test ID:** TN07
+
+- **Given:** One positive channel scale and one zero channel scale.
+
+- **When:** Construct the training module.
+
+- **Expect:** A ValueError identifies the invalid scale.
+
+- **Why:** Normalization requires a positive divisor for every channel.
+
+### TrainingNormalizationTests.test_validation_does_not_refit_scale
+
+This test aims to verify that validation never changes the training scale.
+
+- **Test ID:** TN08
+
+- **Given:** Training scales two and four and a validation target with magnitude one hundred.
+
+- **When:** Evaluate that validation target.
+
+- **Expect:** The saved scale remains two and four.
+
+- **Why:** Validation values must not influence training-fitted statistics.
+
+## test_normalization_workflow.py: normalization workflow
+
+### NormalizationWorkflowTests.test_test_values_do_not_change_fitted_scale
+
+- **Test ID:** NW12
+- **Given:** Identical training fields and changed test fields.
+- **When:** Fit each training scale.
+- **Expect:** The scales are equal.
+- **Why:** Test data must not influence preprocessing statistics.
+
+### NormalizationWorkflowTests.test_saved_scale_is_fitted_on_training_trajectories
+
+This test aims to verify that the saved scale uses the training fold.
+
+- **Test ID:** NW01
+
+- **Given:** A completed normalized experiment and its saved training trajectories.
+
+- **When:** Read its normalization statistics.
+
+- **Expect:** Each saved scale is the maximum absolute training value for its channel.
+
+- **Why:** Normalization must use the actual training data without refitting held-out roles.
+
+### NormalizationWorkflowTests.test_saved_statistics_identify_training_records
+
+This test aims to verify that normalization records its training membership.
+
+- **Test ID:** NW02
+
+- **Given:** A completed normalized experiment.
+
+- **When:** Read normalization.json.
+
+- **Expect:** The recorded fold and record IDs match its saved training role.
+
+- **Why:** The source of the fitted statistics must be auditable.
+
+### NormalizationWorkflowTests.test_held_out_values_do_not_change_fitted_scale
+
+This test aims to verify that held-out values cannot affect the fitted scale.
+
+- **Test ID:** NW03
+
+- **Given:** The same training role and validation fields increased by one thousand.
+
+- **When:** Fit statistics for both cases.
+
+- **Expect:** The fitted scales are equal.
+
+- **Why:** Validation must not influence preprocessing statistics.
+
+### NormalizationWorkflowTests.test_pretraining_checkpoint_contains_saved_scale
+
+This test aims to verify that transport pretraining saves its input scale.
+
+- **Test ID:** NW04
+
+- **Given:** A completed transport pretraining stage with normalized inputs.
+
+- **When:** Read its last checkpoint.
+
+- **Expect:** Its scale matches normalization.json.
+
+- **Why:** Joint training must restore transport weights fitted in the same units.
+
+### NormalizationWorkflowTests.test_joint_checkpoint_contains_saved_scale
+
+This test aims to verify that joint training saves its input scale.
+
+- **Test ID:** NW05
+
+- **Given:** A completed normalized joint-training stage.
+
+- **When:** Read the validation-selected checkpoint.
+
+- **Expect:** Its scale matches normalization.json.
+
+- **Why:** Resume and later evaluation must recover the training units.
+
+### NormalizationWorkflowTests.test_changed_statistics_are_rejected
+
+This test aims to verify that a run rejects modified normalization statistics.
+
+- **Test ID:** NW06
+
+- **Given:** A copy of a completed run whose saved scale has been changed.
+
+- **When:** Verify the run.
+
+- **Expect:** A ValueError reports the changed normalization file.
+
+- **Why:** Resume and plotting must not silently use different units.
+
+### NormalizationWorkflowTests.test_checkpoint_with_different_scale_is_rejected
+
+This test aims to verify that checkpoints cannot use another normalization scale.
+
+- **Test ID:** NW07
+
+- **Given:** A checkpoint with scale two and a run with scale four.
+
+- **When:** Verify the checkpoint against the run's scale.
+
+- **Expect:** A ValueError reports the mismatch.
+
+- **Why:** Model weights and their input units must stay together.
+
+### NormalizationWorkflowTests.test_scale_for_different_training_membership_is_rejected
+
+This test aims to verify that saved scales belong to the selected training records.
+
+- **Test ID:** NW10
+
+- **Given:** A saved scale and a case whose first training record ID differs.
+
+- **When:** Load the saved normalization for that case.
+
+- **Expect:** A ValueError reports that the training fold does not match.
+
+- **Why:** Statistics must not be reused for a different training population.
+
+### NormalizationWorkflowTests.test_unknown_normalization_method_is_rejected
+
+This test aims to verify that the experiment rejects unknown normalization methods.
+
+- **Test ID:** NW11
+
+- **Given:** An experiment configured with a normalization method named mystery.
+
+- **When:** Read the experiment settings.
+
+- **Expect:** A ValueError names the allowed normalization methods.
+
+- **Why:** An unrecognized setting must never silently disable normalization.
+
+### NormalizationWorkflowTests.test_forecast_is_returned_in_physical_units
+
+This test aims to verify that saved-run forecasts are restored to physical units.
+
+- **Test ID:** NW08
+
+- **Given:** A model adding one normalized unit to each channel, scales two and four,
+  and a physical initial frame (two, four).
+
+- **When:** Predict one frame using the saved scales.
+
+- **Expect:** The physical prediction is (four, eight).
+
+- **Why:** Inspection and comparison figures must use the original field units.
+
+### NormalizationWorkflowTests.test_pretraining_loss_uses_normalized_fields
+
+This test aims to verify that transport pretraining uses normalized inputs and targets.
+
+- **Test ID:** NW09
+
+- **Given:** An identity-initialized LSNO, history two, target four and scale two.
+
+- **When:** Compute one pretraining MSE.
+
+- **Expect:** The loss is one in normalized units.
+
+- **Why:** Transport pretraining and joint training must use the same field scale.
+
+## test_normalization.py: normalization workflow
+
+### NormalizationTests.test_fit_max_abs_checks_every_training_trajectory
+
+This test aims to verify that fit_max_abs uses all training trajectories.
+
+- **Test ID:** N15
+
+- **Given:** Two training trajectories whose largest channel values are in different records.
+
+- **When:** Fit the scales.
+
+- **Expect:** Each channel scale is the largest value across both records.
+
+- **Why:** Fitting one trajectory at a time must not omit later training samples.
+
+## test_runner.py: normalization workflow
+
+### RunnerTests.test_normalized_resume_reuses_saved_statistics
+
+This test aims to verify that normalized resume reuses its saved statistics.
+
+- **Test ID:** RU53
+
+- **Given:** A normalized run interrupted after its training checkpoint was saved.
+
+- **When:** Resume the run with fitting replaced by an error if called.
+
+- **Expect:** The run completes and normalization.json is unchanged.
+
+- **Why:** Resuming must use the original training units instead of refitting them.
+
+### RunnerTests.test_two_cpu_workers_use_saved_normalization_in_both_stages
+
+This test aims to verify that distributed stages use the saved training scale.
+
+- **Test ID:** RU52
+
+- **Given:** LSNO with max-absolute scaling and two CPU workers.
+
+- **When:** Run transport pretraining, joint training and test evaluation.
+
+- **Expect:** Both checkpoints contain the scale saved in normalization.json.
+
+- **Why:** All distributed workers and stages must use the same fitted units.
+
+## test_comparison_runner.py: normalization workflow
+
+### ComparisonRunnerTests.test_comparison_records_each_models_normalization
+
+This test aims to verify that a model comparison records each model's scales.
+
+- **Test ID:** CR35
+
+- **Given:** Three normalized models trained on the same fold.
+
+- **When:** Read the saved multi-model comparison provenance.
+
+- **Expect:** Each model points to its own saved normalization statistics.
+
+- **Why:** The physical-unit predictions must be traceable to each checkpoint's scale.
+
+### ComparisonRunnerTests.test_saved_inspection_reports_scaling
+
+- **Test ID:** CR36
+- **Given:** A saved normalized LSNO run.
+- **When:** Regenerate its training and validation inspection plots.
+- **Expect:** The saved scales appear in the input and prediction messages.
+- **Why:** Users can see how predictions are restored to physical units.
+
+### ComparisonRunnerTests.test_saved_comparison_reports_each_models_scaling
+
+- **Test ID:** CR37
+- **Given:** Three saved normalized model runs.
+- **When:** Regenerate the multi-model comparison.
+- **Expect:** Input and prediction messages identify each model and its saved scales.
+- **Why:** Each model's predictions must use its own recorded scale.

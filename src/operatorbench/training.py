@@ -13,6 +13,7 @@ from torch import nn
 from .batches import make_loaders
 from .losses import rollout, rollout_loss
 from .metrics import relative_l2_full
+from .normalization import copy_scale, denormalize, normalize
 
 
 def _check_gradients(model):
@@ -75,7 +76,11 @@ class RolloutTraining(pl.LightningModule):
     already-weighted velocity penalty are included. The model is optimized with
     Adam and an epoch-based StepLR. Nonfinite gradients and gradient norms stop
     training before clipping or an optimizer update. This module implements
-    joint training; it does not perform transport-only pretraining.
+    joint training; it does not perform transport-only pretraining. When
+    ``normalization_scale`` is supplied, inputs and targets are divided by the
+    per-channel training scales for rollout and loss. Validation and test
+    relative L2 are computed after restoring predictions to physical units.
+    The supplied scale is stored in the Lightning checkpoint.
     """
 
     def __init__(
@@ -88,6 +93,7 @@ class RolloutTraining(pl.LightningModule):
         scheduler_step=100,
         scheduler_gamma=0.5,
         checkpoint_steps=True,
+        normalization_scale=None,
     ):
         super().__init__()
         if not isinstance(model, nn.Module):
@@ -112,6 +118,9 @@ class RolloutTraining(pl.LightningModule):
             raise TypeError("checkpoint_steps must be a bool")
         if getattr(model, "warp_only", False):
             raise ValueError("joint training requires warp_only=False")
+        if normalization_scale is not None:
+            normalization_scale = copy_scale(normalization_scale)
+        self.register_buffer("normalization_scale", normalization_scale)
         self.model = model
         self.loss = loss
         self.learning_rate = float(learning_rate)
@@ -128,8 +137,18 @@ class RolloutTraining(pl.LightningModule):
         """Check gradients after distributed reduction and before clipping."""
         _check_gradients(self.model)
 
-    def training_step(self, batch, batch_idx):
+    def _normalize_batch(self, batch):
+        """Scale both the history and targets with the same saved statistics."""
         context, targets = batch
+        if self.normalization_scale is None:
+            return context, targets
+        return (
+            normalize(context, self.normalization_scale),
+            normalize(targets, self.normalization_scale),
+        )
+
+    def training_step(self, batch, batch_idx):
+        context, targets = self._normalize_batch(batch)
         result = rollout(
             self.model,
             context,
@@ -176,10 +195,14 @@ class RolloutTraining(pl.LightningModule):
         return total
 
     def _evaluate(self, batch, role):
-        context, targets = batch
+        physical_targets = batch[1]
+        context, targets = self._normalize_batch(batch)
         result = rollout(self.model, context, targets.shape[1])
         losses = rollout_loss(result, targets, self.loss)
-        error = relative_l2_full(result.predictions, targets)
+        predictions = result.predictions
+        if self.normalization_scale is not None:
+            predictions = denormalize(predictions, self.normalization_scale)
+        error = relative_l2_full(predictions, physical_targets)
         self.log(
             f"{role}/task_per_step",
             losses.task.mean(),

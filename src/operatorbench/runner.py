@@ -33,6 +33,7 @@ from .experiment_files import (
 )
 from .pretraining import PretrainingData, TransportPretraining, make_pretrainer
 from .losses import rollout
+from .normalization import copy_scale, denormalize, fit_max_abs, normalize
 from .training import RolloutTraining, TrajectoryData, make_trainer
 from .visualization.experiment_plots import plot_loss_curves, save_figure
 from .visualization.rollout_plots import plot_rollout_comparison, save_rollout_gif
@@ -57,6 +58,31 @@ def _run_dir(settings):
     name = settings["run"]["case"]
     case = next(case for case in settings["data"]["cases"] if case["name"] == name)
     return Path(case["path"]) / "runs" / settings["run"]["name"]
+
+
+def _progress(settings, message, *, include_model=True):
+    """Print a contextual progress message once per local worker group."""
+    rank = os.environ.get("LOCAL_RANK", os.environ.get("RANK", "0"))
+    if rank != "0":
+        return
+    context = []
+    problem = settings.get("run", {}).get("case")
+    fold = settings.get("data", {}).get("fold")
+    model = settings.get("model", {}).get("model") if include_model else None
+    if problem is not None:
+        context.append(f"problem={problem}")
+    if fold is not None:
+        context.append(f"fold={fold}")
+    if model is not None:
+        context.append(f"model={model}")
+    prefix = " ".join(context) or "operatorbench"
+    print(f"[{prefix}] {message}", flush=True)
+
+
+def _scale_progress(settings, action, scale):
+    """Report a scaling operation once per stage when normalization is enabled."""
+    if scale is not None:
+        _progress(settings, f"{action} using per-channel scales {scale.tolist()}")
 
 
 def _check_run_directory(settings, directory):
@@ -89,12 +115,87 @@ def _local_checkpoint(directory, name, *, required, pretraining=False):
 
 def _load_case(settings):
     """Pass only the data sections to the existing Datum adapter."""
+    name = settings["run"]["case"]
+    case = next(case for case in settings["data"]["cases"] if case["name"] == name)
+    preparation = Path(case["path"])
+    if preparation.exists() or preparation.is_symlink():
+        _progress(settings, f"Loading saved data from {preparation}", include_model=False)
+    else:
+        workers = settings["data"]["workers"]
+        _progress(
+            settings, f"Generating data in {preparation} with {workers} workers",
+            include_model=False,
+        )
     with tempfile.TemporaryDirectory(prefix="operatorbench-data-") as directory:
         path = Path(directory) / "data.json"
         path.write_text(
             json.dumps({"data": settings["data"], "rollout": settings["rollout"]})
         )
-        return load_case(path, settings["run"]["case"])
+        loaded = load_case(path, settings["run"]["case"])
+    _progress(
+        settings,
+        f"Data ready: train={len(loaded.train.trajectories)}, "
+        f"validation={len(loaded.val.trajectories)}, "
+        f"test={len(loaded.test.trajectories)} trajectories",
+        include_model=False,
+    )
+    return loaded
+
+
+def _fit_normalization(settings, case):
+    """Fit per-channel statistics using only the selected fold's training role."""
+    if settings["training"].get("normalization", "none") == "none":
+        _progress(settings, "Normalization is disabled; using physical field values")
+        return None
+    scale = fit_max_abs(case.train.trajectories)
+    _progress(settings, f"Fitted training-only max-absolute scales: {scale.tolist()}")
+    return {
+        "method": "max_abs",
+        "case": case.name,
+        "fold": case.fold,
+        "training_record_ids": list(case.train.record_ids),
+        "frames": settings["rollout"]["frames"],
+        "scale": scale.tolist(),
+    }
+
+
+def _normalization_scale(settings, directory, case):
+    """Read saved training scales and verify their fold and training identities."""
+    if settings["training"].get("normalization", "none") == "none":
+        return None
+    path = directory / "normalization.json"
+    with path.open(encoding="utf-8") as file:
+        saved = json.load(file)
+    if not isinstance(saved, dict) or set(saved) != {
+        "method", "case", "fold", "training_record_ids", "frames", "scale"
+    }:
+        raise ValueError("invalid saved normalization statistics")
+    if (
+        saved["method"] != "max_abs" or saved["case"] != case.name
+        or saved["fold"] != case.fold
+        or saved["training_record_ids"] != list(case.train.record_ids)
+        or saved["frames"] != settings["rollout"]["frames"]
+    ):
+        raise ValueError("saved normalization does not match the selected training fold")
+    if not isinstance(saved["scale"], list) or any(
+        isinstance(value, bool) or not isinstance(value, (int, float))
+        for value in saved["scale"]
+    ):
+        raise ValueError("saved normalization scales must be numeric")
+    scale = copy_scale(torch.tensor(saved["scale"], dtype=case.train.trajectories.dtype))
+    if scale.numel() != case.train.trajectories.shape[-1]:
+        raise ValueError("saved normalization scales must match the data channels")
+    return scale
+
+
+def _check_checkpoint_normalization(checkpoint, scale):
+    """Reject checkpoint weights fitted with different saved scales."""
+    if scale is None:
+        return
+    state = torch.load(checkpoint, map_location="cpu", weights_only=True)["state_dict"]
+    saved = state.get("normalization_scale")
+    if not isinstance(saved, torch.Tensor) or not torch.equal(saved.cpu(), scale.cpu()):
+        raise ValueError(f"checkpoint normalization does not match this run: {checkpoint}")
 
 
 def _model(settings, case):
@@ -301,27 +402,35 @@ def _check_batches(settings, case):
     )
 
 
-def _pretraining_module(settings, model):
+def _pretraining_module(settings, model, normalization_scale=None):
+    options = {}
+    if normalization_scale is not None:
+        options["normalization_scale"] = normalization_scale
     return TransportPretraining(
         model,
         loss=settings["training"]["loss"],
         learning_rate=settings["pretraining"]["learning_rate"],
+        **options,
     )
 
 
-def _joint_model(settings, model, directory):
+def _joint_model(settings, model, directory, normalization_scale=None):
     if not settings["pretraining"]["enabled"]:
         return model
-    module = _pretraining_module(settings, model)
+    module = _pretraining_module(settings, model, normalization_scale)
     path = _local_checkpoint(directory, "last.ckpt", required=True, pretraining=True)
-    print(f"Loading transport pretraining checkpoint: {path}", flush=True)
+    _check_checkpoint_normalization(path, normalization_scale)
+    _progress(settings, f"Loading transport pretraining checkpoint: {path}")
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     module.load_state_dict(checkpoint["state_dict"])
     return module.joint_model()
 
 
-def _joint_module(settings, model):
+def _joint_module(settings, model, normalization_scale=None):
     train = settings["training"]
+    options = {}
+    if normalization_scale is not None:
+        options["normalization_scale"] = normalization_scale
     return RolloutTraining(
         model,
         loss=train["loss"],
@@ -330,10 +439,11 @@ def _joint_module(settings, model):
         scheduler_step=train["scheduler_step"],
         scheduler_gamma=train["scheduler_gamma"],
         checkpoint_steps=train["checkpoint_steps"],
+        **options,
     )
 
 
-def _pretrain_worker(settings, case, model, directory, resume):
+def _pretrain_worker(settings, case, model, directory, resume, normalization_scale=None):
     stage = directory / "pretraining"
     execution = settings["execution"]
     trainer = make_pretrainer(
@@ -345,13 +455,20 @@ def _pretrain_worker(settings, case, model, directory, resume):
         pretrain_epochs=settings["pretraining"]["epochs"],
     )
     _logger(trainer, stage)
-    module = _pretraining_module(settings, model)
+    module = _pretraining_module(settings, model, normalization_scale)
     checkpoint = (
         _local_checkpoint(directory, "last.ckpt", required=False, pretraining=True)
         if resume else None
     )
     checkpoint_path = str(checkpoint) if checkpoint is not None else None
-    print(f"Transport pretraining resume checkpoint: {checkpoint_path}", flush=True)
+    if checkpoint is not None:
+        _check_checkpoint_normalization(checkpoint, normalization_scale)
+    if checkpoint_path is not None:
+        _progress(settings, f"Resuming transport pretraining from {checkpoint_path}")
+    elif resume:
+        _progress(settings, "No pretraining checkpoint in this run; starting pretraining from scratch")
+    else:
+        _progress(settings, "Fresh pretraining: no checkpoint will be loaded; starting from scratch")
     trainer.fit(
         module,
         datamodule=_data_module(settings, case, pretraining=True),
@@ -359,14 +476,29 @@ def _pretrain_worker(settings, case, model, directory, resume):
     )
 
 
-def _fit_worker(settings, case, model, directory, resume):
-    model = _joint_model(settings, model, directory)
+def _fit_worker(settings, case, model, directory, resume, normalization_scale=None):
+    model = _joint_model(settings, model, directory, normalization_scale)
     trainer = _trainer(settings, directory)
     checkpoint = _local_checkpoint(directory, "last.ckpt", required=False) if resume else None
     checkpoint_path = str(checkpoint) if checkpoint is not None else None
-    print(f"Joint-training resume checkpoint: {checkpoint_path}", flush=True)
+    if checkpoint is not None:
+        _check_checkpoint_normalization(checkpoint, normalization_scale)
+    if checkpoint_path is not None:
+        _progress(settings, f"Resuming training from checkpoint: {checkpoint_path}")
+        if settings["pretraining"]["enabled"]:
+            _progress(settings, "The joint checkpoint restores the model and replaces its pretrained initialization")
+    else:
+        checkpoint_message = (
+            "No joint-training checkpoint in this run"
+            if resume else "Fresh training: no joint-training checkpoint will be loaded"
+        )
+        initialization = (
+            "starting with pretrained transport weights"
+            if settings["pretraining"]["enabled"] else "starting from scratch"
+        )
+        _progress(settings, f"{checkpoint_message}; {initialization}")
     trainer.fit(
-        _joint_module(settings, model),
+        _joint_module(settings, model, normalization_scale),
         datamodule=_data_module(settings, case, pretraining=False),
         ckpt_path=checkpoint_path,
     )
@@ -382,13 +514,16 @@ def _checkpoint(settings, directory):
     return _local_checkpoint(directory, best[0].name, required=True)
 
 
-def _test_worker(settings, case, model, directory, output):
+def _test_worker(settings, case, model, directory, output, normalization_scale=None):
     trainer = _trainer(settings, directory)
-    module = _joint_module(settings, model)
+    module = _joint_module(settings, model, normalization_scale)
+    checkpoint = _checkpoint(settings, directory)
+    _check_checkpoint_normalization(checkpoint, normalization_scale)
+    _progress(settings, f"Loading checkpoint for test evaluation: {checkpoint}")
     metrics = trainer.test(
         module,
         datamodule=_data_module(settings, case, pretraining=False),
-        ckpt_path=str(_checkpoint(settings, directory)),
+        ckpt_path=str(checkpoint),
     )
     if trainer.is_global_zero:
         _write_json(output, {"metrics": metrics[0]})
@@ -399,16 +534,22 @@ def _worker(stage, directory, *, resume=False, output=None):
     _check_run_directory(settings, directory)
     verify_run(directory, settings)
     case = _load_case(settings)
+    scale = _normalization_scale(settings, directory, case)
     pl.seed_everything(settings["run"]["seed"], workers=True)
     model = _model(settings, case)
     if stage == "pretrain":
-        _pretrain_worker(settings, case, model, directory, resume)
+        _scale_progress(settings, "Normalizing pretraining histories and targets", scale)
+        _pretrain_worker(settings, case, model, directory, resume, scale)
     elif stage == "fit":
-        _fit_worker(settings, case, model, directory, resume)
+        _scale_progress(settings, "Normalizing training and validation histories and targets", scale)
+        _scale_progress(settings, "Denormalizing validation predictions for physical-unit relative L2", scale)
+        _fit_worker(settings, case, model, directory, resume, scale)
     elif stage == "test":
         if output is None:
             raise ValueError("test worker requires an output path")
-        _test_worker(settings, case, model, directory, output)
+        _scale_progress(settings, "Normalizing test histories and targets", scale)
+        _scale_progress(settings, "Denormalizing test predictions for physical-unit relative L2", scale)
+        _test_worker(settings, case, model, directory, output, scale)
     else:
         raise ValueError(f"unknown worker stage: {stage}")
 
@@ -422,10 +563,12 @@ def _pretrain(settings, directory, *, resume):
     if status == "completed":
         if not checkpoint.is_file():
             raise FileNotFoundError(f"missing pretraining checkpoint: {checkpoint}")
+        _progress(settings, f"Using completed transport pretraining: {checkpoint}")
         return
     set_status(stage, "running")
     try:
         if not (stage / "result.json").exists():
+            _progress(settings, "Starting transport pretraining")
             _launch(directory, "pretrain", resume=resume)
             if not checkpoint.is_file():
                 raise FileNotFoundError(f"missing pretraining checkpoint: {checkpoint}")
@@ -439,6 +582,7 @@ def _pretrain(settings, directory, *, resume):
         elif not checkpoint.is_file():
             raise FileNotFoundError(f"missing pretraining checkpoint: {checkpoint}")
         set_status(stage, "completed")
+        _progress(settings, f"Transport pretraining complete: {checkpoint}")
     except BaseException:
         set_status(stage, "failed")
         raise
@@ -447,18 +591,24 @@ def _pretrain(settings, directory, *, resume):
 def _execute(settings, directory, *, resume, inspection_count=None):
     if settings["pretraining"]["enabled"]:
         _pretrain(settings, directory, resume=resume)
+    else:
+        _progress(settings, "Transport pretraining is disabled")
+    _progress(settings, "Starting joint training")
     _launch(directory, "fit", resume=resume)
+    _progress(settings, "Joint training complete")
     _loss_plot(settings, directory)
     if inspection_count is not None:
         case = _load_case(settings)
         _inspection_images(settings, case, directory, inspection_count)
         del case
     checkpoint = _checkpoint(settings, directory)
+    _progress(settings, f"Starting test evaluation using {checkpoint}")
     with tempfile.TemporaryDirectory(prefix="operatorbench-test-") as temporary:
         output = Path(temporary) / "metrics.json"
         _launch(directory, "test", output=output)
         with output.open(encoding="utf-8") as file:
             metrics = json.load(file)["metrics"]
+    _progress(settings, "Test evaluation complete")
     return {"checkpoint": str(checkpoint.relative_to(directory)), "test": metrics}
 
 
@@ -490,11 +640,17 @@ def run_experiment(
         pl.seed_everything(settings["run"]["seed"], workers=True)
         model = _model(settings, case)
         if not resume:
+            statistics = _fit_normalization(settings, case)
             directory = create_run(
                 settings,
                 architecture=_architecture(settings, model),
+                normalization=statistics,
                 source_revisions=source_revisions,
             )
+            if statistics is not None:
+                _progress(settings, f"Saved normalization statistics: {directory / 'normalization.json'}")
+        else:
+            _normalization_scale(settings, directory, case)
         del case, model
     with _run_lock(directory):
         if resume:
@@ -503,6 +659,7 @@ def run_experiment(
         try:
             result_path = directory / "result.json"
             if result_path.exists():
+                _progress(settings, f"Using existing test result: {result_path}")
                 with result_path.open(encoding="utf-8") as file:
                     result = json.load(file)
             else:
@@ -511,6 +668,7 @@ def run_experiment(
                 )
                 save_result(directory, result)
             set_status(directory, "completed")
+            _progress(settings, f"Model run complete: {directory}")
         except BaseException:
             set_status(directory, "failed")
             raise
@@ -612,6 +770,7 @@ def _comparison_run(
             raise FileNotFoundError(
                 f"missing completed run result: {directory / 'result.json'}"
             )
+        _progress(settings, f"Reusing completed model run: {directory}")
         return directory
     with tempfile.TemporaryDirectory(prefix="operatorbench-run-") as temporary:
         path = Path(temporary) / "config.json"
@@ -628,8 +787,6 @@ def _comparison_run(
 
 def _prediction_model(settings, case, directory, *, device=None, checkpoint_path=None):
     """Restore the validation-selected checkpoint for evaluation."""
-    model = _model(settings, case)
-    module = _joint_module(settings, model)
     if checkpoint_path is None:
         checkpoint_path = _checkpoint(settings, directory)
     else:
@@ -637,6 +794,11 @@ def _prediction_model(settings, case, directory, *, device=None, checkpoint_path
         if Path(checkpoint_path).absolute() != expected.absolute():
             raise ValueError(f"checkpoint must belong to the selected run: {checkpoint_path}")
         checkpoint_path = _local_checkpoint(directory, expected.name, required=True)
+    model = _model(settings, case)
+    scale = _normalization_scale(settings, directory, case)
+    module = _joint_module(settings, model, scale)
+    _progress(settings, f"Loading model checkpoint for plots: {checkpoint_path}")
+    _check_checkpoint_normalization(checkpoint_path, scale)
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     module.load_state_dict(checkpoint["state_dict"])
     if device is None:
@@ -650,11 +812,16 @@ def _prediction_model(settings, case, directory, *, device=None, checkpoint_path
     return module.model.to(device).eval(), device
 
 
-def _predict_trajectory(model, device, trajectory, history):
+def _predict_trajectory(model, device, trajectory, history, *, normalization_scale=None):
     """Forecast a trajectory using only its initial history."""
     context = trajectory[:history].unsqueeze(0).to(device)
+    scale = None if normalization_scale is None else normalization_scale.to(device)
     with torch.inference_mode():
+        if scale is not None:
+            context = normalize(context, scale)
         predictions = rollout(model, context, len(trajectory) - history).predictions
+        if scale is not None:
+            predictions = denormalize(predictions, scale)
     return predictions[0].cpu().numpy()
 
 
@@ -697,6 +864,7 @@ def _loss_series(directory):
 
 def _loss_plot(settings, directory):
     """Save training and validation curves from the epoch logs."""
+    _progress(settings, f"Generating loss plot: {directory / 'plots' / 'loss.png'}")
     series = _loss_series(directory)
     figure, _ = plot_loss_curves(series, settings["training"]["loss"])
     save_figure(figure, directory / "plots" / "loss.png")
@@ -713,10 +881,17 @@ def _identity(role, index):
 
 def _inspection_images(settings, case, directory, count, *, device=None):
     """Save best-checkpoint predictions for the first train and validation records."""
+    _progress(
+        settings, f"Generating train and validation field plots and GIFs "
+        f"({count} trajectories per role) in {directory / 'plots' / 'predictions'}",
+    )
     checkpoint_path = _checkpoint(settings, directory)
     model, device = _prediction_model(
         settings, case, directory, device=device, checkpoint_path=checkpoint_path
     )
+    scale = _normalization_scale(settings, directory, case)
+    _scale_progress(settings, "Normalizing plot histories", scale)
+    _scale_progress(settings, "Denormalizing plot predictions to physical units", scale)
     output = directory / "plots" / "predictions"
     records = {}
     for role_name in ("train", "val"):
@@ -724,9 +899,15 @@ def _inspection_images(settings, case, directory, count, *, device=None):
         records[role_name] = []
         for index in range(count):
             trajectory = role.trajectories[index]
-            prediction = _predict_trajectory(model, device, trajectory, case.history)
-            reference = trajectory[case.history :].numpy()
             identity = _identity(role, index)
+            _progress(
+                settings, f"Plotting {role_name} trajectory {index + 1}/{count}: "
+                f"{identity['record_id']}",
+            )
+            prediction = _predict_trajectory(
+                model, device, trajectory, case.history, normalization_scale=scale
+            )
+            reference = trajectory[case.history :].numpy()
             records[role_name].append(identity)
             for channel in range(reference.shape[-1]):
                 figure, _ = plot_rollout_comparison(
@@ -758,6 +939,7 @@ def _inspection_images(settings, case, directory, count, *, device=None):
         {
             "fold": case.fold,
             "checkpoint": str(checkpoint_path.relative_to(directory)),
+            "normalization": "normalization.json" if scale is not None else None,
             "history": case.history,
             "records": records,
         },
@@ -795,19 +977,28 @@ def plot_saved_run(directory, *, trajectories_per_role=5, device="cpu"):
 
 def _comparison_images(case, models, output, *, device=None):
     """Compare best checkpoints on one common test trajectory in a fold."""
+    print(
+        f"[problem={case.name} fold={case.fold}] Generating multi-model "
+        f"test comparison in {output}", flush=True,
+    )
     role = case.test
     trajectory = role.trajectories[0]
     reference = trajectory[case.history :].numpy()
     identity = _identity(role, 0)
     predictions = {}
     checkpoints = {}
+    normalizations = {}
     for name, (settings, directory) in models.items():
         checkpoint_path = _checkpoint(settings, directory)
         model, model_device = _prediction_model(
             settings, case, directory, device=device, checkpoint_path=checkpoint_path
         )
+        scale = _normalization_scale(settings, directory, case)
+        _scale_progress(settings, "Normalizing comparison histories", scale)
+        _scale_progress(settings, "Denormalizing comparison predictions to physical units", scale)
+        normalizations[name] = str(directory / "normalization.json") if scale is not None else None
         predictions[name] = _predict_trajectory(
-            model, model_device, trajectory, case.history
+            model, model_device, trajectory, case.history, normalization_scale=scale
         )
         checkpoints[name] = str(checkpoint_path)
         del model
@@ -831,6 +1022,7 @@ def _comparison_images(case, models, output, *, device=None):
             "test_record": identity,
             "history": case.history,
             "checkpoints": checkpoints,
+            "normalizations": normalizations,
         },
         replace=(output / "comparison.json").exists(),
     )
@@ -903,6 +1095,7 @@ def run_comparison(path, case_index, *, resume=False, source_revisions=None):
     plan = load_comparison(path)
     experiment = _select_case(plan["experiment"], case_index)
     comparison = plan["comparison"]
+    print(f"[problem={experiment['run']['case']}] Starting problem", flush=True)
     _check_devices(experiment["execution"])
     count = comparison["trajectories_per_role"]
     first_case = _comparison_case(experiment, comparison["folds"][0], count)
@@ -936,7 +1129,7 @@ def run_comparison(path, case_index, *, resume=False, source_revisions=None):
             del case
             models = {}
             for name, settings in settings_by_model.items():
-                print(f"Fold {fold}: preparing {name.upper()}", flush=True)
+                _progress(settings, "Preparing model run")
                 directory = _comparison_run(
                     settings,
                     case_index,
@@ -953,7 +1146,6 @@ def run_comparison(path, case_index, *, resume=False, source_revisions=None):
                 del case
                 models[name] = (settings, directory)
             case = _comparison_case(experiment, fold, count)
-            print(f"Fold {fold}: comparing best validation checkpoints", flush=True)
             _comparison_images(case, models, output / f"fold-{fold}")
             del case
     return output

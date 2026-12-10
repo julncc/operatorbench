@@ -10,6 +10,7 @@ from torch.utils.data import DataLoader, Dataset, DistributedSampler
 from .batches import make_loaders
 from .losses import rollout, rollout_loss
 from .models import LSNO
+from .normalization import copy_scale, normalize
 from .training import make_trainer
 
 
@@ -87,10 +88,12 @@ class TransportPretraining(pl.LightningModule):
     flags, set warp_only=False and obtain the model for joint training.
 
     The objective is the selected step loss plus the model's already-weighted
-    velocity penalty. Adam has no weight decay or scheduler in this stage.
+    velocity penalty. If supplied, normalization_scale applies the saved
+    training-fitted channel scales to both history and target. Adam has no
+    weight decay or scheduler in this stage.
     """
 
-    def __init__(self, model, *, loss, learning_rate=0.001):
+    def __init__(self, model, *, loss, learning_rate=0.001, normalization_scale=None):
         super().__init__()
         if not isinstance(model, LSNO):
             raise TypeError("model must be an LSNO")
@@ -105,6 +108,9 @@ class TransportPretraining(pl.LightningModule):
         if not any(parameter.requires_grad for parameter in model.warp.parameters()):
             raise ValueError("model.warp must have trainable parameters")
         self.model = model
+        if normalization_scale is not None:
+            normalization_scale = copy_scale(normalization_scale)
+        self.register_buffer("normalization_scale", normalization_scale)
         self.loss = loss
         self.learning_rate = float(learning_rate)
         self._core_flags = tuple(p.requires_grad for p in model.core.parameters())
@@ -118,6 +124,9 @@ class TransportPretraining(pl.LightningModule):
         if not self.model.warp_only:
             raise ValueError("transport pretraining requires warp_only=True")
         context, target = batch
+        if self.normalization_scale is not None:
+            context = normalize(context, self.normalization_scale)
+            target = normalize(target, self.normalization_scale)
         result = rollout(self.model, context, 1)
         losses = rollout_loss(result, target, self.loss)
         total = losses.total

@@ -112,6 +112,7 @@ class WindowTests(unittest.TestCase):
             if case["name"] == "diffusion_isotropic"
         )
         config["data"].pop("root")
+        config["data"]["fold"] = config["data"].pop("folds")[0]
         config["data"]["cases"] = [case_config]
         config["data"]["workers"] = 1
         config["data"]["split"]["n_splits"] = 3
