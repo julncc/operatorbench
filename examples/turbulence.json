@@ -1,0 +1,102 @@
+{
+  "data": {
+    "root": "../runs/turbulence_stride_1_rollout_50_no_pre",
+    "workers": 52,
+    "folds": [0, 1, 2, 3, 4],
+    "split": {
+      "policy": "group_kfold",
+      "n_splits": 5,
+      "seed": 43
+    },
+    "cases": [
+      {
+        "name": "turbulence",
+        "field": "state",
+        "source": {
+          "source_id": "turbulence",
+          "provider": "datum",
+          "problem": "navier_stokes",
+          "n_records": 5120,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 64,
+            "T": 60,
+            "dt": 0.01,
+            "stride": 1,
+            "dtype": "float32",
+            "sampler": "energy_spectrum",
+            "nu": 0.0001,
+            "domain_length": 1.0,
+            "ic_max_mode": 16,
+            "peak_mode": 8.0,
+            "velocity_rms": 0.5,
+            "spinup": 0.0,
+            "max_step": 0.0005,
+            "max_steps": 100000
+          }
+        }
+      }
+    ]
+  },
+  "rollout": {
+    "history": 10,
+    "frames": 50
+  },
+  "models": {
+    "lsno": {
+      "shears": "auto",
+      "core_width": 10,
+      "core_layers": 4,
+      "warp_flows": 2,
+      "warp_width": 8,
+      "warp_modes": 8,
+      "warp_layers": 3,
+      "warp_sigma": "auto",
+      "warp_steps": 7,
+      "warp_scale": 20.0,
+      "w_align": 0.2,
+      "w_v": 0.001
+    },
+    "sno": {
+      "shears": "auto",
+      "hidden_channels": 20,
+      "n_layers": 4
+    },
+    "fno": {
+      "hidden_channels": 20,
+      "n_modes": [32, 30],
+      "n_layers": 4
+    }
+  },
+  "training": {
+    "loss": "relative_l2",
+    "normalization": "max_abs",
+    "epochs": 500,
+    "batch_size": 32,
+    "learning_rate": 0.001,
+    "weight_decay": 0.0001,
+    "scheduler_step": 100,
+    "scheduler_gamma": 0.5,
+    "gradient_clip_val": 2.0,
+    "checkpoint_steps": true
+  },
+  "pretraining": {
+    "enabled": false,
+    "epochs": 50,
+    "learning_rate": 0.001
+  },
+  "execution": {
+    "accelerator": "gpu",
+    "devices": 8,
+    "strategy": "ddp",
+    "workers": 4
+  },
+  "run": {
+    "name": "turbulence-10-mse-maxabs",
+    "seed": 17,
+    "test_checkpoint": "best"
+  },
+  "visualization": {
+    "trajectories_per_role": 5
+  }
+}
