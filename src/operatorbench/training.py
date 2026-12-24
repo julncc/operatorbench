@@ -197,33 +197,13 @@ class RolloutTraining(pl.LightningModule):
         )
         total = losses.total
         batch_size = context.shape[0]
-        self.log(
-            "train/loss",
-            total,
-            on_step=False,
-            on_epoch=True,
-            batch_size=batch_size,
-            sync_dist=True,
-        )
-        self.log(
-            "train/task_per_step",
-            losses.task.mean(),
-            on_step=False,
-            on_epoch=True,
-            batch_size=batch_size,
-            sync_dist=True,
-        )
-        self.log(
-            "train/alignment_per_step",
-            losses.alignment.mean(),
-            on_step=False,
-            on_epoch=True,
-            batch_size=batch_size,
-            sync_dist=True,
-        )
-        self.log(
-            "train/velocity_per_step",
-            losses.velocity.mean(),
+        self.log_dict(
+            {
+                "train/loss": total,
+                "train/task_per_step": losses.task.mean(),
+                "train/alignment_per_step": losses.alignment.mean(),
+                "train/velocity_per_step": losses.velocity.mean(),
+            },
             on_step=False,
             on_epoch=True,
             batch_size=batch_size,
@@ -242,17 +222,11 @@ class RolloutTraining(pl.LightningModule):
         if self.normalization_scale is not None:
             predictions = denormalize(predictions, self.normalization_scale)
         error = relative_l2_full(predictions, physical_targets)
-        self.log(
-            f"{role}/task_per_step",
-            losses.task.mean(),
-            on_step=False,
-            on_epoch=True,
-            batch_size=context.shape[0],
-            sync_dist=True,
-        )
-        self.log(
-            f"{role}/relative_l2_full",
-            error,
+        self.log_dict(
+            {
+                f"{role}/task_per_step": losses.task.mean(),
+                f"{role}/relative_l2_full": error,
+            },
             on_step=False,
             on_epoch=True,
             batch_size=context.shape[0],

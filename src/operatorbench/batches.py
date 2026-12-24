@@ -199,8 +199,14 @@ def _check_role_separation(records, groups):
             raise ValueError(f"group IDs overlap between {left} and {right}")
 
 
-def _check_case(case, world_size):
-    """Check role shapes, identities and separation before making samplers."""
+def validate_case_data(case, *, world_size=1):
+    """Check eager role layouts and separation without constructing loaders.
+
+    A world_size greater than one also requires exact trajectory-count division
+    in each role. Window-based training uses the default and checks its own
+    window counts separately. This function neither copies nor scans values.
+    """
+    _integer(world_size, "world_size", 1)
     if not isinstance(case, CaseData):
         raise TypeError("case must be a CaseData")
     _integer(case.history, "case.history", 1)
@@ -427,7 +433,7 @@ def make_loaders(
         batch_size, workers, seed, world_size, rank,
         pin_memory, persistent_workers, prefetch_factor, multiprocessing_context,
     )
-    _check_case(case, world_size)
+    validate_case_data(case, world_size=world_size)
     datasets = {}
     for role in ("train", "val", "test"):
         data = getattr(case, role)

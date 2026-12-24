@@ -9,6 +9,7 @@ import socket
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import lightning.pytorch as pl
 import numpy as np
@@ -98,6 +99,51 @@ class CheckWarpSynchronization(pl.Callback):
 
 
 class WindowTests(unittest.TestCase):
+    def test_pretraining_rejects_invalid_batch_size(self):
+        """This test aims to verify that pretraining requires positive integer batch sizes.
+
+        Test ID: PT37
+        Given: Batch sizes zero, negative one, True and 1.5.
+        When: Set up training windows using each declared batch size.
+        Expect: Each value raises TypeError or ValueError naming batch_size.
+        Why: Direct window setup must retain batching validation without building rollout loaders.
+        """
+        for size in (0, -1, True, 1.5):
+            with self.subTest(batch_size=size), self.assertRaisesRegex(
+                (TypeError, ValueError), "batch_size"
+            ):
+                data_module(make_case(), batch_size=size)
+
+    def test_pretraining_rejects_invalid_worker_count(self):
+        """This test aims to verify that pretraining requires nonnegative integer worker counts.
+
+        Test ID: PT38
+        Given: Worker counts negative one, True and 1.5.
+        When: Set up training windows using each declared worker count.
+        Expect: Each value raises TypeError or ValueError naming workers.
+        Why: Window loading must reject malformed execution settings before creating workers.
+        """
+        for workers in (-1, True, 1.5):
+            with self.subTest(workers=workers), self.assertRaisesRegex(
+                (TypeError, ValueError), "workers"
+            ):
+                data_module(make_case(), workers=workers)
+
+    def test_pretraining_rejects_invalid_sampler_seed(self):
+        """This test aims to verify that pretraining requires a nonnegative integer seed.
+
+        Test ID: PT39
+        Given: Sampler seeds negative one, True and 1.5.
+        When: Set up training windows using each declared seed.
+        Expect: Each value raises TypeError or ValueError naming seed.
+        Why: The window permutation must retain its explicit reproducible seed contract.
+        """
+        for seed in (-1, True, 1.5):
+            with self.subTest(seed=seed), self.assertRaisesRegex(
+                (TypeError, ValueError), "seed"
+            ):
+                data_module(make_case(), seed=seed)
+
     def test_pretraining_windows_use_saved_datum_training_role(self):
         """This test aims to verify that pretraining consumes a saved Datum training role.
 
@@ -274,6 +320,33 @@ class WindowTests(unittest.TestCase):
 
 
 class PretrainingTests(unittest.TestCase):
+    def test_pretraining_logs_each_objective_component(self):
+        """This test aims to verify that pretraining logs its objective components consistently.
+
+        Test ID: PT40
+        Given: Two constant histories at two, next frames at four and zero initial transport.
+        When: Compute one MSE pretraining step and capture its epoch metrics.
+        Expect: Loss and task are four, velocity is zero, and all metrics use synchronized batch-weighted epochs.
+        Why: Consolidated logging must preserve the scientific values and distributed reduction settings.
+        """
+        operator = model()
+        torch.nn.init.zeros_(operator.warp.proj[-1].weight)
+        module = TransportPretraining(operator, loss="mse")
+        context = torch.full((2, 2, 8, 8, 1), 2.0)
+        target = torch.full((2, 1, 8, 8, 1), 4.0)
+        with patch.object(module, "log_dict") as log:
+            module.training_step((context, target), 0)
+        log.assert_called_once()
+        metrics = log.call_args.args[0]
+        self.assertEqual(set(metrics), {"pretrain/loss", "pretrain/task", "pretrain/velocity"})
+        torch.testing.assert_close(metrics["pretrain/loss"], torch.tensor(4.0))
+        torch.testing.assert_close(metrics["pretrain/task"], torch.tensor(4.0))
+        torch.testing.assert_close(metrics["pretrain/velocity"], torch.tensor(0.0))
+        self.assertEqual(
+            log.call_args.kwargs,
+            {"on_step": False, "on_epoch": True, "batch_size": 2, "sync_dist": True},
+        )
+
     def test_invalid_pretraining_epoch_count_is_rejected(self):
         """This test aims to verify that make_pretrainer requires a positive integer duration.
 

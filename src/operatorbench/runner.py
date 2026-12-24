@@ -3,10 +3,8 @@
 import argparse
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
-import csv
 import fcntl
 import json
-import math
 import os
 from pathlib import Path
 import subprocess
@@ -22,7 +20,7 @@ import torch
 
 from .batches import make_loaders, make_trajectory_loaders
 from .case_data import check_case_paths, load_source_case
-from .experiment_config import _MODELS, load_comparison, load_experiment, selected_case
+from .experiment_config import load_comparison, load_experiment, selected_case
 from .experiment_files import (
     _write_json,
     create_pretraining,
@@ -32,13 +30,13 @@ from .experiment_files import (
     verify_run,
 )
 from .pretraining import PretrainingData, TransportPretraining, make_pretrainer
-from .losses import rollout
+from .model_config import build_model
+from .prediction import predict_trajectory
 from .normalization import (
-    copy_scale, denormalize, fit_max_abs, fit_trajectory_max_abs, normalize,
+    copy_scale, fit_max_abs, fit_trajectory_max_abs,
 )
 from .training import RolloutTraining, TrajectoryData, make_trainer
-from .visualization.experiment_plots import plot_loss_curves, save_figure
-from .visualization.rollout_plots import plot_rollout_comparison, save_rollout_gif
+from .visualization import run_plots
 
 
 def _settings(path, case_index):
@@ -225,7 +223,7 @@ def _model(settings, case):
             raise ValueError("model channels_per_frame must match the data channels")
         if (height, width) != (params["grid_size"], params["grid_size"]):
             raise ValueError("model grid_size must match the data grid")
-    return _MODELS[spec["model"]](**params)
+    return build_model(spec)
 
 
 def _architecture(settings, model):
@@ -862,68 +860,10 @@ def _prediction_model(settings, case, directory, *, device=None, checkpoint_path
     return module.model.to(device).eval(), device
 
 
-def _predict_trajectory(
-    model, device, trajectory, history, *, normalization_scale=None, static_fields=None
-):
-    """Forecast a trajectory using only its initial history."""
-    context = trajectory[:history].unsqueeze(0).to(device)
-    static = None if static_fields is None else static_fields.unsqueeze(0).to(device)
-    scale = None if normalization_scale is None else normalization_scale.to(device)
-    with torch.inference_mode():
-        if scale is not None:
-            context = normalize(context, scale)
-        predictions = rollout(
-            model, context, len(trajectory) - history, static_fields=static,
-        ).predictions
-        if scale is not None:
-            predictions = denormalize(predictions, scale)
-    return predictions[0].cpu().numpy()
-
-
-def _loss_series(directory):
-    """Read epoch metrics, replacing interrupted epochs with resumed values."""
-    metrics = ("train/task_per_step", "val/task_per_step", "val/relative_l2_full")
-    series = {name: {} for name in metrics}
-    files = sorted(
-        (directory / "metrics").glob("version_*/metrics.csv"),
-        key=lambda path: int(path.parent.name.removeprefix("version_")),
-    )
-    for path in files:
-        with path.open(newline="", encoding="utf-8") as file:
-            rows = list(csv.DictReader(file))
-        training_epochs = [
-            int(row["epoch"])
-            for row in rows
-            if row.get("epoch") and row.get("train/task_per_step")
-        ]
-        if not training_epochs:
-            continue
-        first_epoch = min(training_epochs)
-        for values in series.values():
-            for epoch in list(values):
-                if epoch >= first_epoch:
-                    del values[epoch]
-        for row in rows:
-            if not row.get("epoch"):
-                continue
-            epoch = int(row["epoch"])
-            for name in metrics:
-                if row.get(name):
-                    value = float(row[name])
-                    if not math.isfinite(value):
-                        raise ValueError(f"nonfinite {name} in {path}")
-                    series[name][epoch] = value
-    if not series["train/task_per_step"] or not series["val/task_per_step"]:
-        raise ValueError(f"training and validation metrics not found in {directory}")
-    return series
-
-
 def _loss_plot(settings, directory):
     """Save training and validation curves from the epoch logs."""
     _progress(settings, f"Generating loss plot: {directory / 'plots' / 'loss.png'}")
-    series = _loss_series(directory)
-    figure, _ = plot_loss_curves(series, settings["training"]["loss"])
-    save_figure(figure, directory / "plots" / "loss.png")
+    run_plots.save_loss_plot(directory, settings["training"]["loss"])
 
 
 def _inspection_images(settings, case, directory, count, *, device=None):
@@ -952,33 +892,17 @@ def _inspection_images(settings, case, directory, count, *, device=None):
                 f"Plotting {role_name} trajectory {index + 1}/{count}: "
                 f"{identity['record_id']}",
             )
-            prediction = _predict_trajectory(
+            prediction = predict_trajectory(
                 model, device, trajectory, case.history, normalization_scale=scale,
                 static_fields=static_fields,
             )
             reference = trajectory[case.history :].numpy()
             records[role_name].append(identity)
-            for channel in range(reference.shape[-1]):
-                figure, _ = plot_rollout_comparison(
-                    reference[..., channel],
-                    {settings["model"]["model"]: prediction[..., channel]},
-                    first_frame=case.history,
-                    show_error=True,
-                    title=f"{case.name} · fold {case.fold} · {role_name} · {identity['record_id']}",
-                )
-                path = (
-                    output
-                    / role_name
-                    / f"trajectory-{index:03d}-channel-{channel:03d}.png"
-                )
-                save_figure(figure, path)
-                save_rollout_gif(
-                    reference[..., channel],
-                    prediction[..., channel],
-                    path.with_suffix(".gif"),
-                    first_frame=case.history,
-                    model_name=settings["model"]["model"].upper(),
-                )
+            run_plots.save_prediction_plots(
+                reference, prediction, output / role_name, index=index,
+                history=case.history, model_name=settings["model"]["model"],
+                title=f"{case.name} · fold {case.fold} · {role_name} · {identity['record_id']}",
+            )
     del model
     if device.type == "cuda":
         torch.cuda.empty_cache()
@@ -1052,7 +976,7 @@ def _comparison_images(case, models, output, *, device=None):
         normalizations[name] = (
             str(directory / "normalization.json") if scale is not None else None
         )
-        predictions[name] = _predict_trajectory(
+        predictions[name] = predict_trajectory(
             model, model_device, trajectory, case.history, normalization_scale=scale,
             static_fields=static_fields,
         )
@@ -1063,16 +987,10 @@ def _comparison_images(case, models, output, *, device=None):
     if output.is_symlink():
         raise ValueError("comparison directory must not be a symbolic link")
     output.mkdir(parents=True, exist_ok=True)
-    for channel in range(reference.shape[-1]):
-        fields = {name: value[..., channel] for name, value in predictions.items()}
-        figure, _ = plot_rollout_comparison(
-            reference[..., channel],
-            fields,
-            first_frame=case.history,
-            show_error=True,
-            title=f"{case.name} · fold {case.fold} · test · {identity['record_id']}",
-        )
-        save_figure(figure, output / f"channel-{channel:03d}.png")
+    run_plots.save_comparison_plots(
+        reference, predictions, output, history=case.history,
+        title=f"{case.name} · fold {case.fold} · test · {identity['record_id']}",
+    )
     _write_json(
         output / "comparison.json",
         {

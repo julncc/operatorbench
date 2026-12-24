@@ -15,27 +15,28 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "datum" / "src"))
 
-from datum.config import GeneratedSourceConfig
 from datum.preparation import load_prepared, prepare_generated
 from datum.records import Field
 from datum.sources.generated import generate
-from operatorbench.data import load_case
 from operatorbench.data_config import parse_case_config
 from operatorbench.case_data import load_source_case
+from operatorbench.experiment_config import load_experiment, selected_case
+from operatorbench.trajectories import adapt_record
 
 
 def request():
     """Describe a small generated case and its three disjoint roles."""
     return {
         "workers": 1,
-        "fold": 0,
-        "split": {"policy": "group_kfold", "n_splits": 3, "seed": 43},
         "cases": [
             {
                 "name": "diffusion",
-                "path": "data/diffusion",
-                "field": "state",
+                "artifact_path": "data/diffusion",
+                "split": {"policy": "group_kfold", "n_splits": 3, "seed": 43},
+                "folds": [0, 1, 2],
+                "task": {"fields": ["state"], "history": 1, "frames": 3},
                 "source": {
+                    "kind": "generated",
                     "source_id": "diffusion-test",
                     "provider": "datum",
                     "problem": "controlled_diffusion",
@@ -55,15 +56,37 @@ class DataTests(unittest.TestCase):
         self.root = Path(self.directory.name)
         self.config_path = self.root / "cases.json"
         self.config = request()
-        self.rollout = {"history": 1, "frames": 3}
+        self.fold = 0
+        self.rollout = self.config["cases"][0]["task"]
         self.write_config()
 
     def write_config(self):
-        experiment = {"data": self.config, "rollout": self.rollout}
+        experiment = {
+            "data": self.config,
+            "model": {
+                "model": "fno",
+                "parameters": {"in_channels": self.rollout["history"], "out_channels": 1},
+            },
+            "training": {"loss": "mse"},
+            "pretraining": {"enabled": False},
+            "execution": {"accelerator": "cpu"},
+            "run": {"name": "data-test", "seed": 17, "fold": self.fold},
+        }
         self.config_path.write_text(json.dumps(experiment), encoding="utf-8")
 
+    def load(self, *, case_index=None):
+        """Exercise the current experiment selection and source-loading APIs."""
+        settings = load_experiment(self.config_path, case_index=case_index)
+        spec = selected_case(settings)
+        return load_source_case(
+            spec, settings["run"]["fold"], workers=settings["data"]["workers"]
+        ).eager
+
+    def source(self):
+        return parse_case_config(self.config["cases"][0], base_dir=self.root).source
+
     def test_missing_case_is_saved(self):
-        """This test aims to verify that load_case saves a missing generated preparation.
+        """This test aims to verify that load_source_case saves a missing generated preparation.
 
         Test ID: DT01
         Given: A diffusion case pointing to a missing relative directory.
@@ -71,13 +94,13 @@ class DataTests(unittest.TestCase):
         Expect: Datum's preparation manifest, split and fold CSVs exist at that path.
         Why: Later experiments must replay the saved data and assignments.
         """
-        case = load_case(self.config_path, "diffusion")
+        case = self.load()
         self.assertEqual(case.path, self.root / "data" / "diffusion")
         for name in ("preparation.json", "split.csv", "folds.csv"):
             self.assertTrue((case.path / name).is_file())
 
     def test_configured_workers_reach_datum(self):
-        """This test aims to verify that load_case passes the generation worker count to Datum.
+        """This test aims to verify that load_source_case passes the generation worker count to Datum.
 
         Test ID: DT02
         Given: A missing six-trajectory case configured with two generation workers.
@@ -88,13 +111,13 @@ class DataTests(unittest.TestCase):
         self.config["workers"] = 2
         self.write_config()
         with patch(
-            "operatorbench.data.prepare_generated", wraps=prepare_generated
+            "operatorbench.case_data.prepare_generated", wraps=prepare_generated
         ) as prepare:
-            load_case(self.config_path, "diffusion")
+            self.load()
         self.assertEqual(prepare.call_args.kwargs["workers"], 2)
 
     def test_existing_case_is_reused(self):
-        """This test aims to verify that load_case reuses a matching saved preparation.
+        """This test aims to verify that load_source_case reuses a matching saved preparation.
 
         Test ID: DT03
         Given: A completed case and a configuration changing only worker count.
@@ -102,17 +125,17 @@ class DataTests(unittest.TestCase):
         Expect: Loading succeeds without invoking generation.
         Why: Execution worker counts must not cause scientific data to be regenerated.
         """
-        load_case(self.config_path, "diffusion")
+        self.load()
         self.config["workers"] = 2
         self.write_config()
         with patch(
-            "operatorbench.data.prepare_generated",
+            "operatorbench.case_data.prepare_generated",
             side_effect=AssertionError("unexpected generation"),
         ):
-            load_case(self.config_path, "diffusion")
+            self.load()
 
     def test_saved_roles_are_disjoint(self):
-        """This test aims to verify that load_case returns disjoint saved scientific groups.
+        """This test aims to verify that load_source_case returns disjoint saved scientific groups.
 
         Test ID: DT04
         Given: Six independent trajectories split into three group folds.
@@ -120,7 +143,7 @@ class DataTests(unittest.TestCase):
         Expect: Train, validation and test group sets are pairwise disjoint and each contains two groups.
         Why: No trajectory group may leak between training and evaluation roles.
         """
-        case = load_case(self.config_path, "diffusion")
+        case = self.load()
         groups = [set(role.group_ids) for role in (case.train, case.val, case.test)]
         self.assertEqual([len(group) for group in groups], [2, 2, 2])
         self.assertFalse(
@@ -128,7 +151,7 @@ class DataTests(unittest.TestCase):
         )
 
     def test_returned_ids_match_saved_fold(self):
-        """This test aims to verify that load_case returns the authoritative saved memberships.
+        """This test aims to verify that load_source_case returns the authoritative saved memberships.
 
         Test ID: DT05
         Given: A prepared three-fold case and requested fold one.
@@ -136,9 +159,9 @@ class DataTests(unittest.TestCase):
         Expect: Each role's record and group IDs match the saved order exactly.
         Why: Loading must not reshuffle or recreate saved assignments.
         """
-        self.config["fold"] = 1
+        self.fold = 1
         self.write_config()
-        case = load_case(self.config_path, "diffusion")
+        case = self.load()
         _, plan = load_prepared(case.path)
         for name in ("train", "val", "test"):
             with self.subTest(role=name):
@@ -150,7 +173,7 @@ class DataTests(unittest.TestCase):
                 )
 
     def test_trajectories_match_datum_values_and_channel_layout(self):
-        """This test aims to verify that load_case converts each trajectory into time-x-y-channel order.
+        """This test aims to verify that load_source_case converts each trajectory into time-x-y-channel order.
 
         Test ID: DT06
         Given: Independently generated Datum diffusion records keyed by record ID.
@@ -158,8 +181,8 @@ class DataTests(unittest.TestCase):
         Expect: Every returned float32 tensor equals its matching field after moving channel last.
         Why: Temporal or channel transposition errors would train on incorrect physical values.
         """
-        case = load_case(self.config_path, "diffusion")
-        records = generate(GeneratedSourceConfig(**self.config["cases"][0]["source"]))
+        case = self.load()
+        records = generate(self.source())
         by_id = {record.record_id: record for record in records}
         for role in (case.train, case.val, case.test):
             self.assertEqual(role.trajectories.shape, (2, 3, 8, 8, 1))
@@ -171,7 +194,7 @@ class DataTests(unittest.TestCase):
                 )
 
     def test_times_match_datum(self):
-        """This test aims to verify that load_case returns the physical observation times.
+        """This test aims to verify that load_source_case returns the physical observation times.
 
         Test ID: DT07
         Given: Three diffusion frames saved at 0.1 time-unit intervals.
@@ -179,13 +202,13 @@ class DataTests(unittest.TestCase):
         Expect: The returned times are [0, 0.1, 0.2] as float64.
         Why: A frame index alone is not a physical time.
         """
-        case = load_case(self.config_path, "diffusion")
+        case = self.load()
         np.testing.assert_array_equal(
             case.times, np.array([0.0, 0.1, 0.2], dtype=np.float64)
         )
 
     def test_reuse_rejects_changed_source(self):
-        """This test aims to verify that load_case rejects a saved case requested with a different source.
+        """This test aims to verify that load_source_case rejects a saved case requested with a different source.
 
         Test ID: DT08
         Given: A saved case generated with seed 31 and a new request with seed 32.
@@ -193,14 +216,14 @@ class DataTests(unittest.TestCase):
         Expect: ValueError identifies the differing source configuration.
         Why: A reused path must not silently serve trajectories from another experiment.
         """
-        load_case(self.config_path, "diffusion")
+        self.load()
         self.config["cases"][0]["source"]["generation_seed"] = 32
         self.write_config()
         with self.assertRaisesRegex(ValueError, "source does not match"):
-            load_case(self.config_path, "diffusion")
+            self.load()
 
     def test_reuse_rejects_changed_split(self):
-        """This test aims to verify that load_case rejects a saved case requested with a different split.
+        """This test aims to verify that load_source_case rejects a saved case requested with a different split.
 
         Test ID: DT09
         Given: A saved case split with seed 43 and a new request with seed 44.
@@ -208,32 +231,32 @@ class DataTests(unittest.TestCase):
         Expect: ValueError identifies the differing split configuration.
         Why: A request must not silently select an older fold assignment.
         """
-        load_case(self.config_path, "diffusion")
-        self.config["split"]["seed"] = 44
+        self.load()
+        self.config["cases"][0]["split"]["seed"] = 44
         self.write_config()
         with self.assertRaisesRegex(ValueError, "split does not match"):
-            load_case(self.config_path, "diffusion")
+            self.load()
 
     def test_invalid_fold_fails_before_generation(self):
-        """This test aims to verify that load_case rejects a fold outside the configured range.
+        """This test aims to verify that load_experiment rejects a fold outside the selected case range.
 
         Test ID: DT10
         Given: Three configured folds and requested fold three.
         When: Load the missing case with generation replaced by a deliberately failing dependency.
-        Expect: ValueError identifies the fold count and generation is not invoked.
+        Expect: ValueError identifies the unselected fold and generation is not invoked.
         Why: Invalid fold settings should not trigger expensive simulations.
         """
-        self.config["fold"] = 3
+        self.fold = 3
         self.write_config()
         with patch(
-            "operatorbench.data.prepare_generated",
+            "operatorbench.case_data.prepare_generated",
             side_effect=AssertionError("unexpected generation"),
         ):
-            with self.assertRaisesRegex(ValueError, "fold exceeds"):
-                load_case(self.config_path, "diffusion")
+            with self.assertRaisesRegex(ValueError, "run.fold 3 is not selected"):
+                self.load()
 
     def test_invalid_generation_worker_count_is_rejected(self):
-        """This test aims to verify that load_case requires positive integer generation workers.
+        """This test aims to verify that load_source_case requires positive integer generation workers.
 
         Test ID: DT11
         Given: Generation worker counts zero, negative, True or 1.5.
@@ -248,10 +271,10 @@ class DataTests(unittest.TestCase):
                 self.subTest(workers=workers),
                 self.assertRaisesRegex((TypeError, ValueError), "workers"),
             ):
-                load_case(self.config_path, "diffusion")
+                self.load()
 
     def test_selects_named_case(self):
-        """This test aims to verify that load_case selects only the requested case.
+        """This test aims to verify that load_experiment selects one case for load_source_case to prepare.
 
         Test ID: DT12
         Given: Two cases with different names, paths and generation seeds.
@@ -260,16 +283,16 @@ class DataTests(unittest.TestCase):
         Why: Selecting one problem must not generate unrelated problems.
         """
         second = copy.deepcopy(self.config["cases"][0])
-        second.update(name="second", path="data/second")
+        second.update(name="second", artifact_path="data/second")
         second["source"]["generation_seed"] = 32
         self.config["cases"].append(second)
         self.write_config()
-        case = load_case(self.config_path, "second")
+        case = self.load(case_index=1)
         self.assertTrue(case.path.exists())
         self.assertFalse((self.root / "data" / "diffusion").exists())
 
     def test_duplicate_cases_are_rejected(self):
-        """This test aims to verify that load_case rejects duplicate case names.
+        """This test aims to verify that load_experiment rejects duplicate case names.
 
         Test ID: DT13
         Given: Two case entries both named diffusion.
@@ -280,10 +303,10 @@ class DataTests(unittest.TestCase):
         self.config["cases"].append(copy.deepcopy(self.config["cases"][0]))
         self.write_config()
         with self.assertRaisesRegex(ValueError, "case names must be unique"):
-            load_case(self.config_path, "diffusion")
+            self.load()
 
     def test_duplicate_json_keys_are_rejected(self):
-        """This test aims to verify that load_case rejects duplicate keys in JSON.
+        """This test aims to verify that load_experiment rejects duplicate keys in JSON.
 
         Test ID: DT14
         Given: A JSON object declaring workers twice with different values.
@@ -293,10 +316,10 @@ class DataTests(unittest.TestCase):
         """
         self.config_path.write_text('{"workers":1,"workers":2}', encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "duplicate JSON key.*workers"):
-            load_case(self.config_path, "diffusion")
+            self.load()
 
     def test_missing_field_is_rejected(self):
-        """This test aims to verify that load_case rejects a field absent from the saved records.
+        """This test aims to verify that load_source_case rejects a field absent from the saved records.
 
         Test ID: DT15
         Given: A generated diffusion case requesting the nonexistent field pressure.
@@ -304,13 +327,13 @@ class DataTests(unittest.TestCase):
         Expect: ValueError identifies the missing field and record.
         Why: The adapter must not silently select a different physical variable.
         """
-        self.config["cases"][0]["field"] = "pressure"
+        self.config["cases"][0]["task"]["fields"] = ["pressure"]
         self.write_config()
-        with self.assertRaisesRegex(ValueError, "has no field 'pressure'"):
-            load_case(self.config_path, "diffusion")
+        with self.assertRaisesRegex(ValueError, "field 'pressure' is missing"):
+            self.load()
 
     def test_repeated_holdout_uses_saved_roles(self):
-        """This test aims to verify that load_case supports saved repeated holdout folds.
+        """This test aims to verify that load_source_case supports saved repeated holdout folds.
 
         Test ID: DT16
         Given: Six trajectories with one validation group, one test group and two repeats.
@@ -318,8 +341,9 @@ class DataTests(unittest.TestCase):
         Expect: The saved roles contain four train, one validation and one test trajectory.
         Why: Both Datum split policies must preserve their whole-group assignments.
         """
-        self.config["fold"] = 1
-        self.config["split"] = {
+        self.fold = 1
+        self.config["cases"][0]["folds"] = [0, 1]
+        self.config["cases"][0]["split"] = {
             "policy": "repeated_holdout",
             "n_repeats": 2,
             "n_val_groups": 1,
@@ -328,14 +352,14 @@ class DataTests(unittest.TestCase):
             "seed": 43,
         }
         self.write_config()
-        case = load_case(self.config_path, "diffusion")
+        case = self.load()
         self.assertEqual(
             [len(role.record_ids) for role in (case.train, case.val, case.test)],
             [4, 1, 1],
         )
 
     def test_source_identity_is_preserved(self):
-        """This test aims to verify that load_case retains each trajectory's source ID.
+        """This test aims to verify that load_source_case retains each trajectory's source ID.
 
         Test ID: DT17
         Given: Six generated records with source_id diffusion-test.
@@ -343,14 +367,14 @@ class DataTests(unittest.TestCase):
         Expect: Every returned trajectory has source ID diffusion-test.
         Why: Source provenance must remain associated with its trajectory.
         """
-        case = load_case(self.config_path, "diffusion")
+        case = self.load()
         for role in (case.train, case.val, case.test):
             self.assertEqual(
                 role.source_ids, ("diffusion-test",) * len(role.record_ids)
             )
 
     def test_related_records_remain_in_one_role(self):
-        """This test aims to verify that load_case keeps records with shared groups together.
+        """This test aims to verify that load_source_case keeps records with shared groups together.
 
         Test ID: DT18
         Given: Six generated records arranged as three groups of two related records.
@@ -358,20 +382,20 @@ class DataTests(unittest.TestCase):
         Expect: Each group's two records appear in the same role.
         Why: Related trajectory fragments must not leak between training and evaluation.
         """
-        source = GeneratedSourceConfig(**self.config["cases"][0]["source"])
+        source = self.source()
         records = generate(source)
         related = tuple(
             replace(record, group_id=f"group-{i // 2}")
             for i, record in enumerate(records)
         )
         with patch("datum.preparation.generate", return_value=related):
-            case = load_case(self.config_path, "diffusion")
+            case = self.load()
         for role in (case.train, case.val, case.test):
             self.assertEqual(len(role.group_ids), 2)
             self.assertEqual(len(set(role.group_ids)), 1)
 
     def test_multiple_channels_keep_their_order(self):
-        """This test aims to verify that load_case retains multiple physical channels in order.
+        """This test aims to verify that load_source_case retains multiple physical channels in order.
 
         Test ID: DT19
         Given: Wave records with displacement followed by velocity.
@@ -381,8 +405,8 @@ class DataTests(unittest.TestCase):
         """
         self.config["cases"][0]["source"]["problem"] = "controlled_wave"
         self.write_config()
-        case = load_case(self.config_path, "diffusion")
-        source = GeneratedSourceConfig(**self.config["cases"][0]["source"])
+        case = self.load()
+        source = self.source()
         records = {record.record_id: record for record in generate(source)}
         self.assertEqual(case.train.trajectories.shape, (2, 3, 8, 8, 2))
         for index, record_id in enumerate(case.train.record_ids):
@@ -392,7 +416,7 @@ class DataTests(unittest.TestCase):
             )
 
     def test_same_seed_creates_same_saved_roles(self):
-        """This test aims to verify that load_case creates the same split from the same seed.
+        """This test aims to verify that load_source_case creates the same split from the same seed.
 
         Test ID: DT20
         Given: Two new destinations with identical source and split configurations.
@@ -400,17 +424,17 @@ class DataTests(unittest.TestCase):
         Expect: Each role contains the same record IDs in the same order.
         Why: Repeating a seeded setup must not change its initial fold assignment.
         """
-        first = load_case(self.config_path, "diffusion")
-        self.config["cases"][0]["path"] = "data/second"
+        first = self.load()
+        self.config["cases"][0]["artifact_path"] = "data/second"
         self.write_config()
-        second = load_case(self.config_path, "diffusion")
+        second = self.load()
         for name in ("train", "val", "test"):
             self.assertEqual(
                 getattr(first, name).record_ids, getattr(second, name).record_ids
             )
 
     def test_rollout_keeps_selected_initial_frames(self):
-        """This test aims to verify that load_case selects the first configured frames.
+        """This test aims to verify that load_source_case selects the first configured frames.
 
         Test ID: DT22
         Given: Five generated diffusion frames and a four-frame rollout interval.
@@ -419,10 +443,10 @@ class DataTests(unittest.TestCase):
         Why: Full-protocol training starts at the beginning of each trajectory.
         """
         self.config["cases"][0]["source"]["parameters"]["T"] = 5
-        self.rollout = {"history": 2, "frames": 4}
+        self.rollout.update(history=2, frames=4)
         self.write_config()
-        case = load_case(self.config_path, "diffusion")
-        source = GeneratedSourceConfig(**self.config["cases"][0]["source"])
+        case = self.load()
+        source = self.source()
         records = {record.record_id: record for record in generate(source)}
         for i, record_id in enumerate(case.train.record_ids):
             expected = (
@@ -433,7 +457,7 @@ class DataTests(unittest.TestCase):
             )
 
     def test_rollout_context_and_targets_use_consecutive_frames(self):
-        """This test aims to verify that load_case exposes the configured forecast boundary.
+        """This test aims to verify that load_source_case exposes the configured forecast boundary.
 
         Test ID: DT23
         Given: Four selected frames and a two-frame history.
@@ -442,10 +466,10 @@ class DataTests(unittest.TestCase):
         Why: Full rollout must forecast immediately after its context without skipping frames.
         """
         self.config["cases"][0]["source"]["parameters"]["T"] = 5
-        self.rollout = {"history": 2, "frames": 4}
+        self.rollout.update(history=2, frames=4)
         self.write_config()
-        case = load_case(self.config_path, "diffusion")
-        source = GeneratedSourceConfig(**self.config["cases"][0]["source"])
+        case = self.load()
+        source = self.source()
         records = {record.record_id: record for record in generate(source)}
         for i, record_id in enumerate(case.train.record_ids):
             expected = records[record_id].fields["state"].values.transpose(0, 2, 3, 1)
@@ -458,7 +482,7 @@ class DataTests(unittest.TestCase):
             )
 
     def test_rollout_truncates_times(self):
-        """This test aims to verify that load_case returns times for the selected frames.
+        """This test aims to verify that load_source_case returns times for the selected frames.
 
         Test ID: DT24
         Given: Five frames at 0.1 time-unit intervals and a three-frame interval.
@@ -468,11 +492,11 @@ class DataTests(unittest.TestCase):
         """
         self.config["cases"][0]["source"]["parameters"]["T"] = 5
         self.write_config()
-        case = load_case(self.config_path, "diffusion")
+        case = self.load()
         np.testing.assert_array_equal(case.times, np.array([0.0, 0.1, 0.2]))
 
     def test_full_fifty_frame_rollout_uses_ten_frame_context(self):
-        """This test aims to verify that load_case prepares a fifty-frame full rollout.
+        """This test aims to verify that load_source_case prepares a fifty-frame full rollout.
 
         Test ID: DT29
         Given: Six trajectories with 50 frames and a history of 10 frames.
@@ -481,9 +505,9 @@ class DataTests(unittest.TestCase):
         Why: The full 50-frame protocol forecasts the entire remaining trajectory.
         """
         self.config["cases"][0]["source"]["parameters"]["T"] = 50
-        self.rollout = {"history": 10, "frames": 50}
+        self.rollout.update(history=10, frames=50)
         self.write_config()
-        case = load_case(self.config_path, "diffusion")
+        case = self.load()
         for role in (case.train, case.val, case.test):
             self.assertEqual(
                 role.trajectories[:, : case.history].shape, (2, 10, 8, 8, 1)
@@ -514,7 +538,7 @@ class DataTests(unittest.TestCase):
             self.assertEqual(role.trajectories.shape[1], 50)
 
     def test_rollout_rejects_more_frames_than_generated(self):
-        """This test aims to verify that load_case rejects a forecast interval longer than its data.
+        """This test aims to verify that load_source_case rejects a forecast interval longer than its data.
 
         Test ID: DT25
         Given: Three generated frames and a request for four selected frames.
@@ -524,34 +548,34 @@ class DataTests(unittest.TestCase):
         """
         self.rollout["frames"] = 4
         self.write_config()
-        with self.assertRaisesRegex(ValueError, "requests 4 frames.*only 3"):
-            load_case(self.config_path, "diffusion")
+        with self.assertRaisesRegex(ValueError, "has only 3 frames, but task.frames requests 4"):
+            self.load()
 
     def test_rollout_rejects_history_without_targets_before_generation(self):
-        """This test aims to verify that load_case rejects a history occupying the full interval.
+        """This test aims to verify that parse_case_config rejects a history occupying the full interval.
 
         Test ID: DT26
         Given: A three-frame interval with three context frames.
         When: Load a case while generation is replaced by a deliberately failing dependency.
-        Expect: A ValueError identifies rollout.history before generation is called.
+        Expect: A ValueError identifies task.history before generation is called.
         Why: A forecast needs at least one target and invalid settings should not run simulations.
         """
         self.rollout["history"] = 3
         self.write_config()
         with patch(
-            "operatorbench.data.prepare_generated",
+            "operatorbench.case_data.prepare_generated",
             side_effect=AssertionError("unexpected generation"),
         ):
-            with self.assertRaisesRegex(ValueError, "rollout.history must be less"):
-                load_case(self.config_path, "diffusion")
+            with self.assertRaisesRegex(ValueError, "task.history must be less"):
+                self.load()
 
     def test_rollout_rejects_invalid_history(self):
-        """This test aims to verify that load_case requires a positive integer history.
+        """This test aims to verify that parse_case_config requires a positive integer history.
 
         Test ID: DT27
         Given: History settings zero, negative, a boolean and a fractional value.
         When: Load the case with each setting.
-        Expect: Each raises an error identifying rollout.history.
+        Expect: Each raises an error identifying task.history.
         Why: Context length cannot be fractional, negative or empty.
         """
         for history in (0, -1, True, 1.5):
@@ -559,17 +583,17 @@ class DataTests(unittest.TestCase):
             self.write_config()
             with (
                 self.subTest(history=history),
-                self.assertRaisesRegex((TypeError, ValueError), "rollout.history"),
+                self.assertRaisesRegex((TypeError, ValueError), "task.history"),
             ):
-                load_case(self.config_path, "diffusion")
+                self.load()
 
     def test_rollout_rejects_invalid_frame_count(self):
-        """This test aims to verify that load_case requires at least two integer frames.
+        """This test aims to verify that parse_case_config requires at least two integer frames.
 
         Test ID: DT28
         Given: Frame counts zero, one, a boolean and a fractional value.
         When: Load the case with each setting.
-        Expect: Each raises an error identifying rollout.frames.
+        Expect: Each raises an error identifying task.frames.
         Why: A forecast needs at least one context frame and one target frame.
         """
         for frames in (0, 1, True, 1.5):
@@ -577,20 +601,20 @@ class DataTests(unittest.TestCase):
             self.write_config()
             with (
                 self.subTest(frames=frames),
-                self.assertRaisesRegex((TypeError, ValueError), "rollout.frames"),
+                self.assertRaisesRegex((TypeError, ValueError), "task.frames"),
             ):
-                load_case(self.config_path, "diffusion")
+                self.load()
 
-    def test_different_frame_times_are_rejected(self):
-        """This test aims to verify that load_case rejects trajectories with different times.
+    def test_record_times_remain_independent_of_batch_layout(self):
+        """This test aims to verify that adapt_record preserves each trajectory's physical times.
 
         Test ID: DT21
-        Given: One generated record whose frame times differ from the other records.
-        When: Save and load those records as a case.
-        Expect: ValueError identifies the mismatched time coordinates.
-        Why: A common time index must represent the same physical time in a batch.
+        Given: One generated trajectory sampled twice as far apart as the others.
+        When: Load the batch-compatible case and adapt its saved records.
+        Expect: Eager values retain saved record order and each adapted time array is unchanged.
+        Why: Batch layout checks describe tensor compatibility, not equal physical sampling across records.
         """
-        source = GeneratedSourceConfig(**self.config["cases"][0]["source"])
+        source = self.source()
         records = list(generate(source))
         original = records[0].fields["state"]
         coordinates = dict(original.coordinates)
@@ -608,8 +632,19 @@ class DataTests(unittest.TestCase):
         )
         records[0] = replace(records[0], fields={"state": changed})
         with patch("datum.preparation.generate", return_value=tuple(records)):
-            with self.assertRaisesRegex(ValueError, "matching time coordinates"):
-                load_case(self.config_path, "diffusion")
+            case = self.load()
+        saved, _ = load_prepared(case.path)
+        originals = {record.record_id: record for record in records}
+        task = parse_case_config(self.config["cases"][0], base_dir=self.root).task
+        for record in saved:
+            trajectory = adapt_record(record, task)
+            np.testing.assert_array_equal(
+                trajectory.times, originals[record.record_id].fields["state"].times
+            )
+        for role in (case.train, case.val, case.test):
+            for index, record_id in enumerate(role.record_ids):
+                expected = originals[record_id].fields["state"].values.transpose(0, 2, 3, 1)
+                np.testing.assert_array_equal(role.trajectories[index].numpy(), expected)
 
 
 if __name__ == "__main__":

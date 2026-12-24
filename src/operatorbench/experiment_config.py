@@ -2,7 +2,6 @@
 
 from copy import deepcopy
 from inspect import signature
-import json
 import math
 import multiprocessing
 from pathlib import Path
@@ -10,23 +9,9 @@ from pathlib import Path
 from datum.config import WellSourceConfig
 
 from .data_config import parse_case_config
+from .utils import read_json
 from .layers.shearlets import default_shears
-from .models import FNO2d, LSNO, SNO
-
-_MODELS = {"fno": FNO2d, "sno": SNO, "lsno": LSNO}
-
-
-def _unique_keys(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON key: {key!r}")
-        result[key] = value
-    return result
-
-
-def _invalid_constant(value):
-    raise ValueError(f"nonfinite JSON number: {value}")
+from .model_config import MODEL_TYPES
 
 
 def _section(value, required, defaults, label):
@@ -167,13 +152,13 @@ def _check_pretraining_sources(settings):
 def _model(value, task):
     _keys(value, ("model", "parameters"), "model")
     name = value["model"]
-    if not isinstance(name, str) or name not in _MODELS:
+    if not isinstance(name, str) or name not in MODEL_TYPES:
         raise ValueError("model.model must be fno, sno or lsno")
     parameters = value["parameters"]
     if not isinstance(parameters, dict):
         raise TypeError("model.parameters must be an object")
     try:
-        arguments = signature(_MODELS[name].__init__).bind(None, **parameters)
+        arguments = signature(MODEL_TYPES[name].__init__).bind(None, **parameters)
     except TypeError as error:
         raise TypeError(f"model.parameters: {error}") from error
     arguments.apply_defaults()
@@ -335,19 +320,6 @@ def _run(value):
     return settings
 
 
-def _read_config(path):
-    """Read finite JSON without allowing repeated keys."""
-    with path.open(encoding="utf-8") as file:
-        config = json.load(
-            file, object_pairs_hook=_unique_keys, parse_constant=_invalid_constant
-        )
-    try:
-        json.dumps(config, allow_nan=False)
-    except ValueError as error:
-        raise ValueError("configuration contains a nonfinite JSON number") from error
-    return config
-
-
 def _experiment(config, path, case_index):
     """Resolve a single-model experiment relative to its configuration file."""
     _keys(
@@ -381,7 +353,7 @@ def load_experiment(path, *, case_index=None):
     not generate data, inspect HDF5 fields or construct a model.
     """
     path = Path(path).resolve()
-    return _experiment(_read_config(path), path, case_index)
+    return _experiment(read_json(path), path, case_index)
 
 
 def _comparison(value):
@@ -399,7 +371,7 @@ def _comparison(value):
     models = settings["models"]
     if not isinstance(models, list) or not models:
         raise ValueError("models must be a nonempty object")
-    if any(not isinstance(name, str) or name not in _MODELS for name in models):
+    if any(not isinstance(name, str) or name not in MODEL_TYPES for name in models):
         raise ValueError("models must contain lsno, sno or fno")
     if len(set(models)) != len(models):
         raise ValueError("models must not contain duplicates")
@@ -420,7 +392,7 @@ def _comparison(value):
             values["warp_sigma"] = None
         parameters[name] = values
         try:
-            signature(_MODELS[name].__init__).bind_partial(None, **values)
+            signature(MODEL_TYPES[name].__init__).bind_partial(None, **values)
         except TypeError as error:
             raise TypeError(f"models.{name}: {error}") from error
 
@@ -439,7 +411,7 @@ def load_comparison(path, *, case_index=None):
     visualization.trajectories_per_role controls the train and validation plots.
     """
     path = Path(path).resolve()
-    config = _read_config(path)
+    config = read_json(path)
     _keys(
         config,
         (

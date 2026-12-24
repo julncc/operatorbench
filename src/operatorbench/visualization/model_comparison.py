@@ -16,12 +16,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
-from ..losses import rollout
 from ..case_data import check_case_paths, load_source_case, validate_snapshot
 from ..data_config import parse_case_config
 from ..metrics import relative_l2_per_step
-from ..models import FNO2d, LSNO, SNO
-from ..normalization import denormalize, normalize
+from ..model_config import build_model
+from ..prediction import predict_trajectory, restore_prediction_model
 
 
 def _saved_runs(problem, fold):
@@ -74,22 +73,6 @@ def _check_comparison_data(runs, case):
             raise ValueError("models must use the same saved source, task, membership and layout")
 
 
-def _load_model(settings, checkpoint_path, device):
-    """Restore model weights and normalization from the checkpoint itself."""
-    models = {"fno": FNO2d, "sno": SNO, "lsno": LSNO}
-    specification = settings["model"]
-    model = models[specification["model"]](**specification["parameters"])
-    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
-    state = checkpoint["state_dict"]
-    weights = {name.removeprefix("model."): value
-               for name, value in state.items() if name.startswith("model.")}
-    model.load_state_dict(weights)
-    scale = state.get("normalization_scale")
-    if scale is not None:
-        scale = scale.to(device)
-    return model.to(device).eval(), scale
-
-
 def _final_statistics(prediction, reference):
     """Return means and standard deviations of final-frame statistics by trajectory."""
     prediction = np.asarray(prediction, dtype=np.float64)
@@ -115,7 +98,10 @@ def _final_statistics(prediction, reference):
 def _evaluate_model(settings, directory, checkpoint, case, steps, count, device):
     """Evaluate one best checkpoint without storing full predicted trajectories."""
     print(f"Loading {checkpoint}", flush=True)
-    model, scale = _load_model(settings, checkpoint, device)
+    model, scale = restore_prediction_model(
+        build_model(settings["model"]), checkpoint, device,
+        normalization=settings["training"].get("normalization", "none"),
+    )
     errors = []
     final_predictions = []
     final_references = []
@@ -123,15 +109,10 @@ def _evaluate_model(settings, directory, checkpoint, case, steps, count, device)
         print(f"[{directory.name}] test trajectory {index + 1}/{count}", flush=True)
         trajectory, static_fields = case.trajectory("test", index)
         trajectory = trajectory[:case.history + steps]
-        context = trajectory[:case.history].unsqueeze(0).to(device)
-        static = None if static_fields is None else static_fields.unsqueeze(0).to(device)
-        with torch.inference_mode():
-            if scale is not None:
-                context = normalize(context, scale)
-            prediction = rollout(model, context, steps, static_fields=static).predictions
-            if scale is not None:
-                prediction = denormalize(prediction, scale)
-        prediction = prediction[0].cpu().numpy()
+        prediction = predict_trajectory(
+            model, device, trajectory, case.history,
+            normalization_scale=scale, static_fields=static_fields,
+        )
         reference = trajectory[case.history:].numpy()
         pred_tensor = torch.from_numpy(prediction).to(torch.float64).unsqueeze(0)
         ref_tensor = torch.from_numpy(reference).to(torch.float64).unsqueeze(0)

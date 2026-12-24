@@ -6,6 +6,27 @@ LSNO, metrics, generated and Well data loading, transport pretraining and Lightn
 joint-rollout training, unified configuration and a single-node-per-case
 experiment runner are implemented.
 
+## Code organization
+
+| Module | Responsibility |
+| --- | --- |
+| `data_config`, `experiment_config` | Source/task declarations and resolved experiment settings |
+| `case_data`, `trajectories` | Source loading, official/generated memberships and shared field adaptation |
+| `data`, `batches` | Eager containers, layout validation and eager/on-demand loaders |
+| `model_config`, `models/` | One model-construction entry point and the numerical architectures |
+| `losses`, `normalization`, `metrics` | Autoregressive computation, scaling and objectives |
+| `training`, `pretraining` | Lightning stages, optimizer setup and metric logging |
+| `prediction` | Shared physical-unit forecasts and inference checkpoint restoration |
+| `visualization/` | Rendering, including run plots and independent-evaluation plots |
+| `runner`, `evaluation` | Experiment execution and independent-data evaluation |
+| `experiment_files`, `utils` | Saved run artifacts and strict JSON reading |
+
+The runner retains locks, source/snapshot validation, checkpoint selection and
+stage orchestration. Rendering receives prepared physical-unit arrays, and shared
+prediction code preserves static inputs and train-only scales. Models are loaded
+one at a time for comparisons. Experiment configuration and saved-run schemas
+are unchanged by this reorganization.
+
 ## Run the experiments
 
 The [all-experiments configuration](examples/all_experiments.json) contains
@@ -754,8 +775,9 @@ standalone trainer API saves only the last checkpoint by default.
 Loading checks configuration structure, common setting ranges and compatible
 history/channel counts. It does not create data or models; recipe-specific
 settings and remaining model constructor values are checked by those components.
-The unified file is not accepted directly by the standalone `load_case` or
-`load_model` APIs. The runner uses `case_data.load_source_case` and the model constructors directly.
+Use `selected_case(settings)` with `case_data.load_source_case` to load data
+from the resolved experiment. `model_config.build_model(settings["model"])`
+constructs its model; `load_model(path)` reads a standalone model declaration.
 
 ## Experiment files
 
@@ -1094,58 +1116,52 @@ or `plt.close(fig)` when finished.
 
 ## Data
 
-Edit [experiment.json](examples/experiment.json) to choose problems, generation
-settings, the split and the rollout interval. For each case, `source.problem`
-selects the Datum problem and `source.parameters` sets its parameters, including
-`N`, `T`, `dt` and problem-specific values where applicable. `n_records` is the
-number of generated trajectories. `workers` controls generation; `fold` selects
-one saved zero-based fold.
+Generated and Well experiments use the same `load_source_case` entry point.
+Select a case from a campaign, then load its declared fold:
 
 ```python
-from operatorbench.data import load_case
+from operatorbench.case_data import load_source_case
+from operatorbench.experiment_config import load_comparison, selected_case
 
-case = load_case("operatorbench/examples/experiment.json", "diffusion")
-train = case.train.trajectories
+settings = load_comparison(
+    "operatorbench/examples/all_experiments.json", case_index=8,
+)["experiment"]
+case = load_source_case(
+    selected_case(settings), settings["run"]["fold"],
+    workers=settings["data"]["workers"],
+)
+# This selected case generates diffusion trajectories and retains eager tensors.
+train = case.eager.train.trajectories
 context = train[:, :case.history]
 targets = train[:, case.history:]
 print(context.shape, targets.shape)
-print(case.val.trajectories.shape, case.test.trajectories.shape)
 ```
 
-`rollout.frames` selects the first frames of each trajectory, and
-`rollout.history` sets how many are context. Every remaining selected frame is
-a consecutive forecast target. For example, history 10 and frames 50 give 10
-context frames and 40 forecast frames per trajectory. The requested frame count
-must not exceed the available frames. This selection applies to every role.
+`task.frames` selects a frame prefix; `task.history` selects its initial context.
+Every remaining frame is a forecast target. A missing generated preparation is
+created once; an existing preparation must match its source and split settings.
+Well cases read their official membership and load trajectories on demand.
+Neither source path refits or resamples saved membership during replay.
 
-Paths are relative to the configuration file. A missing case is generated and
-saved with Datum; an existing one is verified and reused only when its source
-and split match. Group K-fold and repeated holdout split whole scientific groups
-before any trajectory is sliced. Source, record and group IDs and selected
-observation times are retained.
+Both use the shared record adapter, retaining field/component order, units and
+identities. Forecast tensors use `(trajectory, time, x, y, channel)` in eager
+roles, and static conditioning uses a separate spatial tensor. Compatible
+layouts do not require identical physical coordinates or timestamps across
+records. The adapter preserves those coordinates on each trajectory. Loading
+does not normalize values; training applies the explicitly configured scale.
 
-Each role contains float32 trajectories in `(trajectory, time, x, y, channel)`
-order. The loader requires matching shapes, channels, units and coordinates
-across records. It loads all roles into memory on one spatial grid. Normalization
-is not implemented.
-This loader reads its own data and rollout configuration. The unified experiment
-configuration is available separately and is not yet wired into this loader.
-
-If using multiple generation workers from a Python script, call `load_case`
-inside `if __name__ == "__main__":` so spawned processes do not repeat the call.
-
-The example requests 1,280 independent trajectories in ten group folds. Each
-fold has 1,024 training, 128 validation and 128 test trajectories. It selects
-50 frames, with 10 context frames and 40 targets. The full dataset is loaded
-into memory; at 128×128 with one float32 channel it contains about 4.2 GB of
-field values, before generation and loading overhead.
+For multiple generation workers in a Python script, call `load_source_case`
+inside `if __name__ == "__main__":`. Generated roles remain eager and require
+host memory for the selected population; Well roles remain on disk. The removed
+`data.load_case` API and its separate data/rollout JSON format are replaced by
+this source-case API. `data.py` only defines the eager containers.
 
 ### Trajectory batches
 
 ```python
 from operatorbench.batches import make_loaders
 
-loaders = make_loaders(case, batch_size=20, workers=0, seed=17)
+loaders = make_loaders(case.eager, batch_size=20, workers=0, seed=17)
 for epoch in range(500):
     loaders.set_epoch(epoch)
     for context, targets in loaders.train:
@@ -1175,15 +1191,23 @@ The training module requires Lightning 2.6, available through the
 
 ```python
 import lightning.pytorch as pl
-from operatorbench.data import load_case
-from operatorbench.model_config import load_model
+from operatorbench.case_data import load_source_case
+from operatorbench.experiment_config import load_comparison, selected_case
+from operatorbench.model_config import build_model
 from operatorbench.training import RolloutTraining, TrajectoryData, make_trainer
 
 
 def main():
     pl.seed_everything(17, workers=True)
-    case = load_case("operatorbench/examples/experiment.json", "diffusion")
-    model = load_model("operatorbench/examples/model.json")
+    settings = load_comparison(
+        "operatorbench/examples/all_experiments.json", case_index=8,
+    )["experiment"]
+    case = load_source_case(selected_case(settings), settings["run"]["fold"], workers=1)
+    channels = case.layout.shape[-1]
+    model = build_model({"model": "fno", "parameters": {
+        "in_channels": case.history * channels + len(case.layout.static_channels),
+        "out_channels": channels,
+    }})
     data = TrajectoryData(case, batch_size=4, workers=0, seed=17)
     module = RolloutTraining(model, loss="relative_l2")
     trainer = make_trainer(

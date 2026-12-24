@@ -3,6 +3,88 @@
 Each test checks one behavior; see the test file for its executable assertions.
 
 
+## test_prediction.py
+
+### PredictionTests.test_future_frames_do_not_enter_the_forecast
+
+This test aims to verify that predict_trajectory uses only observed frames.
+
+- **Test ID:** PR01
+- **Given:** Histories [2, 4] followed by three deliberately unrelated target values.
+- **When:** Forecast with a model that adds one to the latest observed state.
+- **Expect:** Both target choices produce exactly [5, 6, 7].
+- **Why:** Plotting and evaluation must use autoregression without target leakage.
+
+### PredictionTests.test_static_fields_keep_their_units_at_every_step
+
+This test aims to verify that predict_trajectory scales only dynamic fields.
+
+- **Test ID:** PR02
+- **Given:** Latest physical value four, scale two and a binary two-by-two mask.
+- **When:** Forecast three steps that add the static value plus one in training units.
+- **Expect:** Every step adds four at mask one and two at mask zero in physical units.
+- **Why:** Static conditioning must persist without normalization or boundary clamping.
+
+### PredictionTests.test_prediction_disables_gradient_recording
+
+This test aims to verify that predict_trajectory evaluates without autograd.
+
+- **Test ID:** PR03
+- **Given:** A model that records gradient mode during a two-step forecast.
+- **When:** Predict from a tensor that requires gradients.
+- **Expect:** Both model calls observe gradient recording disabled.
+- **Why:** Reporting predictions must not retain training graphs or their memory.
+
+### PredictionCheckpointTests.test_restoration_loads_exact_operator_weights
+
+This test aims to verify that restore_prediction_model restores learned weights.
+
+- **Test ID:** PR04
+- **Given:** A checkpoint with one convolution weight equal to three.
+- **When:** Restore a fresh one-channel convolution for CPU prediction.
+- **Expect:** Input two produces exactly six and the returned model is in evaluation mode.
+- **Why:** Shared evaluation must use trained weights without constructing a trainer.
+
+### PredictionCheckpointTests.test_restoration_preserves_channel_scale_values
+
+This test aims to verify that restore_prediction_model keeps training scales.
+
+- **Test ID:** PR05
+- **Given:** A checkpoint declaring maximum-absolute channel scale four.
+- **When:** Restore it for normalized prediction.
+- **Expect:** The returned CPU scale equals exactly four.
+- **Why:** Physical-unit evaluation must reuse fitted scales without refitting them.
+
+### PredictionCheckpointTests.test_normalized_restoration_requires_a_scale
+
+This test aims to verify that restore_prediction_model rejects missing scales.
+
+- **Test ID:** PR06
+- **Given:** A normalized run whose checkpoint contains model weights but no scale.
+- **When:** Restore that checkpoint for prediction.
+- **Expect:** A ValueError identifies the absent scale and checkpoint path.
+- **Why:** Saved-model comparison must not silently forecast in incorrect physical units.
+
+### PredictionCheckpointTests.test_restoration_rejects_unusable_scale_values
+
+This test aims to verify that restore_prediction_model validates channel divisors.
+
+- **Test ID:** PR07
+- **Given:** Checkpoints with zero, negative, NaN or infinite channel scales.
+- **When:** Restore each checkpoint for normalized prediction.
+- **Expect:** A ValueError requires finite positive scales.
+- **Why:** Invalid checkpoint metadata must fail before any prediction is plotted or scored.
+
+### PredictionCheckpointTests.test_restoration_rejects_missing_operator_weights
+
+This test aims to verify that restore_prediction_model retains strict weight loading.
+
+- **Test ID:** PR08
+- **Given:** A checkpoint with no model weight for a one-channel convolution.
+- **When:** Restore the checkpoint into that convolution.
+- **Expect:** PyTorch reports the missing weight instead of retaining random parameters.
+- **Why:** A complete learned operator is required for a meaningful comparison.
+
 ## test_static_data.py
 
 ### StaticConfigTests.test_default_has_no_static_fields
@@ -5383,6 +5465,36 @@ This test aims to verify that cross-case raw-path protection resolves symlink al
 
 ## test_pretraining.py
 
+### WindowTests.test_pretraining_rejects_invalid_batch_size
+
+This test aims to verify that pretraining requires positive integer batch sizes.
+
+- **Test ID:** PT37
+- **Given:** Batch sizes zero, negative one, True and 1.5.
+- **When:** Set up training windows using each declared batch size.
+- **Expect:** Each value raises TypeError or ValueError naming batch_size.
+- **Why:** Direct window setup must retain batching validation without building rollout loaders.
+
+### WindowTests.test_pretraining_rejects_invalid_worker_count
+
+This test aims to verify that pretraining requires nonnegative integer worker counts.
+
+- **Test ID:** PT38
+- **Given:** Worker counts negative one, True and 1.5.
+- **When:** Set up training windows using each declared worker count.
+- **Expect:** Each value raises TypeError or ValueError naming workers.
+- **Why:** Window loading must reject malformed execution settings before creating workers.
+
+### WindowTests.test_pretraining_rejects_invalid_sampler_seed
+
+This test aims to verify that pretraining requires a nonnegative integer seed.
+
+- **Test ID:** PT39
+- **Given:** Sampler seeds negative one, True and 1.5.
+- **When:** Set up training windows using each declared seed.
+- **Expect:** Each value raises TypeError or ValueError naming seed.
+- **Why:** The window permutation must retain its explicit reproducible seed contract.
+
 ### WindowTests.test_pretraining_windows_use_saved_datum_training_role
 
 This test aims to verify that pretraining consumes a saved Datum training role.
@@ -5482,6 +5594,16 @@ This test aims to verify that pretraining rejects a train group shared with vali
 - **When:** Set up pretraining data.
 - **Expect:** A ValueError identifies the overlapping groups.
 - **Why:** A held-out fragment of a training trajectory is data leakage.
+
+### PretrainingTests.test_pretraining_logs_each_objective_component
+
+This test aims to verify that pretraining logs its objective components consistently.
+
+- **Test ID:** PT40
+- **Given:** Two constant histories at two, next frames at four and zero initial transport.
+- **When:** Compute one MSE pretraining step and capture its epoch metrics.
+- **Expect:** Loss and task are four, velocity is zero, and all metrics use synchronized batch-weighted epochs.
+- **Why:** Consolidated logging must preserve the scientific values and distributed reduction settings.
 
 ### PretrainingTests.test_invalid_pretraining_epoch_count_is_rejected
 
@@ -5742,6 +5864,7 @@ This test aims to verify that two-rank pretraining matches single-rank predictio
 - **When:** Train for two epochs with one rank and with two CPU ranks.
 - **Expect:** Their transported predictions agree within float32 tolerance.
 - **Why:** Distributed gradient reductions should produce an equivalent learned transport.
+
 
 ## test_training.py
 
@@ -6795,7 +6918,7 @@ This test aims to verify that load_model rejects a non-string model name.
 
 ### DataTests.test_missing_case_is_saved
 
-This test aims to verify that load_case saves a missing generated preparation.
+This test aims to verify that load_source_case saves a missing generated preparation.
 
 - **Test ID:** DT01
 - **Given:** A diffusion case pointing to a missing relative directory.
@@ -6805,7 +6928,7 @@ This test aims to verify that load_case saves a missing generated preparation.
 
 ### DataTests.test_configured_workers_reach_datum
 
-This test aims to verify that load_case passes the generation worker count to Datum.
+This test aims to verify that load_source_case passes the generation worker count to Datum.
 
 - **Test ID:** DT02
 - **Given:** A missing six-trajectory case configured with two generation workers.
@@ -6815,7 +6938,7 @@ This test aims to verify that load_case passes the generation worker count to Da
 
 ### DataTests.test_existing_case_is_reused
 
-This test aims to verify that load_case reuses a matching saved preparation.
+This test aims to verify that load_source_case reuses a matching saved preparation.
 
 - **Test ID:** DT03
 - **Given:** A completed case and a configuration changing only worker count.
@@ -6825,7 +6948,7 @@ This test aims to verify that load_case reuses a matching saved preparation.
 
 ### DataTests.test_saved_roles_are_disjoint
 
-This test aims to verify that load_case returns disjoint saved scientific groups.
+This test aims to verify that load_source_case returns disjoint saved scientific groups.
 
 - **Test ID:** DT04
 - **Given:** Six independent trajectories split into three group folds.
@@ -6835,7 +6958,7 @@ This test aims to verify that load_case returns disjoint saved scientific groups
 
 ### DataTests.test_returned_ids_match_saved_fold
 
-This test aims to verify that load_case returns the authoritative saved memberships.
+This test aims to verify that load_source_case returns the authoritative saved memberships.
 
 - **Test ID:** DT05
 - **Given:** A prepared three-fold case and requested fold one.
@@ -6845,7 +6968,7 @@ This test aims to verify that load_case returns the authoritative saved membersh
 
 ### DataTests.test_trajectories_match_datum_values_and_channel_layout
 
-This test aims to verify that load_case converts each trajectory into time-x-y-channel order.
+This test aims to verify that load_source_case converts each trajectory into time-x-y-channel order.
 
 - **Test ID:** DT06
 - **Given:** Independently generated Datum diffusion records keyed by record ID.
@@ -6855,7 +6978,7 @@ This test aims to verify that load_case converts each trajectory into time-x-y-c
 
 ### DataTests.test_times_match_datum
 
-This test aims to verify that load_case returns the physical observation times.
+This test aims to verify that load_source_case returns the physical observation times.
 
 - **Test ID:** DT07
 - **Given:** Three diffusion frames saved at 0.1 time-unit intervals.
@@ -6865,7 +6988,7 @@ This test aims to verify that load_case returns the physical observation times.
 
 ### DataTests.test_reuse_rejects_changed_source
 
-This test aims to verify that load_case rejects a saved case requested with a different source.
+This test aims to verify that load_source_case rejects a saved case requested with a different source.
 
 - **Test ID:** DT08
 - **Given:** A saved case generated with seed 31 and a new request with seed 32.
@@ -6875,7 +6998,7 @@ This test aims to verify that load_case rejects a saved case requested with a di
 
 ### DataTests.test_reuse_rejects_changed_split
 
-This test aims to verify that load_case rejects a saved case requested with a different split.
+This test aims to verify that load_source_case rejects a saved case requested with a different split.
 
 - **Test ID:** DT09
 - **Given:** A saved case split with seed 43 and a new request with seed 44.
@@ -6885,17 +7008,17 @@ This test aims to verify that load_case rejects a saved case requested with a di
 
 ### DataTests.test_invalid_fold_fails_before_generation
 
-This test aims to verify that load_case rejects a fold outside the configured range.
+This test aims to verify that load_experiment rejects a fold outside the selected case range.
 
 - **Test ID:** DT10
 - **Given:** Three configured folds and requested fold three.
 - **When:** Load the missing case with generation replaced by a deliberately failing dependency.
-- **Expect:** ValueError identifies the fold count and generation is not invoked.
+- **Expect:** ValueError identifies the unselected fold and generation is not invoked.
 - **Why:** Invalid fold settings should not trigger expensive simulations.
 
 ### DataTests.test_invalid_generation_worker_count_is_rejected
 
-This test aims to verify that load_case requires positive integer generation workers.
+This test aims to verify that load_source_case requires positive integer generation workers.
 
 - **Test ID:** DT11
 - **Given:** Generation worker counts zero, negative, True or 1.5.
@@ -6905,7 +7028,7 @@ This test aims to verify that load_case requires positive integer generation wor
 
 ### DataTests.test_selects_named_case
 
-This test aims to verify that load_case selects only the requested case.
+This test aims to verify that load_experiment selects one case for load_source_case to prepare.
 
 - **Test ID:** DT12
 - **Given:** Two cases with different names, paths and generation seeds.
@@ -6915,7 +7038,7 @@ This test aims to verify that load_case selects only the requested case.
 
 ### DataTests.test_duplicate_cases_are_rejected
 
-This test aims to verify that load_case rejects duplicate case names.
+This test aims to verify that load_experiment rejects duplicate case names.
 
 - **Test ID:** DT13
 - **Given:** Two case entries both named diffusion.
@@ -6925,7 +7048,7 @@ This test aims to verify that load_case rejects duplicate case names.
 
 ### DataTests.test_duplicate_json_keys_are_rejected
 
-This test aims to verify that load_case rejects duplicate keys in JSON.
+This test aims to verify that load_experiment rejects duplicate keys in JSON.
 
 - **Test ID:** DT14
 - **Given:** A JSON object declaring workers twice with different values.
@@ -6935,7 +7058,7 @@ This test aims to verify that load_case rejects duplicate keys in JSON.
 
 ### DataTests.test_missing_field_is_rejected
 
-This test aims to verify that load_case rejects a field absent from the saved records.
+This test aims to verify that load_source_case rejects a field absent from the saved records.
 
 - **Test ID:** DT15
 - **Given:** A generated diffusion case requesting the nonexistent field pressure.
@@ -6945,7 +7068,7 @@ This test aims to verify that load_case rejects a field absent from the saved re
 
 ### DataTests.test_repeated_holdout_uses_saved_roles
 
-This test aims to verify that load_case supports saved repeated holdout folds.
+This test aims to verify that load_source_case supports saved repeated holdout folds.
 
 - **Test ID:** DT16
 - **Given:** Six trajectories with one validation group, one test group and two repeats.
@@ -6955,7 +7078,7 @@ This test aims to verify that load_case supports saved repeated holdout folds.
 
 ### DataTests.test_source_identity_is_preserved
 
-This test aims to verify that load_case retains each trajectory's source ID.
+This test aims to verify that load_source_case retains each trajectory's source ID.
 
 - **Test ID:** DT17
 - **Given:** Six generated records with source_id diffusion-test.
@@ -6965,7 +7088,7 @@ This test aims to verify that load_case retains each trajectory's source ID.
 
 ### DataTests.test_related_records_remain_in_one_role
 
-This test aims to verify that load_case keeps records with shared groups together.
+This test aims to verify that load_source_case keeps records with shared groups together.
 
 - **Test ID:** DT18
 - **Given:** Six generated records arranged as three groups of two related records.
@@ -6975,7 +7098,7 @@ This test aims to verify that load_case keeps records with shared groups togethe
 
 ### DataTests.test_multiple_channels_keep_their_order
 
-This test aims to verify that load_case retains multiple physical channels in order.
+This test aims to verify that load_source_case retains multiple physical channels in order.
 
 - **Test ID:** DT19
 - **Given:** Wave records with displacement followed by velocity.
@@ -6985,7 +7108,7 @@ This test aims to verify that load_case retains multiple physical channels in or
 
 ### DataTests.test_same_seed_creates_same_saved_roles
 
-This test aims to verify that load_case creates the same split from the same seed.
+This test aims to verify that load_source_case creates the same split from the same seed.
 
 - **Test ID:** DT20
 - **Given:** Two new destinations with identical source and split configurations.
@@ -6995,7 +7118,7 @@ This test aims to verify that load_case creates the same split from the same see
 
 ### DataTests.test_rollout_keeps_selected_initial_frames
 
-This test aims to verify that load_case selects the first configured frames.
+This test aims to verify that load_source_case selects the first configured frames.
 
 - **Test ID:** DT22
 - **Given:** Five generated diffusion frames and a four-frame rollout interval.
@@ -7005,7 +7128,7 @@ This test aims to verify that load_case selects the first configured frames.
 
 ### DataTests.test_rollout_context_and_targets_use_consecutive_frames
 
-This test aims to verify that load_case exposes the configured forecast boundary.
+This test aims to verify that load_source_case exposes the configured forecast boundary.
 
 - **Test ID:** DT23
 - **Given:** Four selected frames and a two-frame history.
@@ -7015,7 +7138,7 @@ This test aims to verify that load_case exposes the configured forecast boundary
 
 ### DataTests.test_rollout_truncates_times
 
-This test aims to verify that load_case returns times for the selected frames.
+This test aims to verify that load_source_case returns times for the selected frames.
 
 - **Test ID:** DT24
 - **Given:** Five frames at 0.1 time-unit intervals and a three-frame interval.
@@ -7025,7 +7148,7 @@ This test aims to verify that load_case returns times for the selected frames.
 
 ### DataTests.test_full_fifty_frame_rollout_uses_ten_frame_context
 
-This test aims to verify that load_case prepares a fifty-frame full rollout.
+This test aims to verify that load_source_case prepares a fifty-frame full rollout.
 
 - **Test ID:** DT29
 - **Given:** Six trajectories with 50 frames and a history of 10 frames.
@@ -7045,7 +7168,7 @@ This test aims to verify that the example configuration prepares a rollout.
 
 ### DataTests.test_rollout_rejects_more_frames_than_generated
 
-This test aims to verify that load_case rejects a forecast interval longer than its data.
+This test aims to verify that load_source_case rejects a forecast interval longer than its data.
 
 - **Test ID:** DT25
 - **Given:** Three generated frames and a request for four selected frames.
@@ -7055,43 +7178,44 @@ This test aims to verify that load_case rejects a forecast interval longer than 
 
 ### DataTests.test_rollout_rejects_history_without_targets_before_generation
 
-This test aims to verify that load_case rejects a history occupying the full interval.
+This test aims to verify that parse_case_config rejects a history occupying the full interval.
 
 - **Test ID:** DT26
 - **Given:** A three-frame interval with three context frames.
 - **When:** Load a case while generation is replaced by a deliberately failing dependency.
-- **Expect:** A ValueError identifies rollout.history before generation is called.
+- **Expect:** A ValueError identifies task.history before generation is called.
 - **Why:** A forecast needs at least one target and invalid settings should not run simulations.
 
 ### DataTests.test_rollout_rejects_invalid_history
 
-This test aims to verify that load_case requires a positive integer history.
+This test aims to verify that parse_case_config requires a positive integer history.
 
 - **Test ID:** DT27
 - **Given:** History settings zero, negative, a boolean and a fractional value.
 - **When:** Load the case with each setting.
-- **Expect:** Each raises an error identifying rollout.history.
+- **Expect:** Each raises an error identifying task.history.
 - **Why:** Context length cannot be fractional, negative or empty.
 
 ### DataTests.test_rollout_rejects_invalid_frame_count
 
-This test aims to verify that load_case requires at least two integer frames.
+This test aims to verify that parse_case_config requires at least two integer frames.
 
 - **Test ID:** DT28
 - **Given:** Frame counts zero, one, a boolean and a fractional value.
 - **When:** Load the case with each setting.
-- **Expect:** Each raises an error identifying rollout.frames.
+- **Expect:** Each raises an error identifying task.frames.
 - **Why:** A forecast needs at least one context frame and one target frame.
 
-### DataTests.test_different_frame_times_are_rejected
+### DataTests.test_record_times_remain_independent_of_batch_layout
 
-This test aims to verify that load_case rejects trajectories with different times.
+This test aims to verify that adapt_record preserves each trajectory's physical times.
 
 - **Test ID:** DT21
-- **Given:** One generated record whose frame times differ from the other records.
-- **When:** Save and load those records as a case.
-- **Expect:** ValueError identifies the mismatched time coordinates.
-- **Why:** A common time index must represent the same physical time in a batch.
+- **Given:** One generated trajectory sampled twice as far apart as the others.
+- **When:** Load the batch-compatible case and adapt its saved records.
+- **Expect:** Eager values retain saved record order and each adapted time array is unchanged.
+- **Why:** Batch layout checks describe tensor compatibility, not equal physical sampling across records.
+
 
 ## test_fno.py
 

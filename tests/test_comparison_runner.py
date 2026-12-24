@@ -15,7 +15,9 @@ from PIL import Image
 import torch
 
 from operatorbench import runner
+from operatorbench.prediction import predict_trajectory
 from operatorbench.experiment_config import load_comparison, load_experiment
+from operatorbench.visualization import run_plots
 from operatorbench.visualization.rollout_plots import save_rollout_gif
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "all_experiments.json"
@@ -252,7 +254,7 @@ class ComparisonRunnerTests(unittest.TestCase):
         settings = load_experiment(directory / "config.json")
         case = runner._load_case(settings)
         with patch.object(
-            runner, "plot_rollout_comparison", wraps=runner.plot_rollout_comparison
+            run_plots, "plot_rollout_comparison", wraps=run_plots.plot_rollout_comparison
         ) as plot:
             runner._inspection_images(settings, case, directory, 1, device="cpu")
         self.assertEqual(plot.call_count, 2)
@@ -267,7 +269,7 @@ class ComparisonRunnerTests(unittest.TestCase):
         Expect: Each model's error panel contains prediction minus numerical data.
         Why: Model comparisons should reveal both the magnitude and sign of errors.
         """
-        actual_plot = runner.plot_rollout_comparison
+        actual_plot = run_plots.plot_rollout_comparison
         checked = []
 
         def check_plot(reference, predictions, **kwargs):
@@ -281,7 +283,7 @@ class ComparisonRunnerTests(unittest.TestCase):
             checked.append(True)
             return figure, axes
 
-        with patch.object(runner, "plot_rollout_comparison", side_effect=check_plot):
+        with patch.object(run_plots, "plot_rollout_comparison", side_effect=check_plot):
             runner.plot_saved_comparisons(self.preparation)
         self.assertTrue(checked)
 
@@ -686,10 +688,10 @@ class ComparisonRunnerTests(unittest.TestCase):
         first = torch.ones((4, 2, 2, 1))
         second = first.clone()
         second[2:] = 100
-        prediction = runner._predict_trajectory(
+        prediction = predict_trajectory(
             CopyLast(), torch.device("cpu"), first, 2
         )
-        other = runner._predict_trajectory(CopyLast(), torch.device("cpu"), second, 2)
+        other = predict_trajectory(CopyLast(), torch.device("cpu"), second, 2)
         np.testing.assert_array_equal(prediction, other)
 
     def test_model_parameters_are_validated_before_training_starts(self):
@@ -1008,7 +1010,7 @@ class LossSeriesTests(unittest.TestCase):
                     writer = csv.writer(file)
                     writer.writerow(columns)
                     writer.writerows(rows)
-            series = runner._loss_series(directory)
+            series = run_plots.loss_series(directory)
         self.assertEqual(series["train/task_per_step"], {0: 4.0, 1: 2.0})
 
     def test_plots_are_created_before_test_evaluation(self):

@@ -17,6 +17,7 @@ from datum.config import GeneratedSourceConfig
 from datum.preparation import GroupKFoldConfig, prepare_generated
 from datum.storage import load_records
 from operatorbench import evaluation
+from operatorbench.visualization import evaluation_plots
 from operatorbench.models import FNO2d, LSNO, SNO
 from operatorbench.training import RolloutTraining
 from test_comparison_runner import small_comparison
@@ -394,9 +395,9 @@ class EvaluationTests(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as temporary,
-            patch.object(evaluation, "PillowWriter", Writer),
+            patch.object(evaluation_plots, "PillowWriter", Writer),
         ):
-            evaluation._save_gif(
+            evaluation_plots.save_evaluation_gif(
                 reference,
                 {"FNO": reference + 1},
                 times,
@@ -452,9 +453,9 @@ class EvaluationTests(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as temporary,
-            patch.object(evaluation, "PillowWriter", Writer),
+            patch.object(evaluation_plots, "PillowWriter", Writer),
         ):
-            evaluation._save_gif(
+            evaluation_plots.save_evaluation_gif(
                 reference,
                 predictions,
                 [0.1, 0.2],
@@ -491,9 +492,9 @@ class EvaluationTests(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as temporary,
-            patch.object(evaluation, "PillowWriter", Writer),
+            patch.object(evaluation_plots, "PillowWriter", Writer),
         ):
-            evaluation._save_gif(
+            evaluation_plots.save_evaluation_gif(
                 reference, predictions, [0.1, 0.2, 0.3], Path(temporary) / "out.gif",
                 history=1, stride=2,
             )

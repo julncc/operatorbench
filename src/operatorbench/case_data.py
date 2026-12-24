@@ -22,7 +22,8 @@ from datum.sources.well import index_well
 from datum.splits import FoldMembership, RecordRef
 
 from .batches import TrajectoryLayout
-from .data import CaseData, RoleData, _read_json
+from .data import CaseData, RoleData
+from .utils import read_json
 from .data_config import CaseConfig
 from .trajectories import Channel, TrajectoryDataset, adapt_record
 
@@ -274,7 +275,7 @@ def _generated_preparation(spec, path, workers, require_prepared):
             raise FileNotFoundError(f"missing saved generated preparation: {path}")
         path.parent.mkdir(parents=True, exist_ok=True)
         prepare_generated(spec.source, path, split=spec.split, workers=workers)
-    saved = _read_json(path / "preparation.json")
+    saved = read_json(path / "preparation.json")
     source = _source_description(spec.source)
     del source["kind"]
     for name, expected in (("source", source), ("split", asdict(spec.split))):

@@ -331,9 +331,7 @@ class RunnerProgressTests(unittest.TestCase):
         """
         output = StringIO()
         with (
-            patch.object(runner, "_loss_series"),
-            patch.object(runner, "plot_loss_curves", return_value=(object(), object())),
-            patch.object(runner, "save_figure"),
+            patch.object(runner.run_plots, "save_loss_plot"),
             redirect_stdout(output),
         ):
             runner._loss_plot(self.settings, self.root)

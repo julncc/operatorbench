@@ -334,10 +334,6 @@ class ModelComparisonTests(unittest.TestCase):
             np.array([[[[3.0]]], [[[8.0]]]], dtype=np.float32),
             np.array([[[[4.0]]], [[[12.0]]]], dtype=np.float32),
         ]
-        outputs = [
-            SimpleNamespace(predictions=torch.from_numpy(value).unsqueeze(0))
-            for value in predictions
-        ]
         trajectories = [
             torch.tensor([1, 2, 4], dtype=torch.float32).reshape(3, 1, 1, 1),
             torch.tensor([1, 4, 8], dtype=torch.float32).reshape(3, 1, 1, 1),
@@ -346,11 +342,13 @@ class ModelComparisonTests(unittest.TestCase):
             history=1, trajectory=lambda role, index: (trajectories[index], None)
         )
         with (
-            patch.object(model_comparison, "_load_model", return_value=(object(), None)),
-            patch.object(model_comparison, "rollout", side_effect=outputs),
+            patch.object(model_comparison, "build_model", return_value=object()),
+            patch.object(model_comparison, "restore_prediction_model", return_value=(object(), None)),
+            patch.object(model_comparison, "predict_trajectory", side_effect=predictions),
         ):
             stats = model_comparison._evaluate_model(
-                {"run": {}}, Path("run"), Path("best.ckpt"), case, 2, 2, "cpu"
+                {"run": {}, "model": {}, "training": {}},
+                Path("run"), Path("best.ckpt"), case, 2, 2, "cpu"
             )
         return stats
 

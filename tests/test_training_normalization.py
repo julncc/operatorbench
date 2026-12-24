@@ -121,9 +121,9 @@ class TrainingNormalizationTests(unittest.TestCase):
         module = self.make_module(torch.tensor([2.0, 4.0]))
         context = torch.tensor([[[[[2.0, 0.0]]]]])
         target = torch.tensor([[[[[0.0, 8.0]]]]])
-        with patch.object(module, "log") as log:
+        with patch.object(module, "log_dict") as log:
             module.validation_step((context, target), 0)
-        metrics = {call.args[0]: call.args[1] for call in log.call_args_list}
+        metrics = log.call_args.args[0]
         torch.testing.assert_close(
             metrics["val/relative_l2_full"], torch.tensor(math.sqrt(68) / 8)
         )
@@ -140,9 +140,9 @@ class TrainingNormalizationTests(unittest.TestCase):
         module = self.make_module(torch.tensor([2.0, 4.0]))
         context = torch.tensor([[[[[2.0, 0.0]]]]])
         target = torch.tensor([[[[[0.0, 8.0]]]]])
-        with patch.object(module, "log") as log:
+        with patch.object(module, "log_dict") as log:
             module.test_step((context, target), 0)
-        metrics = {call.args[0]: call.args[1] for call in log.call_args_list}
+        metrics = log.call_args.args[0]
         torch.testing.assert_close(
             metrics["test/relative_l2_full"], torch.tensor(math.sqrt(68) / 8)
         )

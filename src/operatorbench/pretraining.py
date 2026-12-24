@@ -7,7 +7,7 @@ import lightning.pytorch as pl
 import torch
 from torch.utils.data import DataLoader, Dataset, DistributedSampler
 
-from .batches import make_loaders
+from .batches import _integer, validate_case_data
 from .losses import rollout, rollout_loss
 from .models import LSNO
 from .normalization import copy_scale, normalize
@@ -44,15 +44,11 @@ class PretrainingData(pl.LightningDataModule):
         self.loader = None
 
     def setup(self, stage):
-        # Reuse joint training's case validation without sharding its role loaders.
-        loaders = make_loaders(
-            self.case,
-            batch_size=self.batch_size,
-            workers=self.workers,
-            seed=self.seed,
-        )
-        trajectories = loaders.train.dataset.trajectories
-        dataset = _TrainingWindows(trajectories, self.case.history)
+        _integer(self.batch_size, "batch_size", 1)
+        _integer(self.workers, "workers", 0)
+        _integer(self.seed, "seed", 0)
+        validate_case_data(self.case)
+        dataset = _TrainingWindows(self.case.train.trajectories, self.case.history)
         if len(dataset) % self.trainer.world_size:
             raise ValueError(
                 f"training has {len(dataset)} windows, not divisible by world_size "
@@ -131,25 +127,12 @@ class TransportPretraining(pl.LightningModule):
         losses = rollout_loss(result, target, self.loss)
         total = losses.total
         batch_size = context.shape[0]
-        self.log(
-            "pretrain/loss",
-            total,
-            on_step=False,
-            on_epoch=True,
-            batch_size=batch_size,
-            sync_dist=True,
-        )
-        self.log(
-            "pretrain/task",
-            losses.task[0],
-            on_step=False,
-            on_epoch=True,
-            batch_size=batch_size,
-            sync_dist=True,
-        )
-        self.log(
-            "pretrain/velocity",
-            losses.velocity[0],
+        self.log_dict(
+            {
+                "pretrain/loss": total,
+                "pretrain/task": losses.task[0],
+                "pretrain/velocity": losses.velocity[0],
+            },
             on_step=False,
             on_epoch=True,
             batch_size=batch_size,

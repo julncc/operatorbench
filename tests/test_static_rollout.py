@@ -235,12 +235,12 @@ class StaticTrainingTests(unittest.TestCase):
             with self.subTest(role=role):
                 model = ConditionedModel()
                 module = RolloutTraining(model, loss="mse", normalization_scale=torch.tensor([2.0]))
-                module.log = Mock()
+                module.log_dict = Mock()
                 context, targets, static = scalar_batch()
                 batch = (context, targets / 2, static)
                 method = module.validation_step if role == "val" else module.test_step
                 method(batch, 0)
-                logged = {call.args[0]: call.args[1] for call in module.log.call_args_list}
+                logged = module.log_dict.call_args.args[0]
                 torch.testing.assert_close(logged[f"{role}/relative_l2_full"], torch.tensor(1.0))
                 torch.testing.assert_close(logged[f"{role}/task_per_step"], torch.tensor(29.125))
                 torch.testing.assert_close(model.inputs[0].flatten(), torch.tensor([2.0, 3.0, 5.0]))

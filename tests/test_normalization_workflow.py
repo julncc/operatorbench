@@ -13,6 +13,7 @@ import torch
 from torch import nn
 
 from operatorbench import runner
+from operatorbench.prediction import predict_trajectory
 from operatorbench.experiment_config import load_experiment
 from operatorbench.experiment_files import verify_run
 from operatorbench.models import LSNO
@@ -256,7 +257,7 @@ class NormalizationWorkflowTests(unittest.TestCase):
         Why: Inspection and comparison figures must use the original field units.
         """
         trajectory = torch.tensor([[[[2.0, 4.0]]], [[[0.0, 0.0]]]])
-        result = runner._predict_trajectory(
+        result = predict_trajectory(
             AddOne(),
             torch.device("cpu"),
             trajectory,

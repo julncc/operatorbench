@@ -12,13 +12,9 @@ from copy import deepcopy
 import csv
 import hashlib
 import json
-import os
 from pathlib import Path
-import tempfile
 from types import SimpleNamespace
 
-import matplotlib.pyplot as plt
-from matplotlib.animation import PillowWriter
 import numpy as np
 import torch
 
@@ -27,14 +23,13 @@ from datum.sources.generated import generate
 from datum.storage import save_records
 from .data_config import ForecastConfig
 from .experiment_config import selected_case
-from .losses import rollout
 from .metrics import relative_l2_full, relative_l2_per_step
-from .models import FNO2d, LSNO, SNO
-from .normalization import denormalize, normalize
+from .model_config import build_model
+from .prediction import predict_trajectory, restore_prediction_model
 from .trajectories import adapt_record
 from .visualization.experiment_plots import save_figure
 from .visualization.model_comparison import _final_statistics, _plot, _saved_runs
-from .visualization.rollout_plots import _display_values, plot_rollout_comparison
+from .visualization import evaluation_plots
 
 
 def _case(settings):
@@ -122,40 +117,24 @@ def _load_model(settings, checkpoint_path, grid_size, device):
             parameters.get("train_grid_size") or parameters["grid_size"]
         )
         parameters["grid_size"] = grid_size
-    model = {"fno": FNO2d, "sno": SNO, "lsno": LSNO}[name](**parameters)
-    state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)[
-        "state_dict"
-    ]
-    weights = {
-        key.removeprefix("model."): value
-        for key, value in state.items()
-        if key.startswith("model.")
-    }
-    model.load_state_dict(weights)
-    scale = state.get("normalization_scale")
-    if settings["training"].get("normalization", "none") == "max_abs" and scale is None:
-        raise ValueError(f"normalized model checkpoint has no scale: {checkpoint_path}")
-    if scale is not None:
-        scale = scale.to(device)
-    return model.to(device).eval(), scale
+    model = build_model({"model": name, "parameters": parameters})
+    return restore_prediction_model(
+        model, checkpoint_path, device,
+        normalization=settings["training"].get("normalization", "none"),
+    )
 
 
 def _predict(model, scale, trajectory, device):
     """Forecast in the model's training units and return physical-unit predictions."""
-    context = torch.from_numpy(trajectory.context).unsqueeze(0).to(device)
     static = (
-        torch.from_numpy(trajectory.static_values).unsqueeze(0).to(device)
+        torch.from_numpy(trajectory.static_values)
         if trajectory.static_channels else None
     )
-    with torch.inference_mode():
-        if scale is not None:
-            context = normalize(context, scale)
-        prediction = rollout(
-            model, context, len(trajectory.targets), static_fields=static,
-        ).predictions
-        if scale is not None:
-            prediction = denormalize(prediction, scale)
-    return prediction[0].cpu().numpy(), trajectory.targets
+    prediction = predict_trajectory(
+        model, device, torch.from_numpy(trajectory.values), len(trajectory.context),
+        normalization_scale=scale, static_fields=static,
+    )
+    return prediction, trajectory.targets
 
 
 def _evaluate_model(
@@ -234,101 +213,6 @@ def _write_metrics(output, results):
     (output / "metrics.json").write_text(
         json.dumps(summary, indent=2, allow_nan=False) + "\n"
     )
-
-
-def _save_gif(reference, predictions, times, path, *, history, stride):
-    """Animate sampled forecasts with their original step and observation time."""
-    frames = list(range(0, len(reference), stride))
-    if frames[-1] != len(reference) - 1:
-        frames.append(len(reference) - 1)
-    _, _, errors, error_limit = _display_values(reference, predictions, frames, True)
-    low, high = float(reference.min()), float(reference.max())
-    figure, axes = plot_rollout_comparison(
-        reference, predictions, frames=[0], first_frame=history, show_error=True
-    )
-    numerical = axes[0, 0].images[0]
-    numerical.set_clim(low, high)
-    for row in range(1, len(predictions) + 1):
-        axes[row, 0].images[0].set_clim(low, high)
-        axes[row, 1].images[0].set_clim(-error_limit, error_limit)
-    heading = figure.suptitle("")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            dir=path.parent, suffix=".gif", delete=False
-        ) as file:
-            temporary = Path(file.name)
-        with PillowWriter(fps=5).saving(figure, str(temporary), dpi=80) as writer:
-            for position, step in enumerate(frames):
-                numerical.set_data(reference[step])
-                for row, (name, prediction) in enumerate(predictions.items(), start=1):
-                    axes[row, 0].images[0].set_data(prediction[step])
-                    axes[row, 1].images[0].set_data(errors[name][position])
-                axes[0, 0].set_title(f"Field · step {step + 1}\nframe {history + step}")
-                axes[0, 1].set_title(f"Error · step {step + 1}\nframe {history + step}")
-                heading.set_text(f"Time {times[step]:.4g}")
-                writer.grab_frame()
-        os.replace(temporary, path)
-    finally:
-        plt.close(figure)
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-
-
-def _field_plots(
-    output, records, predictions, fields, history, steps, count, gif_stride
-):
-    """Plot and animate numerical fields, predictions and signed errors."""
-    task = ForecastConfig(fields=fields, history=history, frames=history + steps)
-    for index, record in enumerate(records[:count]):
-        trajectory = adapt_record(record, task)
-        reference = trajectory.targets
-        model_values = {
-            name: np.load(path / f"trajectory-{index:04d}.npy", allow_pickle=False)
-            for name, path in predictions.items()
-        }
-        for channel in range(reference.shape[-1]):
-            channel_predictions = {
-                name: values[..., channel] for name, values in model_values.items()
-            }
-            figure, _ = plot_rollout_comparison(
-                reference[..., channel],
-                channel_predictions,
-                first_frame=history,
-                show_error=True,
-                title=f"Test trajectory {index + 1} · channel {channel}",
-            )
-            save_figure(
-                figure,
-                output / "plots" / f"trajectory-{index:04d}-channel-{channel:03d}.png",
-            )
-            times = trajectory.times[history:]
-            _save_gif(
-                reference[..., channel],
-                channel_predictions,
-                times,
-                output
-                / "plots"
-                / "gifs"
-                / "comparison"
-                / f"trajectory-{index:04d}-channel-{channel:03d}.gif",
-                history=history,
-                stride=gif_stride,
-            )
-            for name, values in model_values.items():
-                _save_gif(
-                    reference[..., channel],
-                    {name: values[..., channel]},
-                    times,
-                    output
-                    / "plots"
-                    / "gifs"
-                    / predictions[name].name
-                    / f"trajectory-{index:04d}-channel-{channel:03d}.gif",
-                    history=history,
-                    stride=gif_stride,
-                )
 
 
 def evaluate(
@@ -449,7 +333,7 @@ def evaluate(
     figure = _plot(plot_case, results, count, steps, vorticity=vorticity)
     save_figure(figure, output / "plots" / "metrics.png")
     print(f"Generating field plots and GIFs (stride {gif_stride})", flush=True)
-    _field_plots(
+    evaluation_plots.save_field_plots(
         output,
         records,
         predictions,

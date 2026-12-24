@@ -19,6 +19,7 @@ from datum.sources.well import WellCollection
 from operatorbench import evaluation, runner
 from operatorbench.case_data import load_source_case
 from operatorbench.data_config import CaseConfig, ForecastConfig, OfficialSplitConfig
+from operatorbench.prediction import predict_trajectory
 from operatorbench.experiment_config import load_experiment
 from operatorbench.normalization import fit_trajectory_max_abs
 from operatorbench.visualization import model_comparison
@@ -244,7 +245,7 @@ class WellBaselineSourceTests(unittest.TestCase):
         Why: Inspection plots must use the same conditioning and denormalization as training.
         """
         trajectory = self.case.test[0]
-        actual = runner._predict_trajectory(
+        actual = predict_trajectory(
             LatestPressurePlusMask(), torch.device("cpu"),
             torch.from_numpy(trajectory.values), 2,
             normalization_scale=torch.tensor([2.0, 4.0]),
@@ -282,12 +283,16 @@ class WellBaselineSourceTests(unittest.TestCase):
         reference = trajectory.values[2:].astype(np.float64)
         expected_errors = np.linalg.norm((prediction - reference).reshape(3, -1), axis=1)
         expected_errors /= np.linalg.norm(reference.reshape(3, -1), axis=1)
-        with patch.object(
-            model_comparison, "_load_model",
-            return_value=(LatestPressurePlusMask(), torch.tensor([2.0, 4.0])),
+        with (
+            patch.object(model_comparison, "build_model"),
+            patch.object(
+                model_comparison, "restore_prediction_model",
+                return_value=(LatestPressurePlusMask(), torch.tensor([2.0, 4.0])),
+            ),
         ):
             actual = model_comparison._evaluate_model(
-                {}, self.root / "mock-run", self.root / "mock.ckpt",
+                {"model": {}, "training": {"normalization": "max_abs"}},
+                self.root / "mock-run", self.root / "mock.ckpt",
                 self.case, 3, 1, "cpu",
             )
         np.testing.assert_allclose(actual["errors"], expected_errors, rtol=1e-12)

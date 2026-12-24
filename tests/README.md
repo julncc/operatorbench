@@ -13,6 +13,49 @@ test and why it matters. The two-worker training checks also need local
 networking; a sandbox that blocks socket creation must run those checks with
 local IPC permitted.
 
+## Package refactor — 23 December 2026
+
+The refactor consolidates generated and Well loading through `load_source_case`,
+model construction through `model_config.build_model`, and physical-unit
+forecasting through `prediction.predict_trajectory`. Run/evaluation rendering
+lives in the visualization package. Pretraining validates its data without
+creating discarded rollout loaders; metric dictionaries retain the same
+names, batch weights and distributed reductions.
+
+All 30 generated-data contract checks now exercise the current source-case API.
+The catalog preserves their numerical and identity expectations. PR01–PR08 add
+independent checks for context-only prediction, static conditioning, inference
+gradients, strict operator weights and valid saved normalization scales.
+PT37–PT40 preserve invalid loader-option checks and verify the pretraining
+metric dictionary against known objective values. Rendering tests still inspect
+signed errors, physical times, filenames and saved image artifacts.
+
+The complete package suite passed **1,027 tests and 749 subtests**, with
+**6 CUDA-only skips**, in 403.83 seconds. It includes generated FNO/SNO/LSNO
+training, distributed CPU workers, pretraining handoff, synthetic native Well
+training, static conditioning, checkpoint resume, plots and independent-grid
+evaluation. Local IPC was enabled for process tests. The environment used
+Python 3.12.16, CPU PyTorch 2.9.1, Lightning 2.6.6, NumPy 2.3.5,
+h5py 3.16.0 and neuraloperator 2.0.0.
+
+The suite emitted 61 warnings about small Lightning test loaders/logging
+intervals, one deliberately absent validation loader and forking a multithreaded
+test process. Passing CPU process tests does not establish fork safety in every
+server environment.
+
+Run the complete regression suite from the workspace root with local IPC enabled:
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q operatorbench/tests
+```
+
+No numerical architecture, experiment configuration or saved-run schema changes
+are part of this refactor. The obsolete `data.load_case` entry point and its
+separate JSON format were removed; its callers now use `load_source_case`.
+Production Well data and GPU throughput remain outside these CPU regressions.
+
 ## Well boundary baseline — 23 December 2026
 
 All **60 new Operatorbench checks passed**:
