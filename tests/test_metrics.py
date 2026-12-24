@@ -152,8 +152,9 @@ class ErrorMetricTests(unittest.TestCase):
             metrics.relative_l2_full,
             metrics.relative_l2_per_step,
         ):
-            with self.subTest(metric=metric.__name__), self.assertRaisesRegex(
-                ValueError, "same shape"
+            with (
+                self.subTest(metric=metric.__name__),
+                self.assertRaisesRegex(ValueError, "same shape"),
             ):
                 metric(prediction, target)
 
@@ -194,8 +195,9 @@ class ErrorMetricTests(unittest.TestCase):
         Why: These metrics have not been verified for other precisions or complex fields.
         """
         for dtype in (torch.int64, torch.bool, torch.complex64, torch.float16):
-            with self.subTest(dtype=dtype), self.assertRaisesRegex(
-                TypeError, "float32 or float64"
+            with (
+                self.subTest(dtype=dtype),
+                self.assertRaisesRegex(TypeError, "float32 or float64"),
             ):
                 metrics.l1_error(
                     torch.ones(1, 1, 1, 1, 1, dtype=dtype), torch.ones(1, 1, 1, 1, 1)
@@ -211,8 +213,9 @@ class ErrorMetricTests(unittest.TestCase):
         Why: Empty averages and ambiguous trajectory axes have no defined score.
         """
         for prediction in (torch.ones(1, 1, 1, 1), torch.ones(0, 1, 1, 1, 1)):
-            with self.subTest(shape=prediction.shape), self.assertRaisesRegex(
-                ValueError, "5 nonempty axes"
+            with (
+                self.subTest(shape=prediction.shape),
+                self.assertRaisesRegex(ValueError, "5 nonempty axes"),
             ):
                 metrics.l1_error(prediction, prediction)
 
@@ -226,8 +229,9 @@ class ErrorMetricTests(unittest.TestCase):
         Why: Invalid data must not silently contaminate evaluation.
         """
         for value in (float("nan"), float("inf"), -float("inf")):
-            with self.subTest(value=value), self.assertRaisesRegex(
-                ValueError, "reference must contain finite"
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, "reference must contain finite"),
             ):
                 metrics.l2_error(
                     torch.ones(1, 1, 1, 1, 1), torch.full((1, 1, 1, 1, 1), value)

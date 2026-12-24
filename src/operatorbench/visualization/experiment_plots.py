@@ -39,7 +39,9 @@ def save_figure(figure, path):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".png", delete=False) as file:
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, suffix=".png", delete=False
+        ) as file:
             temporary = Path(file.name)
         figure.savefig(temporary, format="png")
         os.replace(temporary, path)

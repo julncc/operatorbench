@@ -10,7 +10,287 @@ PYTHONPATH=operatorbench/src:datum/src MPLBACKEND=Agg python -m pytest -q operat
 Relative-error, shared-spectrum and shearlet comparisons also use the local
 `lsno-bench-github/lsno-bench` checkout. The [catalog](CASES.md) describes each
 test and why it matters. The two-worker training checks also need local
-networking; they are skipped if it is unavailable.
+networking; a sandbox that blocks socket creation must run those checks with
+local IPC permitted.
+
+## Well boundary baseline — 23 December 2026
+
+All **60 new Operatorbench checks passed**:
+
+| Suite | Checks | Contract |
+| --- | ---: | --- |
+| `test_static_data.py` | 30 | Explicit static selection, axis alignment, owned spatial storage, eager/lazy batching and generated-source assembly |
+| `test_static_rollout.py` | 15 | Input order, unchanged conditioning at every step, gradients, full-grid loss and dynamic-only normalization |
+| `test_well_baseline.py` | 15 | Native reads, exact training scales, predictions, saved policy, actual FNO training, plots and resume |
+
+Run from the workspace root using the dependencies listed above and h5py:
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q operatorbench/tests/test_static_data.py \
+  operatorbench/tests/test_static_rollout.py \
+  operatorbench/tests/test_well_baseline.py
+```
+
+The environment used Python **3.12.16**, CPU PyTorch **2.9.1+cpu**,
+NumPy **2.3.5**, h5py **3.16.0**, neuraloperator **2.0.0** and Lightning
+**2.6.6**. Synthetic staircase files contain pressure channels, a boolean mask,
+masked NaNs and larger held-out values. Their independently known training scales
+are `[38, 76]`; the mask never enters those statistics or forecast targets.
+An analytic conditioned model checks every prediction step and physical-unit
+metrics. A real CPU FNO campaign fits, tests, renders both pressure channels,
+resumes without refitting and leaves raw HDF5 bytes unchanged. Saved input/output
+counts are `5 → 2`. The full-grid loss test establishes that the mask neither
+clamps predictions nor removes cells from the objective.
+
+Regression results include **49 adapter**, **44 data-configuration** and
+**74 eager/lazy batching** checks. Data, experiment configuration, persistence
+and trajectory-normalization checks passed **157 tests and 47 subtests**.
+Rollout/training/normalization suites, including the 15 new rollout tests, passed
+**95 tests**, with **5 CUDA-only skips and 50 passing subtests**. Datum's Well
+configuration/reader/membership suites passed **165 tests and 143 subtests**,
+including 16 new nonfinite-policy checks; see its test guide for their scope.
+These groups overlap and are not a unique total.
+
+The broader runner/evaluation/campaign group initially passed **217 tests**,
+with **1 skip and 147 passing subtests**. Its six stale test calls were updated
+for the current trajectory and plan APIs; both affected files then passed all
+**47 tests and 99 subtests**. The remaining two failures were sandbox-denied
+local sockets; both distributed CPU runner tests passed with local IPC enabled.
+The 74 batching checks likewise passed with local IPC enabled. The complete
+runner group was not repeated after the test-helper corrections.
+
+These checks establish conditioning and the model-default boundary policy,
+not physical boundary enforcement or reproduction of the complete Well
+benchmark. Spatial nonfinite conversion occurs before this project's train-only
+max-absolute scaling, while the upstream formatter converts after normalization.
+Static conditioning is currently supported by FNO. Generated SNO/LSNO experiments
+retain their existing unconditioned behavior. No production Well collection or
+GPU throughput was tested. The new `data.json` schema is version 2; existing
+schema-1 runs require a new run rather than migration.
+
+## Runner integration — 23 December 2026
+
+The runner now uses per-case generated or Well sources through training,
+checkpoint evaluation, resume and plotting. The **59 new focused checks** passed:
+
+| Suite | Checks | Contract |
+| --- | ---: | --- |
+| `test_case_data.py` | 31 | Common adaptation, official membership, eager generated data and exact replay |
+| `test_training_sources.py` | 6 | Lazy/eager Lightning dispatch and loading controls |
+| `test_experiment_source_files.py` | 10 | Saved snapshots, hashes and raw/output separation |
+| `test_well_runner.py` | 8 | Actual Well FNO runs/campaigns, plots, train-only scales, resume and membership rejection |
+| `test_runner_source_paths.py` | 4 | Comparison resume and output-path guards before writes |
+
+The environment used Python **3.12.16**, CPU PyTorch **2.9.1+cpu**,
+NumPy **2.3.5**, h5py **3.16.0**, neuraloperator **2.0.0** and Lightning
+**2.6.6**. The catalog lists executable tests and independent expectations.
+Run these focused checks from the workspace root:
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q operatorbench/tests/test_case_data.py \
+  operatorbench/tests/test_training_sources.py \
+  operatorbench/tests/test_experiment_source_files.py \
+  operatorbench/tests/test_well_runner.py \
+  operatorbench/tests/test_runner_source_paths.py
+```
+
+Tiny HDF5 files use different training and held-out magnitudes, with known
+channel maxima. Real worker subprocesses train an FNO and evaluate its saved
+checkpoint. Resume deliberately makes refitting fail if called and checks that
+saved membership/statistics remain byte-identical. Adding a native shard must
+fail before launch; raw-file snapshots prove that training writes no source data.
+A complete Well comparison campaign also checks lazy train/validation plots,
+official test-record identity and completed-run reuse without launching workers
+or refitting scales. Metadata-only reader guards independently check that replay
+does not probe Well trajectory arrays before batching.
+
+Updated regression checks preserve generated FNO/SNO/LSNO training, generated
+transport pretraining, multichannel waves, per-case fold campaigns, saved plots
+and independent generated-data evaluation. Three two-process CPU runner checks
+passed outside the sandbox with local sockets available. Configuration checks
+cover the removal of global split/rollout settings and cross-case raw/output
+path collisions. All six example configurations validate without loading data.
+
+The broad regression run completed with **943 passed, 6 CUDA-only skips and
+690 passing subtests**. Three test failures were found while migrations were
+still being completed: one test read removed global split settings, and two
+expected the unimplemented `forced_navier_stokes` generator to succeed. The
+configuration test now parses the canonical cases; the generator tests assert
+the unsupported-recipe error. Focused reruns passed all three corrected checks.
+A final configuration/path run passed **100 tests and 97 subtests**, including
+the two new cross-case path checks and four comparison path checks. The new
+comparison-image output guard also passed its focused regression. The complete
+suite was not repeated after these corrections.
+
+These tests use small synthetic HDF5 files, not downloaded production Well
+collections. GPU throughput, eight-GPU execution, model boundary suitability and
+Well random-window pretraining remain unverified or unsupported. The reader
+still loads complete source trajectories before field/frame selection. Raw
+identity snapshots detect membership changes, not same-identity changes to
+numerical values. Existing saved runs need the current configuration and
+`data.json` schema; no legacy-run migration is implemented.
+
+## Train-only normalization on demand — 23 December 2026
+
+All **45 checks passed**, with no skips: **30 new checks** (LN01–LN30) and
+**15 existing normalization checks**. The environment used Python **3.12.16**,
+CPU PyTorch **2.9.1+cpu**, NumPy **2.3.5** and h5py **3.16.0**. Executable test
+names, inputs and rationales are recorded in the catalog.
+
+These checks require CPU PyTorch and NumPy; the synthetic Well integration also
+requires `h5py`. They do not require Lightning or NeuralOperator. From the
+workspace root:
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests python -B -m unittest test_normalization test_trajectory_normalization -q
+```
+
+The fitting function verifies the explicit training role before source I/O.
+Analytic channel extrema and guarded readers check that only selected training
+fields and frames contribute. Layout comparisons protect channel meaning across
+records; weak references check that adapted arrays are released before the next
+record loads. Native HDF5 fixtures exercise official membership and reuse of the
+training scales for held-out values. Existing eager normalization remains part
+of the focused run.
+
+A local CPU timing compared the complete previous eager fit (full finite scan,
+absolute-value tensor and channel reduction) with the new shared signed-extrema
+fit. For float32 shape `(1, 32, 128, 128, 4)` on 16 Torch threads, after three
+warmups, the medians of nine runs were **7.823 ms** and **2.777 ms** respectively;
+outputs were exactly equal. This measures one already-loaded synthetic tensor,
+not HDF5 loading, GPU fitting or end-to-end training. Noncontiguous eager inputs
+may still need a reshape copy; adapted on-demand arrays are contiguous.
+
+Fitting remains sequential and its reader still loads a complete trajectory
+before field/frame selection. The normalization functions retain their existing
+finite-value checks. On-demand runner integration, persistence/replay of the
+fitted statistics and GPU training throughput are outside this unit.
+The HDF5 fixtures use synthetic fields; no downloaded production datasets or
+full Lightning training run were tested here.
+
+## Lazy rollout batching — 23 December 2026
+
+The batching suites require PyTorch and NumPy; the synthetic Well integration
+also requires `h5py`. They do not require Lightning or NeuralOperator. Run from
+the workspace root:
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src python -B -m unittest discover -s operatorbench/tests -p 'test*batches.py' -q
+```
+
+All **74 checks passed** with no skips: **46 lazy-batching checks** (LB01–LB46)
+and **28 existing eager-batching checks**. The environment used Python
+**3.12.16**, CPU PyTorch **2.9.1+cpu**, NumPy **2.3.5** and h5py **3.16.0**.
+Two stale references to the removed `examples/experiment.json` were corrected
+to use `tests/fixtures/single_experiment.json`; generated data loading receives
+only that fixture's data and rollout sections.
+
+The lazy-batching checks cover explicit shared layouts, exact role membership,
+semantic mismatches across batches, deferred reads, tensor storage sharing and
+worker execution. Actual process tests verified a picklable reader with spawn,
+generated-record mappings and the Well HDF5 reader with fork, and worker PID
+reuse across epochs. Worker tests require local interprocess communication;
+they must run outside a sandbox that blocks the multiprocessing resource-sharing
+socket. Python warned about forking a multithreaded parent during the combined
+suite; these passing CPU tests do not establish fork safety in an arbitrary
+training application or server GPU throughput.
+
+Full training, train-only normalization of lazy sources, window pretraining,
+checkpoint replay and runner integration remain outside this batching unit.
+The Well reader still loads all stored fields and times for each requested
+trajectory before adaptation. Bounded prefetch does not make those source
+reads smaller, and synthetic fixtures cannot predict production data throughput.
+
+## Record adaptation and on-demand access — 23 December 2026
+
+All **49 trajectory checks passed** with Python **3.12.16**, NumPy **2.3.5**
+and h5py **3.16.0**, with no skips. The existing **44 data-configuration checks**
+also passed. Test IDs TRJ01–TRJ49 and their rationales are recorded in the catalog.
+
+The focused trajectory tests use NumPy and Datum. The local HDF5 integration
+checks also require `h5py`; no Well download or training framework is needed.
+Run from the workspace root:
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src python -B -m unittest discover -s operatorbench/tests -p test_trajectories.py -q
+```
+
+Hand-computed values check axis and channel packing on rectangular grids.
+Other checks cover field alignment, physical timestamps and units, metadata,
+independent output arrays, and invalid forecast fields. Instrumented readers
+check that constructing or measuring a dataset reads nothing, each access
+reads just its requested record, identities match, and failures propagate.
+Tiny generated preparations and local HDF5 fixtures exercise the actual Datum
+interfaces and their saved or official memberships.
+
+The HDF5 fixtures exercise both supported dataset selectors with synthetic
+fields; they do not validate downloaded production files or the upstream field
+inventory, boundary physics or model suitability of either dataset.
+
+This unit does not test training, multiprocessing workers, batch compatibility,
+normalization or model boundary handling. The existing generated runner has
+not been changed. Well reads still materialize one complete trajectory before
+frame selection; generated preparations still load their record catalog eagerly.
+
+## Data source declarations — 23 December 2026
+
+All **44 focused checks passed** with Python **3.12.16** and NumPy **2.3.5**.
+The new README examples also passed: the generated example prepared and
+reloaded 12 trajectories with three saved folds, and the Well example parsed
+without dataset access. Test IDs DCFG01–DCFG44 and their rationales are recorded
+in the catalog. The training dependencies were unavailable in this environment,
+so the existing training suite was not rerun.
+
+The focused configuration checks use Datum and NumPy without PyTorch,
+NeuralOperator, Lightning or an HDF5 backend. Run them from the workspace root:
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src python -B -m unittest discover -s operatorbench/tests -p test_data_config.py -q
+```
+
+These checks cover explicit generated/Well source declarations, compatible split
+policies, ordered field/fold selection, initial frame counts, immutable inputs
+and path joining without dataset inspection. Small generated preparations
+exercise the parsed declarations with actual Datum generation and saved splits.
+Parsing the current campaign checks preservation of its declared scientific
+settings, independently of model execution.
+
+The full training suite is outside this configuration unit. The declarations
+do not yet connect Well records to the experiment runner; normalization,
+checkpoints and boundary behavior require later units. Record adaptation and
+on-demand access are covered by the separate trajectory unit above.
+The existing campaign JSON has 15 cases while its README lists 16; this unit
+preserves the currently declared cases and does not repair that discrepancy.
+
+## Independent resolution and horizon evaluation — 14 December 2026
+
+Fourteen focused evaluation tests passed. They check data independence, forecast
+length, normalization, solver settings, sampled GIF frame labels, multi-model
+GIF fields, errors and color limits, and a CPU
+evaluation of FNO, SNO and LSNO at a larger grid and longer horizon, including
+GIF generation. They do not exercise CUDA or a server run.
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src MPLBACKEND=Agg python -m pytest -q operatorbench/tests/test_evaluation.py
+```
+
+## Model comparison — 10 December 2026
+
+Sixteen focused tests cover the summary calculations, error bars, table values,
+compatibility checks and saved normalized FNO and LSNO checkpoints evaluated on
+CPU after moving the problem folder. They do not exercise CUDA or a server run.
+The two focused table tests also passed after switching mean square and
+enstrophy to scientific notation.
+Three curve tests passed after aligning markers with error bars, including the
+final forecast step.
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src MPLBACKEND=Agg python -m pytest -q operatorbench/tests/test_model_comparison.py
+```
 
 ## Normalization progress — 10 December 2026
 

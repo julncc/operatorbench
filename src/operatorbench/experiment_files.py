@@ -9,8 +9,10 @@ from pathlib import Path
 import platform
 import tempfile
 
-from .data import _case
-from .experiment_config import _run
+from datum.config import GeneratedSourceConfig
+
+from .case_data import check_case_paths, validate_snapshot
+from .experiment_config import _run, selected_case
 
 _PREPARATION_FILES = (
     "preparation.json",
@@ -104,35 +106,45 @@ def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def _selected_preparation(settings):
-    """Resolve the already-selected case without generating or reading arrays."""
+def _selected_artifact(settings):
+    """Locate a selected case's outputs without reading source arrays."""
     if not isinstance(settings, dict):
         raise TypeError("settings must be a resolved experiment configuration")
     run = _run(settings["run"])
-    case = _case(settings["data"], run["case"])
-    preparation = Path(case["path"])
-    if not preparation.is_absolute():
-        raise ValueError("case preparation path must be absolute")
-    return preparation.resolve(), run
+    case = selected_case(settings)
+    check_case_paths(case)
+    artifact = Path(case.artifact_path)
+    if artifact.is_symlink():
+        raise ValueError("case artifact directory must not be a symbolic link")
+    return artifact, case, run
 
 
-def create_run(settings, *, architecture, normalization=None, source_revisions=None):
-    """Create one new run inside an existing Datum preparation.
+def create_run(
+    settings, *, architecture, data_snapshot, normalization=None,
+    source_revisions=None,
+):
+    """Save one run with its exact source, task and membership snapshot.
 
     settings must be the resolved configuration returned by load_experiment;
-    the caller must load and validate the Datum preparation before this call.
+    the caller must load and validate its selected source before this call.
+    data_snapshot describes that source, selected task, fold, role identities
+    and tensor layout. Its declarations must match the selected configuration.
+    It is saved verbatim as JSON in data.json, whose bytes are hashed in run.json.
+    Well outputs go under artifact_path without writing to the raw collection.
     architecture is a nonempty JSON object supplied by the caller. No model is
     inspected. For max-absolute normalization, normalization contains the
     training-fitted scales and their fold provenance. Source revisions are
     explicit; unavailable revisions are null.
-    The four preparation file hashes identify the saved manifests and split,
-    but do not independently verify the numerical arrays.
+    Generated runs additionally record the four preparation file hashes. These
+    identify saved manifests and split, not the numerical array contents. Well
+    runs contain no fabricated generated-preparation files or hashes.
 
     An existing run is never overwritten. If a write fails after directory
     creation, an incomplete directory can remain and must be inspected manually.
     Only one process should create or update a particular run.
     """
-    preparation, run = _selected_preparation(settings)
+    artifact, case, run = _selected_artifact(settings)
+    validate_snapshot(case, run["fold"], data_snapshot)
     if not isinstance(architecture, dict) or not architecture:
         raise ValueError("architecture must be a nonempty object")
     method = settings["training"].get("normalization", "none")
@@ -143,35 +155,42 @@ def create_run(settings, *, architecture, normalization=None, source_revisions=N
     revisions = _revisions(source_revisions)
     config_bytes = _json_bytes(settings)
     architecture_bytes = _json_bytes(architecture)
-    hashes = _preparation_hashes(preparation)
+    data_bytes = _json_bytes(data_snapshot)
+    hashes = None
+    if isinstance(case.source, GeneratedSourceConfig):
+        hashes = _preparation_hashes(artifact)
     now = _now()
     metadata = {
         "status": "created",
         "created_at": now,
         "updated_at": now,
         "case": run["case"],
-        "fold": settings["data"]["fold"],
+        "fold": run["fold"],
         "seed": run["seed"],
-        "preparation": str(preparation),
-        "preparation_sha256": hashes,
+        "artifact_path": str(artifact),
+        "data_sha256": hashlib.sha256(data_bytes).hexdigest(),
         "config_sha256": hashlib.sha256(config_bytes).hexdigest(),
         "architecture_sha256": hashlib.sha256(architecture_bytes).hexdigest(),
         "source_revisions": revisions,
         "versions": _versions(),
     }
+    if hashes is not None:
+        metadata["preparation"] = str(artifact)
+        metadata["preparation_sha256"] = hashes
     if normalization is not None:
         metadata["normalization_sha256"] = hashlib.sha256(
             _json_bytes(normalization)
         ).hexdigest()
     _json_bytes(metadata)
-    runs = preparation / "runs"
-    runs.mkdir(exist_ok=True)
+    runs = artifact / "runs"
     if runs.is_symlink():
         raise ValueError("runs directory must not be a symbolic link")
+    runs.mkdir(parents=True, exist_ok=True)
     directory = runs / run["name"]
     directory.mkdir()
     _write_json(directory / "config.json", settings)
     _write_json(directory / "architecture.json", architecture)
+    _write_json(directory / "data.json", data_snapshot)
     if normalization is not None:
         _write_json(directory / "normalization.json", normalization)
     _write_json(directory / "run.json", metadata)
@@ -182,7 +201,7 @@ def create_pretraining(run_dir):
     """Create a separate pretraining stage below an existing run."""
     run_dir = Path(run_dir)
     parent = _read_json(run_dir / "run.json")
-    if "preparation_sha256" not in parent:
+    if "data_sha256" not in parent:
         raise ValueError("run_dir must be an experiment run")
     if parent.get("status") != "running":
         raise ValueError("experiment run must be running to create pretraining")
@@ -237,18 +256,29 @@ def save_result(run_dir, result):
 
 
 def verify_run(run_dir, settings):
-    """Check saved settings and preparation files before an explicit resume.
+    """Check saved settings and data declarations before an explicit resume.
 
-    This detects changed metadata files and configuration, not changes to the
-    arrays. The caller must also use Datum's loader to validate those arrays.
+    The exact source/task/membership snapshot and generated preparation hashes
+    must remain unchanged. This does not detect changed arrays. The caller must
+    replay the saved membership through the source loader to validate records.
     It does not inspect checkpoints, code changes or environment compatibility.
     """
     run_dir = Path(run_dir)
+    if run_dir.is_symlink() or run_dir.parent.is_symlink():
+        raise ValueError("run and runs directories must not be symbolic links")
+    artifact, case, run = _selected_artifact(settings)
+    for name in ("run.json", "config.json", "architecture.json", "data.json"):
+        path = run_dir / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"saved {name} must be a local file")
     metadata = _read_json(run_dir / "run.json")
     if _hash(run_dir / "config.json") != metadata["config_sha256"]:
         raise ValueError("saved config.json has changed")
     if _hash(run_dir / "architecture.json") != metadata["architecture_sha256"]:
         raise ValueError("saved architecture.json has changed")
+    if _hash(run_dir / "data.json") != metadata.get("data_sha256"):
+        raise ValueError("saved data.json has changed")
+    validate_snapshot(case, run["fold"], _read_json(run_dir / "data.json"))
     if settings["training"].get("normalization", "none") == "max_abs":
         path = run_dir / "normalization.json"
         if path.is_symlink() or not path.is_file():
@@ -257,10 +287,17 @@ def verify_run(run_dir, settings):
             raise ValueError("saved normalization.json has changed")
     if _json_bytes(settings) != (run_dir / "config.json").read_bytes():
         raise ValueError("resolved settings do not match the saved run")
-    preparation = Path(metadata["preparation"])
-    if set(metadata["preparation_sha256"]) != set(_PREPARATION_FILES):
-        raise ValueError("saved preparation hashes are incomplete")
-    actual = _preparation_hashes(preparation)
-    for name, expected in metadata["preparation_sha256"].items():
-        if actual.get(name) != expected:
-            raise ValueError(f"preparation file has changed: {name}")
+    if metadata.get("artifact_path") != str(artifact):
+        raise ValueError("saved artifact_path does not match the selected case")
+    if isinstance(case.source, GeneratedSourceConfig):
+        if metadata.get("preparation") != str(artifact):
+            raise ValueError("saved preparation does not match the selected case")
+        hashes = metadata.get("preparation_sha256", {})
+        if set(hashes) != set(_PREPARATION_FILES):
+            raise ValueError("saved preparation hashes are incomplete")
+        actual = _preparation_hashes(artifact)
+        for name, expected in hashes.items():
+            if actual.get(name) != expected:
+                raise ValueError(f"preparation file has changed: {name}")
+    elif "preparation_sha256" in metadata or "preparation" in metadata:
+        raise ValueError("Well runs must not contain generated preparation metadata")

@@ -1,17 +1,9 @@
 {
   "data": {
-    "root": "../runs/all-experiments",
     "workers": 52,
-    "folds": [0, 1, 2, 3, 4],
-    "split": {
-      "policy": "group_kfold",
-      "n_splits": 5,
-      "seed": 43
-    },
     "cases": [
       {
         "name": "turbulence",
-        "field": "state",
         "source": {
           "source_id": "turbulence",
           "provider": "datum",
@@ -33,12 +25,32 @@
             "spinup": 0.0,
             "max_step": 0.0005,
             "max_steps": 100000
-          }
-        }
+          },
+          "kind": "generated"
+        },
+        "artifact_path": "../runs/all-experiments/turbulence",
+        "task": {
+          "fields": [
+            "state"
+          ],
+          "history": 10,
+          "frames": 50
+        },
+        "split": {
+          "policy": "group_kfold",
+          "n_splits": 5,
+          "seed": 43
+        },
+        "folds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
       },
       {
         "name": "navier_stokes",
-        "field": "state",
         "source": {
           "source_id": "navier_stokes",
           "provider": "datum",
@@ -57,12 +69,32 @@
             "ic_max_mode": 6,
             "max_step": 0.001,
             "max_steps": 100000
-          }
-        }
+          },
+          "kind": "generated"
+        },
+        "artifact_path": "../runs/all-experiments/navier_stokes",
+        "task": {
+          "fields": [
+            "state"
+          ],
+          "history": 10,
+          "frames": 50
+        },
+        "split": {
+          "policy": "group_kfold",
+          "n_splits": 5,
+          "seed": 43
+        },
+        "folds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
       },
       {
         "name": "euler_vortex_patches",
-        "field": "state",
         "source": {
           "source_id": "euler_vortex_patches",
           "provider": "datum",
@@ -79,12 +111,32 @@
             "max_step": 0.005,
             "remap_every": 10,
             "max_steps": 100000
-          }
-        }
+          },
+          "kind": "generated"
+        },
+        "artifact_path": "../runs/all-experiments/euler_vortex_patches",
+        "task": {
+          "fields": [
+            "state"
+          ],
+          "history": 10,
+          "frames": 50
+        },
+        "split": {
+          "policy": "group_kfold",
+          "n_splits": 5,
+          "seed": 43
+        },
+        "folds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
       },
       {
         "name": "burgers_inviscid",
-        "field": "state",
         "source": {
           "source_id": "burgers_inviscid",
           "provider": "datum",
@@ -102,12 +154,32 @@
             "ic_max_mode": 6,
             "cfl": 0.5,
             "max_steps": 100000
-          }
-        }
+          },
+          "kind": "generated"
+        },
+        "artifact_path": "../runs/all-experiments/burgers_inviscid",
+        "task": {
+          "fields": [
+            "state"
+          ],
+          "history": 10,
+          "frames": 50
+        },
+        "split": {
+          "policy": "group_kfold",
+          "n_splits": 5,
+          "seed": 43
+        },
+        "folds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
       },
       {
         "name": "burgers_viscous",
-        "field": "state",
         "source": {
           "source_id": "burgers_viscous",
           "provider": "datum",
@@ -125,12 +197,32 @@
             "ic_max_mode": 6,
             "cfl": 0.5,
             "max_steps": 100000
-          }
-        }
+          },
+          "kind": "generated"
+        },
+        "artifact_path": "../runs/all-experiments/burgers_viscous",
+        "task": {
+          "fields": [
+            "state"
+          ],
+          "history": 10,
+          "frames": 50
+        },
+        "split": {
+          "policy": "group_kfold",
+          "n_splits": 5,
+          "seed": 43
+        },
+        "folds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
       },
       {
         "name": "polygonal_shocks",
-        "field": "state",
         "source": {
           "source_id": "polygonal_shocks",
           "provider": "datum",
@@ -147,12 +239,32 @@
             "nu": 0.0,
             "cfl": 0.5,
             "max_steps": 100000
-          }
-        }
+          },
+          "kind": "generated"
+        },
+        "artifact_path": "../runs/all-experiments/polygonal_shocks",
+        "task": {
+          "fields": [
+            "state"
+          ],
+          "history": 10,
+          "frames": 50
+        },
+        "split": {
+          "policy": "group_kfold",
+          "n_splits": 5,
+          "seed": 43
+        },
+        "folds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
       },
       {
         "name": "spiral_shocks",
-        "field": "state",
         "source": {
           "source_id": "spiral_shocks",
           "provider": "datum",
@@ -169,12 +281,32 @@
             "nu": 0.0005,
             "cfl": 0.5,
             "max_steps": 100000
-          }
-        }
+          },
+          "kind": "generated"
+        },
+        "artifact_path": "../runs/all-experiments/spiral_shocks",
+        "task": {
+          "fields": [
+            "state"
+          ],
+          "history": 10,
+          "frames": 50
+        },
+        "split": {
+          "policy": "group_kfold",
+          "n_splits": 5,
+          "seed": 43
+        },
+        "folds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
       },
       {
         "name": "sheared_stripes",
-        "field": "state",
         "source": {
           "source_id": "sheared_stripes",
           "provider": "datum",
@@ -189,12 +321,32 @@
             "dtype": "float32",
             "cx": 0.0,
             "shear": 1.0
-          }
-        }
+          },
+          "kind": "generated"
+        },
+        "artifact_path": "../runs/all-experiments/sheared_stripes",
+        "task": {
+          "fields": [
+            "state"
+          ],
+          "history": 10,
+          "frames": 50
+        },
+        "split": {
+          "policy": "group_kfold",
+          "n_splits": 5,
+          "seed": 43
+        },
+        "folds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
       },
       {
         "name": "diffusion_isotropic",
-        "field": "state",
         "source": {
           "source_id": "diffusion_isotropic",
           "provider": "datum",
@@ -211,12 +363,32 @@
             "diffusion_trace": 0.02,
             "angle_degrees": 30.0,
             "ic_max_mode": 6
-          }
-        }
+          },
+          "kind": "generated"
+        },
+        "artifact_path": "../runs/all-experiments/diffusion_isotropic",
+        "task": {
+          "fields": [
+            "state"
+          ],
+          "history": 10,
+          "frames": 50
+        },
+        "split": {
+          "policy": "group_kfold",
+          "n_splits": 5,
+          "seed": 43
+        },
+        "folds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
       },
       {
         "name": "diffusion_anisotropic",
-        "field": "state",
         "source": {
           "source_id": "diffusion_anisotropic",
           "provider": "datum",
@@ -233,12 +405,32 @@
             "diffusion_trace": 0.02,
             "angle_degrees": 30.0,
             "ic_max_mode": 6
-          }
-        }
+          },
+          "kind": "generated"
+        },
+        "artifact_path": "../runs/all-experiments/diffusion_anisotropic",
+        "task": {
+          "fields": [
+            "state"
+          ],
+          "history": 10,
+          "frames": 50
+        },
+        "split": {
+          "policy": "group_kfold",
+          "n_splits": 5,
+          "seed": 43
+        },
+        "folds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
       },
       {
         "name": "wave_isotropic",
-        "field": "state",
         "source": {
           "source_id": "wave_isotropic",
           "provider": "datum",
@@ -255,12 +447,32 @@
             "wave_speed_squared_trace": 2.0,
             "angle_degrees": 90.0,
             "ic_max_mode": 6
-          }
-        }
+          },
+          "kind": "generated"
+        },
+        "artifact_path": "../runs/all-experiments/wave_isotropic",
+        "task": {
+          "fields": [
+            "state"
+          ],
+          "history": 10,
+          "frames": 50
+        },
+        "split": {
+          "policy": "group_kfold",
+          "n_splits": 5,
+          "seed": 43
+        },
+        "folds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
       },
       {
         "name": "wave_anisotropic",
-        "field": "state",
         "source": {
           "source_id": "wave_anisotropic",
           "provider": "datum",
@@ -277,12 +489,32 @@
             "wave_speed_squared_trace": 2.0,
             "angle_degrees": 30.0,
             "ic_max_mode": 6
-          }
-        }
+          },
+          "kind": "generated"
+        },
+        "artifact_path": "../runs/all-experiments/wave_anisotropic",
+        "task": {
+          "fields": [
+            "state"
+          ],
+          "history": 10,
+          "frames": 50
+        },
+        "split": {
+          "policy": "group_kfold",
+          "n_splits": 5,
+          "seed": 43
+        },
+        "folds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
       },
       {
         "name": "advection_fourier",
-        "field": "state",
         "source": {
           "source_id": "advection_fourier",
           "provider": "datum",
@@ -299,12 +531,32 @@
             "cx": 1.0,
             "cy": 0.7,
             "ic_max_mode": 6
-          }
-        }
+          },
+          "kind": "generated"
+        },
+        "artifact_path": "../runs/all-experiments/advection_fourier",
+        "task": {
+          "fields": [
+            "state"
+          ],
+          "history": 10,
+          "frames": 50
+        },
+        "split": {
+          "policy": "group_kfold",
+          "n_splits": 5,
+          "seed": 43
+        },
+        "folds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
       },
       {
         "name": "advection_bent_ridge",
-        "field": "state",
         "source": {
           "source_id": "advection_bent_ridge",
           "provider": "datum",
@@ -320,12 +572,32 @@
             "sampler": "bent_ridge",
             "cx": 1.0,
             "cy": 0.7
-          }
-        }
+          },
+          "kind": "generated"
+        },
+        "artifact_path": "../runs/all-experiments/advection_bent_ridge",
+        "task": {
+          "fields": [
+            "state"
+          ],
+          "history": 10,
+          "frames": 50
+        },
+        "split": {
+          "policy": "group_kfold",
+          "n_splits": 5,
+          "seed": 43
+        },
+        "folds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
       },
       {
         "name": "advection_anisotropic_ridge",
-        "field": "state",
         "source": {
           "source_id": "advection_anisotropic_ridge",
           "provider": "datum",
@@ -341,14 +613,31 @@
             "sampler": "anisotropic_ridge",
             "cx": 1.0,
             "cy": -0.5
-          }
-        }
+          },
+          "kind": "generated"
+        },
+        "artifact_path": "../runs/all-experiments/advection_anisotropic_ridge",
+        "task": {
+          "fields": [
+            "state"
+          ],
+          "history": 10,
+          "frames": 50
+        },
+        "split": {
+          "policy": "group_kfold",
+          "n_splits": 5,
+          "seed": 43
+        },
+        "folds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
       }
     ]
-  },
-  "rollout": {
-    "history": 10,
-    "frames": 50
   },
   "models": {
     "lsno": {
@@ -372,7 +661,10 @@
     },
     "fno": {
       "hidden_channels": 20,
-      "n_modes": [24, 22],
+      "n_modes": [
+        24,
+        22
+      ],
       "n_layers": 4
     }
   },

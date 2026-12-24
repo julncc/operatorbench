@@ -14,7 +14,9 @@ import lightning.pytorch as pl
 import numpy as np
 import torch
 
-from operatorbench.data import CaseData, RoleData, load_case
+from operatorbench.data import CaseData, RoleData
+from operatorbench.data_config import parse_case_config
+from operatorbench.case_data import load_source_case
 from operatorbench.losses import rollout, rollout_loss
 from operatorbench.models import FNO2d, LSNO
 from operatorbench.pretraining import (
@@ -105,27 +107,25 @@ class WindowTests(unittest.TestCase):
         Expect: The dataset has 80 windows and its first pair matches the saved training trajectory.
         Why: Real generated data must enter pretraining without replacing its split or frame order.
         """
-        example = Path(__file__).resolve().parents[1] / "examples" / "all_experiments.json"
+        example = (
+            Path(__file__).resolve().parents[1] / "examples" / "all_experiments.json"
+        )
         config = json.loads(example.read_text(encoding="utf-8"))
         case_config = next(
-            case for case in config["data"]["cases"]
+            case
+            for case in config["data"]["cases"]
             if case["name"] == "diffusion_isotropic"
         )
-        config["data"].pop("root")
-        config["data"]["fold"] = config["data"].pop("folds")[0]
-        config["data"]["cases"] = [case_config]
-        config["data"]["workers"] = 1
-        config["data"]["split"]["n_splits"] = 3
-        source = config["data"]["cases"][0]["source"]
+        case_config["split"]["n_splits"] = 3
+        case_config["folds"] = [0]
+        source = case_config["source"]
         source["n_records"] = 6
         source["parameters"]["N"] = 8
         source["parameters"]["ic_max_mode"] = 3
-        config = {"data": config["data"], "rollout": config["rollout"]}
         with tempfile.TemporaryDirectory() as directory:
-            config["data"]["cases"][0]["path"] = "data"
-            path = Path(directory) / "experiment.json"
-            path.write_text(json.dumps(config), encoding="utf-8")
-            case = load_case(path, "diffusion_isotropic")
+            case_config["artifact_path"] = "data"
+            spec = parse_case_config(case_config, base_dir=directory)
+            case = load_source_case(spec, 0).eager
             dataset = data_module(case).loader.dataset
             context, target = dataset[0]
         self.assertEqual(len(dataset), 80)
@@ -285,8 +285,9 @@ class PretrainingTests(unittest.TestCase):
         """
         with tempfile.TemporaryDirectory() as directory:
             for value in (0, -1, True, 1.5):
-                with self.subTest(value=value), self.assertRaisesRegex(
-                    (TypeError, ValueError), "pretrain_epochs"
+                with (
+                    self.subTest(value=value),
+                    self.assertRaisesRegex((TypeError, ValueError), "pretrain_epochs"),
                 ):
                     make_pretrainer(
                         output_dir=directory,
@@ -306,8 +307,9 @@ class PretrainingTests(unittest.TestCase):
         """
         with tempfile.TemporaryDirectory() as directory:
             for value in (0, -1, True, 1.5):
-                with self.subTest(value=value), self.assertRaisesRegex(
-                    (TypeError, ValueError), "joint_epochs"
+                with (
+                    self.subTest(value=value),
+                    self.assertRaisesRegex((TypeError, ValueError), "joint_epochs"),
                 ):
                     make_pretrainer(
                         output_dir=directory,
@@ -353,8 +355,9 @@ class PretrainingTests(unittest.TestCase):
         Why: Adam must receive an explicit usable learning rate.
         """
         for value in (0, -1, float("inf"), True, "0.1"):
-            with self.subTest(value=value), self.assertRaisesRegex(
-                (TypeError, ValueError), "learning_rate"
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex((TypeError, ValueError), "learning_rate"),
             ):
                 TransportPretraining(model(), loss="mse", learning_rate=value)
 

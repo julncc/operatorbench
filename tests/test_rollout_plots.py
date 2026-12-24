@@ -9,7 +9,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from operatorbench.visualization.rollout_plots import plot_rollout_comparison, save_rollout_gif
+from operatorbench.visualization.rollout_plots import (
+    plot_rollout_comparison,
+    save_rollout_gif,
+)
 
 
 class RolloutPlotTests(unittest.TestCase):
@@ -260,7 +263,9 @@ class RolloutPlotTests(unittest.TestCase):
         reference = np.full((1, 2, 2), -1e308)
         prediction = np.full((1, 2, 2), 1e308)
         with self.assertRaisesRegex(ValueError, "errors.*finite"):
-            save_rollout_gif(reference, prediction, "unused.gif", first_frame=0, model_name="FNO")
+            save_rollout_gif(
+                reference, prediction, "unused.gif", first_frame=0, model_name="FNO"
+            )
 
 
 if __name__ == "__main__":

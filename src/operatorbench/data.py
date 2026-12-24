@@ -18,12 +18,17 @@ from datum.preparation import (
 
 @dataclass(frozen=True)
 class RoleData:
-    """Trajectory tensor and identities in the same order."""
+    """Trajectory tensor, optional static inputs and identities in the same order.
+
+    Static inputs have shape (trajectory, x, y, channel) and are not forecast
+    targets. None denotes a role without static conditioning.
+    """
 
     trajectories: torch.Tensor
     record_ids: tuple[str, ...]
     group_ids: tuple[str, ...]
     source_ids: tuple[str, ...]
+    static_fields: torch.Tensor | None = None
 
 
 @dataclass(frozen=True)

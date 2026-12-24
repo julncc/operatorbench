@@ -293,6 +293,7 @@ class RolloutTests(unittest.TestCase):
         Expect: The error identifies step two, trajectory frame three and batch sample one.
         Why: The first failure helps distinguish an immediate model error from rollout instability.
         """
+
         class FailingModel(nn.Module):
             def __init__(self):
                 super().__init__()
@@ -325,6 +326,7 @@ class RolloutTests(unittest.TestCase):
         Why: The traceback must distinguish NaNs from infinities when diagnosing a failure.
         """
         context = torch.ones(1, 1, 1, 3, 1)
+
         def model(history):
             return torch.tensor([[[[float("nan"), 1.0, float("nan")]]]])
 
@@ -449,8 +451,9 @@ class RolloutTests(unittest.TestCase):
         Why: A rollout without a prediction cannot define a forecast loss.
         """
         for steps in (0, -1):
-            with self.subTest(steps=steps), self.assertRaisesRegex(
-                ValueError, "positive"
+            with (
+                self.subTest(steps=steps),
+                self.assertRaisesRegex(ValueError, "positive"),
             ):
                 rollout(LatestPlusOne(), torch.ones(1, 1, 1, 1, 1), steps)
 
@@ -464,8 +467,9 @@ class RolloutTests(unittest.TestCase):
         Why: Forecast horizons must not be silently coerced.
         """
         for steps in (True, 1.5, "2"):
-            with self.subTest(steps=steps), self.assertRaisesRegex(
-                TypeError, "integer"
+            with (
+                self.subTest(steps=steps),
+                self.assertRaisesRegex(TypeError, "integer"),
             ):
                 rollout(LatestPlusOne(), torch.ones(1, 1, 1, 1, 1), steps)
 

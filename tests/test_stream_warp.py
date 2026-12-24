@@ -506,8 +506,9 @@ class StreamWarpTests(unittest.TestCase):
         Why: The Gaussian kernel divides by sigma.
         """
         for sigma in (0, -1):
-            with self.subTest(sigma=sigma), self.assertRaisesRegex(
-                ValueError, "sigma must be positive"
+            with (
+                self.subTest(sigma=sigma),
+                self.assertRaisesRegex(ValueError, "sigma must be positive"),
             ):
                 StreamWarp(1, sigma=sigma)
 
@@ -521,8 +522,9 @@ class StreamWarpTests(unittest.TestCase):
         Why: Such values cannot produce finite Gaussian or velocity calculations.
         """
         for setting in ({"sigma": float("nan")}, {"scale": float("inf")}):
-            with self.subTest(setting=setting), self.assertRaisesRegex(
-                ValueError, "finite"
+            with (
+                self.subTest(setting=setting),
+                self.assertRaisesRegex(ValueError, "finite"),
             ):
                 StreamWarp(1, **setting)
 

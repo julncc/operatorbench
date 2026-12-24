@@ -1,6 +1,17 @@
-"""Scale trajectory channels using only saved training trajectories."""
+"""Fit channel scales from training data and reuse them without refitting.
+
+Eager tensors and on-demand datasets share maximum-absolute scaling. Dataset
+fitting checks the supplied training membership, reads each selected trajectory
+once and keeps only channel statistics between reads. Applying a fitted scale
+does not access the source, change role membership or clip held-out values.
+"""
 
 import torch
+
+from datum.splits import FoldMembership
+
+from .batches import TrajectoryLayout
+from .trajectories import TrajectoryDataset
 
 
 def copy_scale(scale):
@@ -44,22 +55,92 @@ def _scale(scale, values):
         raise ValueError("scale values must be finite and positive")
 
 
+def _channel_max_abs(values, label):
+    """Reduce signed extrema without allocating a full absolute-value tensor."""
+    minimum, maximum = torch.aminmax(values.reshape(-1, values.shape[-1]), dim=0)
+    maxima = torch.maximum(minimum.abs(), maximum.abs())
+    if not torch.isfinite(maxima).all():
+        raise ValueError(f"{label} must contain finite values")
+    return maxima
+
+
+def _check_nonzero_max_abs(scale):
+    """Require a usable divisor after all training observations contributed."""
+    if (scale == 0).any():
+        raise ValueError(
+            "each training channel must have a nonzero maximum absolute value"
+        )
+
+
 def fit_max_abs(training):
     """Return the maximum absolute training value for each physical channel.
 
     ``training`` has shape (trajectory, time, height, width, channel). Fit only
     on trajectories assigned to the training role of the selected fold. Each
     channel must contain a nonzero value. Process one trajectory at a time to
-    limit temporary memory. The caller owns the returned tensor.
+    limit temporary memory; reshaping noncontiguous eager tensors may copy that
+    trajectory. The caller owns the returned tensor, which keeps the input's
+    dtype and device without retaining its autograd graph.
     """
     _layout(training)
-    scale = torch.zeros(training.shape[-1], dtype=training.dtype, device=training.device)
+    scale = torch.zeros(
+        training.shape[-1], dtype=training.dtype, device=training.device
+    )
     for trajectory in training.detach():
-        if not torch.isfinite(trajectory).all():
-            raise ValueError("trajectories must contain finite values")
-        scale = torch.maximum(scale, trajectory.abs().amax(dim=(0, 1, 2)))
-    if (scale == 0).any():
-        raise ValueError("each training channel must have a nonzero maximum absolute value")
+        maxima = _channel_max_abs(trajectory, "trajectories")
+        torch.maximum(scale, maxima, out=scale)
+    _check_nonzero_max_abs(scale)
+    return scale
+
+
+def _trajectory_max_abs(trajectory, layout):
+    """Check one adapted record, returning only its small channel reduction."""
+    label = f"training record {trajectory.ref.record_id!r}"
+    if TrajectoryLayout.from_trajectory(trajectory) != layout:
+        raise ValueError(
+            f"{label} does not match the trajectory layout "
+            "(shape, channels or coordinate units)"
+        )
+    return _channel_max_abs(torch.from_numpy(trajectory.values), label)
+
+
+def fit_trajectory_max_abs(training, *, membership, layout):
+    """Fit scales in one sequential pass over an explicit training dataset.
+
+    Require a TrajectoryDataset whose references exactly match membership.train
+    of the supplied FoldMembership, including order and group identities. Check
+    this declaration before I/O; validation/test values are never read. The
+    caller must supply the authoritative saved or official membership: this
+    function does not discover splits or certify undeclared relationships.
+
+    Each trajectory must match the shared TrajectoryLayout in shape, channel
+    meaning and coordinate units. Physical coordinates and times may vary.
+    Reduce every selected field and frame, including history and targets;
+    observations outside task.frames and unselected fields do not contribute.
+
+    Return an independent float32 CPU scale tensor for normalize/denormalize.
+    Each channel must be nonzero somewhere in training. No trajectory is cached
+    or changed: release its arrays before reading the next record, retaining
+    only channel extrema. The contiguous adapter array shares storage with
+    Torch, and signed extrema avoid a trajectory-sized absolute-value copy.
+    Source I/O and adaptation costs remain those of the dataset's reader.
+
+    Fit once during preparation and reuse the result for every batch and role.
+    This function does not save statistics or attach them to a training run.
+    """
+    if not isinstance(training, TrajectoryDataset):
+        raise TypeError("training must be a TrajectoryDataset")
+    if not isinstance(membership, FoldMembership):
+        raise TypeError("membership must be a FoldMembership")
+    if not isinstance(layout, TrajectoryLayout):
+        raise TypeError("layout must be a TrajectoryLayout")
+    if training.references != membership.train:
+        raise ValueError("training references must exactly match membership.train")
+    scale = torch.zeros(layout.shape[-1], dtype=torch.float32, device="cpu")
+    for index in range(len(training)):
+        maxima = _trajectory_max_abs(training[index], layout)
+        torch.maximum(scale, maxima, out=scale)
+    _check_nonzero_max_abs(scale)
     return scale
 
 

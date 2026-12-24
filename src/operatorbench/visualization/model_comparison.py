@@ -7,7 +7,7 @@ field statistics. All statistics use physical units and the same test records.
 
 import argparse
 from collections import Counter
-import csv
+from dataclasses import replace
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,6 +17,8 @@ import numpy as np
 import torch
 
 from ..losses import rollout
+from ..case_data import check_case_paths, load_source_case, validate_snapshot
+from ..data_config import parse_case_config
 from ..metrics import relative_l2_per_step
 from ..models import FNO2d, LSNO, SNO
 from ..normalization import denormalize, normalize
@@ -32,7 +34,7 @@ def _saved_runs(problem, fold):
         if not directory.is_dir() or not (directory / "config.json").is_file():
             continue
         settings = json.loads((directory / "config.json").read_text())
-        if settings["data"]["fold"] != fold:
+        if settings["run"]["fold"] != fold:
             continue
         checkpoints = sorted((directory / "checkpoints").glob("best-epoch=*.ckpt"))
         if not checkpoints:
@@ -49,27 +51,27 @@ def _saved_runs(problem, fold):
     return runs
 
 
-def _test_data(problem, fold, settings):
-    """Read the selected fold's test paths and observation times from the folder."""
+def _test_data(problem, fold, settings, directory):
+    """Restore authoritative saved membership using the supplied artifact folder."""
     case_name = settings["run"]["case"]
-    case = next(item for item in settings["data"]["cases"] if item["name"] == case_name)
-    with (problem / "folds.csv").open(newline="") as file:
-        rows = [row for row in csv.DictReader(file)
-                if int(row["fold"]) == fold and row["role"] == "test"
-                and row["field"] == case["field"]]
-    if not rows:
-        raise ValueError(f"no test trajectories found for fold {fold}")
-    manifest = json.loads((problem / "data" / "manifest.json").read_text())
-    record = next(item for item in manifest["records"] if item["record_id"] == rows[0]["record_id"])
-    field = next(item for item in record["fields"] if item["name"] == case["field"])
-    time = next(item for item in field["coordinates"] if item["axis"] == "time")
-    frames = settings["rollout"]["frames"]
-    times = np.load(problem / "data" / time["values"]["path"], allow_pickle=False)[:frames]
-    return SimpleNamespace(
-        name=case_name, fold=fold, history=settings["rollout"]["history"],
-        frames=frames, times=times, paths=[problem / row["path"] for row in rows],
-        problem_type=case["source"]["problem"],
+    selected = next(item for item in settings["data"]["cases"] if item["name"] == case_name)
+    spec = replace(parse_case_config(selected), artifact_path=problem)
+    snapshot = json.loads((directory / "data.json").read_text())
+    return load_source_case(
+        spec, fold, expected=snapshot, require_prepared=True,
     )
+
+
+def _check_comparison_data(runs, case):
+    """Require every model to declare the same saved task, roles and channel layout."""
+    for settings, directory, _ in runs:
+        name = settings["run"]["case"]
+        selected = next(item for item in settings["data"]["cases"] if item["name"] == name)
+        spec = replace(parse_case_config(selected), artifact_path=case.path)
+        snapshot = json.loads((directory / "data.json").read_text())
+        validate_snapshot(spec, case.fold, snapshot)
+        if snapshot != case.snapshot:
+            raise ValueError("models must use the same saved source, task, membership and layout")
 
 
 def _load_model(settings, checkpoint_path, device):
@@ -117,15 +119,16 @@ def _evaluate_model(settings, directory, checkpoint, case, steps, count, device)
     errors = []
     final_predictions = []
     final_references = []
-    for index, path in enumerate(case.paths[:count]):
+    for index in range(count):
         print(f"[{directory.name}] test trajectory {index + 1}/{count}", flush=True)
-        values = np.load(path, allow_pickle=False)[:case.history + steps]
-        trajectory = torch.from_numpy(values.transpose(0, 2, 3, 1).copy()).float()
+        trajectory, static_fields = case.trajectory("test", index)
+        trajectory = trajectory[:case.history + steps]
         context = trajectory[:case.history].unsqueeze(0).to(device)
+        static = None if static_fields is None else static_fields.unsqueeze(0).to(device)
         with torch.inference_mode():
             if scale is not None:
                 context = normalize(context, scale)
-            prediction = rollout(model, context, steps).predictions
+            prediction = rollout(model, context, steps, static_fields=static).predictions
             if scale is not None:
                 prediction = denormalize(prediction, scale)
         prediction = prediction[0].cpu().numpy()
@@ -174,10 +177,11 @@ def _plot(case, results, count, steps, *, vorticity):
             yerr=100 * np.stack((np.minimum(mean, deviation), deviation)), fmt="none", color=color,
             alpha=0.5, elinewidth=1, capsize=2, label="_nolegend_",
         )
-    spacing = np.diff(case.times)
-    step_label = f"Autoregressive step (Δt = {spacing[0]:g})" if np.allclose(
-        spacing, spacing[0], rtol=1e-7, atol=1e-12
-    ) else "Autoregressive step"
+    step_label = "Autoregressive step"
+    if case.times is not None:
+        spacing = np.diff(case.times)
+        if len(spacing) and np.allclose(spacing, spacing[0], rtol=1e-7, atol=1e-12):
+            step_label = f"Autoregressive step (Δt = {spacing[0]:g})"
     figure.text(0.07, 0.95, case.name.replace("_", " ").title(),
                 fontsize=19, fontweight="bold", color=ink, va="top")
     figure.text(0.07, 0.87, f"Fold {case.fold}  ·  {count} test trajectories",
@@ -247,11 +251,12 @@ def compare(problem, fold, *, output=None, device="cpu", steps=None, count=None)
     if device == "cuda" and not torch.cuda.is_available():
         raise ValueError("CUDA is not available")
     runs = _saved_runs(problem, fold)
-    case = _test_data(problem, fold, runs[0][0])
-    if any(settings["rollout"]["history"] != case.history for settings, _, _ in runs):
-        raise ValueError("models must have the same history length for a comparison")
-    available_steps = min(case.frames, len(case.times)) - case.history
-    available_count = len(case.paths)
+    case = _test_data(problem, fold, runs[0][0], runs[0][1])
+    _check_comparison_data(runs, case)
+    output = Path(output) if output is not None else problem / "comparisons" / f"fold-{fold}-metrics.png"
+    check_case_paths(replace(case.spec, artifact_path=output.absolute()))
+    available_steps = case.spec.task.frames - case.history
+    available_count = case.role_count("test")
     steps = available_steps if steps is None else steps
     count = available_count if count is None else count
     for name, value, maximum in (("steps", steps, available_steps), ("count", count, available_count)):
@@ -268,9 +273,13 @@ def compare(problem, fold, *, output=None, device="cpu", steps=None, count=None)
             label += f" {model_indexes[name]}"
         print(f"[problem={case.name} fold={fold} model={label}] Evaluating {directory.name}", flush=True)
         results[label] = _evaluate_model(settings, directory, checkpoint, case, steps, count, device)
-    vorticity = case.problem_type in ("navier_stokes", "vortex_patches", "forced_navier_stokes")
-    figure = _plot(case, results, count, steps, vorticity=vorticity)
-    output = Path(output) if output is not None else problem / "comparisons" / f"fold-{fold}-metrics.png"
+    problem_type = case.snapshot["source"].get("problem")
+    vorticity = problem_type in ("navier_stokes", "vortex_patches", "forced_navier_stokes")
+    description = SimpleNamespace(
+        name=case.name, fold=case.fold,
+        times=None if case.eager is None else case.eager.times,
+    )
+    figure = _plot(description, results, count, steps, vorticity=vorticity)
     output.parent.mkdir(parents=True, exist_ok=True)
     try:
         figure.savefig(output, dpi=180, bbox_inches="tight")

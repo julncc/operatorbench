@@ -25,10 +25,13 @@ import torch
 from datum.config import GeneratedSourceConfig
 from datum.sources.generated import generate
 from datum.storage import save_records
+from .data_config import ForecastConfig
+from .experiment_config import selected_case
 from .losses import rollout
 from .metrics import relative_l2_full, relative_l2_per_step
 from .models import FNO2d, LSNO, SNO
 from .normalization import denormalize, normalize
+from .trajectories import adapt_record
 from .visualization.experiment_plots import save_figure
 from .visualization.model_comparison import _final_statistics, _plot, _saved_runs
 from .visualization.rollout_plots import _display_values, plot_rollout_comparison
@@ -36,7 +39,7 @@ from .visualization.rollout_plots import _display_values, plot_rollout_compariso
 
 def _case(settings):
     """Return the saved source settings for this model's selected problem."""
-    name = settings["run"]["case"]
+    name = selected_case(settings).name
     return next(case for case in settings["data"]["cases"] if case["name"] == name)
 
 
@@ -44,13 +47,23 @@ def _shared_settings(runs):
     """Require a common data source and history for meaningful comparisons."""
     first = runs[0][0]
     source = _case(first)
-    identity = (source["name"], source["field"], source["source"])
-    history = first["rollout"]["history"]
+    if source["source"]["kind"] != "generated":
+        raise ValueError(
+            "independent evaluation requires a generated source; "
+            "Well data must use its official test membership through the runner"
+        )
+    identity = (
+        source["name"], source["task"]["fields"],
+        source["task"].get("static_fields", []), source["source"],
+    )
+    history = source["task"]["history"]
     for settings, directory, _ in runs[1:]:
         other = _case(settings)
-        if (other["name"], other["field"], other["source"]) != identity or settings[
-            "rollout"
-        ]["history"] != history:
+        other_identity = (
+            other["name"], other["task"]["fields"],
+            other["task"].get("static_fields", []), other["source"],
+        )
+        if other_identity != identity or other["task"]["history"] != history:
             raise ValueError(f"model uses different data or history: {directory}")
     return source, history
 
@@ -59,6 +72,8 @@ def _evaluation_source(
     source, *, grid_size, steps, history, seed, count, max_step, max_steps, solver_dt
 ):
     """Copy the saved scientific settings and change only evaluation controls."""
+    if source.get("kind") != "generated" or source.get("provider") != "datum":
+        raise ValueError("independent evaluation requires a generated Datum source")
     if seed == source["generation_seed"]:
         raise ValueError(
             "evaluation seed must differ from the training-data generation seed"
@@ -125,21 +140,22 @@ def _load_model(settings, checkpoint_path, grid_size, device):
     return model.to(device).eval(), scale
 
 
-def _predict(model, scale, field, history, steps, device):
+def _predict(model, scale, trajectory, device):
     """Forecast in the model's training units and return physical-unit predictions."""
-    values = np.array(
-        field.values[: history + steps].transpose(0, 2, 3, 1),
-        dtype=np.float32,
-        copy=True,
+    context = torch.from_numpy(trajectory.context).unsqueeze(0).to(device)
+    static = (
+        torch.from_numpy(trajectory.static_values).unsqueeze(0).to(device)
+        if trajectory.static_channels else None
     )
-    context = torch.from_numpy(values[:history]).unsqueeze(0).to(device)
     with torch.inference_mode():
         if scale is not None:
             context = normalize(context, scale)
-        prediction = rollout(model, context, steps).predictions
+        prediction = rollout(
+            model, context, len(trajectory.targets), static_fields=static,
+        ).predictions
         if scale is not None:
             prediction = denormalize(prediction, scale)
-    return prediction[0].cpu().numpy(), values[history:]
+    return prediction[0].cpu().numpy(), trajectory.targets
 
 
 def _evaluate_model(
@@ -147,17 +163,21 @@ def _evaluate_model(
     directory,
     checkpoint,
     records,
-    field_name,
+    fields,
     *,
     grid_size,
     history,
     steps,
     device,
     output,
+    static_fields=(),
 ):
     """Save one model's predictions and return its per-trajectory errors."""
     print(f"Loading {settings['model']['model'].upper()}: {checkpoint}", flush=True)
     model, scale = _load_model(settings, checkpoint, grid_size, device)
+    task = ForecastConfig(
+        fields=fields, history=history, frames=history + steps, static_fields=static_fields,
+    )
     output.mkdir(parents=True)
     errors, full_errors, predictions, references = [], [], [], []
     for index, record in enumerate(records):
@@ -166,7 +186,7 @@ def _evaluate_model(
             flush=True,
         )
         prediction, reference = _predict(
-            model, scale, record.fields[field_name], history, steps, device
+            model, scale, adapt_record(record, task), device
         )
         pred_tensor = torch.from_numpy(prediction).unsqueeze(0).to(torch.float64)
         ref_tensor = torch.from_numpy(reference).unsqueeze(0).to(torch.float64)
@@ -257,15 +277,13 @@ def _save_gif(reference, predictions, times, path, *, history, stride):
 
 
 def _field_plots(
-    output, records, predictions, field_name, history, steps, count, gif_stride
+    output, records, predictions, fields, history, steps, count, gif_stride
 ):
     """Plot and animate numerical fields, predictions and signed errors."""
+    task = ForecastConfig(fields=fields, history=history, frames=history + steps)
     for index, record in enumerate(records[:count]):
-        reference = (
-            record.fields[field_name]
-            .values[history : history + steps]
-            .transpose(0, 2, 3, 1)
-        )
+        trajectory = adapt_record(record, task)
+        reference = trajectory.targets
         model_values = {
             name: np.load(path / f"trajectory-{index:04d}.npy", allow_pickle=False)
             for name, path in predictions.items()
@@ -285,7 +303,7 @@ def _field_plots(
                 figure,
                 output / "plots" / f"trajectory-{index:04d}-channel-{channel:03d}.png",
             )
-            times = record.fields[field_name].times[history : history + steps]
+            times = trajectory.times[history:]
             _save_gif(
                 reference[..., channel],
                 channel_predictions,
@@ -337,6 +355,8 @@ def evaluate(
     test groups must be absent from the entire original population. Existing
     checkpoints supply normalization scales and trained-grid conventions.
     Output is a new folder containing the data, predictions, metrics and plots.
+    Well sources cannot generate independent populations; evaluate them through
+    the experiment runner using their official test membership.
     """
     problem, output = Path(problem).resolve(), Path(output).resolve()
     for name, value, minimum in (
@@ -370,7 +390,9 @@ def evaluate(
         max_steps=max_steps,
         solver_dt=solver_dt,
     )
-    config = GeneratedSourceConfig(**source)
+    options = dict(source)
+    del options["kind"]
+    config = GeneratedSourceConfig(**options)
     for settings, _, checkpoint in runs:
         model, scale = _load_model(settings, checkpoint, grid_size, "cpu")
         del model, scale
@@ -396,12 +418,13 @@ def evaluate(
             directory,
             checkpoint,
             records,
-            case["field"],
+            case["task"]["fields"],
             grid_size=grid_size,
             history=history,
             steps=steps,
             device=device,
             output=prediction_path,
+            static_fields=case["task"].get("static_fields", ()),
         )
         results[label] = stats
         predictions[label] = prediction_path
@@ -415,7 +438,8 @@ def evaluate(
             "predictions": str(prediction_path.relative_to(output)),
         }
     _write_metrics(output, results)
-    times = records[0].fields[case["field"]].times
+    task = ForecastConfig(fields=case["task"]["fields"], history=history, frames=history + steps)
+    times = adapt_record(records[0], task).times
     plot_case = SimpleNamespace(name=case["name"], fold=fold, times=times)
     vorticity = source["problem"] in (
         "navier_stokes",
@@ -429,7 +453,7 @@ def evaluate(
         output,
         records,
         predictions,
-        case["field"],
+        case["task"]["fields"],
         history,
         steps,
         min(plot_count, count),

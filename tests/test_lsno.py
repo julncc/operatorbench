@@ -160,8 +160,9 @@ class LSNOTests(unittest.TestCase):
         Why: Spatial resolution must be an explicit integer.
         """
         for grid in (True, 8.0):
-            with self.subTest(grid=grid), self.assertRaisesRegex(
-                TypeError, "grid_size"
+            with (
+                self.subTest(grid=grid),
+                self.assertRaisesRegex(TypeError, "grid_size"),
             ):
                 LSNO(1, 1, grid_size=grid)
 
@@ -187,8 +188,9 @@ class LSNOTests(unittest.TestCase):
         Why: The grid that defines learned shearlet statistics must be an explicit integer.
         """
         for grid in (True, 8.0):
-            with self.subTest(grid=grid), self.assertRaisesRegex(
-                TypeError, "train_grid_size"
+            with (
+                self.subTest(grid=grid),
+                self.assertRaisesRegex(TypeError, "train_grid_size"),
             ):
                 LSNO(1, 1, grid_size=8, train_grid_size=grid)
 

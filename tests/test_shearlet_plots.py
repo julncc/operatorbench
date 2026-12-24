@@ -116,8 +116,9 @@ class ScalePlotTests(unittest.TestCase):
         Why: A misspelled scale must not display a different part of the bank.
         """
         for scale in (-1, 3):
-            with self.subTest(scale=scale), self.assertRaisesRegex(
-                ValueError, "scale must be between"
+            with (
+                self.subTest(scale=scale),
+                self.assertRaisesRegex(ValueError, "scale must be between"),
             ):
                 plot_shearlet_scale(8, scale=scale, shears=(1, 2))
 
@@ -131,8 +132,9 @@ class ScalePlotTests(unittest.TestCase):
         Why: Scale selection must not rely on implicit conversion.
         """
         for scale in (True, 1.5, "1"):
-            with self.subTest(scale=scale), self.assertRaisesRegex(
-                TypeError, "scale must be an integer"
+            with (
+                self.subTest(scale=scale),
+                self.assertRaisesRegex(TypeError, "scale must be an integer"),
             ):
                 plot_shearlet_scale(8, scale=scale)
 
@@ -293,8 +295,9 @@ class ConstructionPlotTests(unittest.TestCase):
         Why: An invalid index must not silently select another window.
         """
         for band in (-1, 57):
-            with self.subTest(band=band), self.assertRaisesRegex(
-                ValueError, "band must be between"
+            with (
+                self.subTest(band=band),
+                self.assertRaisesRegex(ValueError, "band must be between"),
             ):
                 plot_shearlet_construction(8, band=band)
 
@@ -308,8 +311,9 @@ class ConstructionPlotTests(unittest.TestCase):
         Why: Band identity must not depend on implicit conversion.
         """
         for band in (True, 1.5, "1"):
-            with self.subTest(band=band), self.assertRaisesRegex(
-                TypeError, "band must be an integer"
+            with (
+                self.subTest(band=band),
+                self.assertRaisesRegex(TypeError, "band must be an integer"),
             ):
                 plot_shearlet_construction(8, band=band)
 
@@ -463,8 +467,9 @@ class TilingPlotTests(unittest.TestCase):
         Why: A band must be selected explicitly without implicit conversions.
         """
         for band in (True, 1.5):
-            with self.subTest(band=band), self.assertRaisesRegex(
-                TypeError, "band must be an integer"
+            with (
+                self.subTest(band=band),
+                self.assertRaisesRegex(TypeError, "band must be an integer"),
             ):
                 plot_shearlet_tiling(8, band=band)
 

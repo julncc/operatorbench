@@ -38,17 +38,18 @@ EXAMPLE = Path(__file__).resolve().parent / "fixtures" / "single_experiment.json
 def small_config(root, model="fno"):
     config = json.loads(EXAMPLE.read_text())
     config["data"]["workers"] = 1
-    config["data"]["split"]["n_splits"] = 3
+    config["data"]["cases"][0]["split"]["n_splits"] = 3
     case = config["data"]["cases"][0]
-    case["path"] = str(root / "diffusion")
+    case["artifact_path"] = str(root / "diffusion")
     case["source"]["n_records"] = 6
     case["source"]["parameters"].update({"N": 8, "T": 4, "dt": 0.01})
     second = deepcopy(case)
     second["name"] = "second"
-    second["path"] = str(root / "second")
+    second["artifact_path"] = str(root / "second")
     second["source"]["source_id"] = "second-source"
     config["data"]["cases"].append(second)
-    config["rollout"] = {"history": 2, "frames": 4}
+    for item in config["data"]["cases"]:
+        item["task"].update({"history": 2, "frames": 4})
     if model == "fno":
         config["model"] = {
             "model": "fno",
@@ -97,7 +98,6 @@ def campaign_config(single):
     config = deepcopy(single)
     model = config.pop("model")
     config["models"] = {model["model"]: model["parameters"]}
-    config["data"]["folds"] = [config["data"].pop("fold")]
     config["visualization"] = {"trajectories_per_role": 1}
     return config
 
@@ -117,10 +117,14 @@ class CheckpointScopeTests(unittest.TestCase):
         self.settings = {"pretraining": {"enabled": False}}
 
     def fit(self, *, resume):
-        with patch.object(runner_module, "_trainer", return_value=self.trainer), patch.object(
-            runner_module, "_joint_module", return_value=object()
-        ), patch.object(runner_module, "_data_module", return_value=object()):
-            runner_module._fit_worker(self.settings, object(), object(), self.current, resume)
+        with (
+            patch.object(runner_module, "_trainer", return_value=self.trainer),
+            patch.object(runner_module, "_joint_module", return_value=object()),
+            patch.object(runner_module, "_data_module", return_value=object()),
+        ):
+            runner_module._fit_worker(
+                self.settings, object(), object(), self.current, resume
+            )
         return self.trainer.fit.call_args.kwargs["ckpt_path"]
 
     def test_fresh_training_does_not_load_local_checkpoint(self):
@@ -195,7 +199,9 @@ class CheckpointScopeTests(unittest.TestCase):
         Expect: ValueError identifies the checkpoint directory boundary.
         Why: Test plots and metrics must not use another run's weights.
         """
-        (self.current / "checkpoints" / "best-epoch=001.ckpt").symlink_to(self.other_checkpoint)
+        (self.current / "checkpoints" / "best-epoch=001.ckpt").symlink_to(
+            self.other_checkpoint
+        )
         with self.assertRaisesRegex(ValueError, "own stage directory"):
             _checkpoint({"run": {"test_checkpoint": "best"}}, self.current)
 
@@ -211,11 +217,14 @@ class CheckpointScopeTests(unittest.TestCase):
         stage = self.current / "pretraining" / "checkpoints"
         stage.mkdir(parents=True)
         (stage / "last.ckpt").symlink_to(self.other_checkpoint)
-        with patch.object(runner_module, "_pretraining_module"), patch.object(
-            runner_module.torch, "load"
-        ) as load:
+        with (
+            patch.object(runner_module, "_pretraining_module"),
+            patch.object(runner_module.torch, "load") as load,
+        ):
             with self.assertRaisesRegex(ValueError, "own stage directory"):
-                runner_module._joint_model({"pretraining": {"enabled": True}}, object(), self.current)
+                runner_module._joint_model(
+                    {"pretraining": {"enabled": True}}, object(), self.current
+                )
         load.assert_not_called()
 
     def test_pretraining_resume_does_not_load_joint_checkpoint(self):
@@ -229,15 +238,19 @@ class CheckpointScopeTests(unittest.TestCase):
         """
         (self.current / "checkpoints" / "last.ckpt").touch()
         settings = {
-            "pretraining": {"epochs": 1}, "training": {"epochs": 1},
+            "pretraining": {"epochs": 1},
+            "training": {"epochs": 1},
             "execution": {"accelerator": "cpu", "devices": 1, "strategy": "auto"},
         }
-        with patch.object(runner_module, "make_pretrainer", return_value=self.trainer), patch.object(
-            runner_module, "_logger"
-        ), patch.object(runner_module, "_pretraining_module", return_value=object()), patch.object(
-            runner_module, "_data_module", return_value=object()
+        with (
+            patch.object(runner_module, "make_pretrainer", return_value=self.trainer),
+            patch.object(runner_module, "_logger"),
+            patch.object(runner_module, "_pretraining_module", return_value=object()),
+            patch.object(runner_module, "_data_module", return_value=object()),
         ):
-            runner_module._pretrain_worker(settings, object(), object(), self.current, True)
+            runner_module._pretrain_worker(
+                settings, object(), object(), self.current, True
+            )
         self.assertIsNone(self.trainer.fit.call_args.kwargs["ckpt_path"])
 
     def test_pretraining_rejects_linked_stage_from_another_run(self):
@@ -253,11 +266,14 @@ class CheckpointScopeTests(unittest.TestCase):
         other_stage.mkdir(parents=True)
         (other_stage / "last.ckpt").touch()
         (self.current / "pretraining").symlink_to(self.other / "pretraining")
-        with patch.object(runner_module, "_pretraining_module"), patch.object(
-            runner_module.torch, "load"
-        ) as load:
+        with (
+            patch.object(runner_module, "_pretraining_module"),
+            patch.object(runner_module.torch, "load") as load,
+        ):
             with self.assertRaisesRegex(ValueError, "own stage directory"):
-                runner_module._joint_model({"pretraining": {"enabled": True}}, object(), self.current)
+                runner_module._joint_model(
+                    {"pretraining": {"enabled": True}}, object(), self.current
+                )
         load.assert_not_called()
 
     def test_prediction_rejects_checkpoint_from_another_run(self):
@@ -269,11 +285,15 @@ class CheckpointScopeTests(unittest.TestCase):
         Expect: ValueError occurs before reading checkpoint weights.
         Why: Inspection and comparison figures must use the selected model's weights.
         """
-        with patch.object(runner_module, "_model", return_value=object()), patch.object(
-            runner_module, "_joint_module", return_value=object()
-        ), patch.object(runner_module.torch, "load") as load:
+        with (
+            patch.object(runner_module, "_model", return_value=object()),
+            patch.object(runner_module, "_joint_module", return_value=object()),
+            patch.object(runner_module.torch, "load") as load,
+        ):
             with self.assertRaisesRegex(ValueError, "selected run"):
-                runner_module._prediction_model({}, object(), self.current, checkpoint_path=self.other_checkpoint)
+                runner_module._prediction_model(
+                    {}, object(), self.current, checkpoint_path=self.other_checkpoint
+                )
         load.assert_not_called()
 
     def test_saved_run_directory_must_match_configuration(self):
@@ -285,10 +305,9 @@ class CheckpointScopeTests(unittest.TestCase):
         Expect: ValueError identifies the expected problem A run directory.
         Why: A copied run configuration must not redirect workers to a different problem.
         """
-        settings = {
-            "data": {"cases": [{"name": "a", "path": str(self.root / "problem-a")}]},
-            "run": {"case": "a", "name": "lsno-fold-0"},
-        }
+        settings = small_config(self.root)
+        settings["data"]["cases"][0]["artifact_path"] = str(self.root / "problem-a")
+        settings["run"].update({"name": "lsno-fold-0", "fold": 0})
         with self.assertRaisesRegex(ValueError, "run directory must match"):
             runner_module._check_run_directory(settings, self.other)
 
@@ -305,10 +324,9 @@ class CheckpointScopeTests(unittest.TestCase):
         fold_one.mkdir(parents=True)
         alias = self.root / "problem-a" / "runs" / "alias-fold-0"
         alias.symlink_to(fold_one)
-        settings = {
-            "data": {"cases": [{"name": "a", "path": str(self.root / "problem-a")}]},
-            "run": {"case": "a", "name": "lsno-fold-1"},
-        }
+        settings = small_config(self.root)
+        settings["data"]["cases"][0]["artifact_path"] = str(self.root / "problem-a")
+        settings["run"].update({"name": "lsno-fold-1", "fold": 0})
         with self.assertRaisesRegex(ValueError, "run directory must match"):
             runner_module._check_run_directory(settings, alias)
 
@@ -349,8 +367,9 @@ class RunnerTests(unittest.TestCase):
         Why: An array task must not silently select an unintended problem.
         """
         for index in (-1, 2):
-            with self.subTest(index=index), self.assertRaisesRegex(
-                ValueError, "case_index"
+            with (
+                self.subTest(index=index),
+                self.assertRaisesRegex(ValueError, "case_index"),
             ):
                 _settings(self.path, index)
         self.assertFalse((self.root / "diffusion").exists())
@@ -498,7 +517,9 @@ class RunnerTests(unittest.TestCase):
         Why: A user can run the whole campaign without specifying a problem.
         """
         with patch.object(sys, "argv", ["operatorbench.runner", str(self.path)]):
-            with patch.object(runner_module, "run_all_comparisons", return_value=[]) as run:
+            with patch.object(
+                runner_module, "run_all_comparisons", return_value=[]
+            ) as run:
                 runner_module.main()
         run.assert_called_once_with(str(self.path), resume=False, source_revisions=None)
 
@@ -513,7 +534,9 @@ class RunnerTests(unittest.TestCase):
         """
         del self.config["run"]["case"]
         self.write_campaign()
-        with patch.object(runner_module, "run_comparison", return_value=Path("output")) as run:
+        with patch.object(
+            runner_module, "run_comparison", return_value=Path("output")
+        ) as run:
             runner_module.run_all_comparisons(self.path)
         self.assertEqual([call.args[1] for call in run.call_args_list], [0, 1])
 
@@ -530,11 +553,20 @@ class RunnerTests(unittest.TestCase):
         self.write_campaign()
         directory.mkdir(parents=True)
         revisions = {"datum": "revision", "operatorbench": "revision"}
-        (directory / "plan.json").write_text(json.dumps({"source_revisions": revisions}))
-        with patch.object(runner_module, "run_comparison", return_value=Path("output")) as run:
+        (directory / "plan.json").write_text(
+            json.dumps({"source_revisions": revisions})
+        )
+        with patch.object(
+            runner_module, "run_comparison", return_value=Path("output")
+        ) as run:
             runner_module.run_all_comparisons(self.path, resume=True)
-        self.assertEqual(run.call_args_list[0].kwargs, {"resume": True, "source_revisions": None})
-        self.assertEqual(run.call_args_list[1].kwargs, {"resume": False, "source_revisions": revisions})
+        self.assertEqual(
+            run.call_args_list[0].kwargs, {"resume": True, "source_revisions": None}
+        )
+        self.assertEqual(
+            run.call_args_list[1].kwargs,
+            {"resume": False, "source_revisions": revisions},
+        )
 
     def test_all_case_run_rejects_existing_comparison_before_starting(self):
         """This test aims to verify that a new campaign checks all case destinations first.
@@ -578,7 +610,9 @@ class RunnerTests(unittest.TestCase):
         for case, revision in (("diffusion", "a"), ("second", "b")):
             directory = self.root / case / "comparisons" / "small-run"
             directory.mkdir(parents=True)
-            (directory / "plan.json").write_text(json.dumps({"source_revisions": revision}))
+            (directory / "plan.json").write_text(
+                json.dumps({"source_revisions": revision})
+            )
         with self.assertRaisesRegex(ValueError, "different source revisions"):
             runner_module.run_all_comparisons(self.path, resume=True)
 
@@ -598,7 +632,9 @@ class RunnerTests(unittest.TestCase):
             self.write_campaign()
             return Path("output")
 
-        with patch.object(runner_module, "run_comparison", side_effect=change_config) as run:
+        with patch.object(
+            runner_module, "run_comparison", side_effect=change_config
+        ) as run:
             with self.assertRaisesRegex(ValueError, "configuration changed"):
                 runner_module.run_all_comparisons(self.path)
         self.assertEqual(run.call_count, 1)
@@ -686,7 +722,11 @@ class RunnerTests(unittest.TestCase):
                 run_experiment(self.path, 0)
         directory = self.root / "diffusion" / "runs" / "small-run"
         before = (directory / "normalization.json").read_bytes()
-        with patch.object(runner_module, "_fit_normalization", side_effect=AssertionError("unexpected refit")):
+        with patch.object(
+            runner_module,
+            "_fit_normalization",
+            side_effect=AssertionError("unexpected refit"),
+        ):
             resumed = run_experiment(self.path, 0, resume=True)
         self.assertEqual((resumed / "normalization.json").read_bytes(), before)
         self.assertTrue((resumed / "result.json").is_file())
@@ -749,11 +789,20 @@ class RunnerTests(unittest.TestCase):
         self.config["execution"].update({"devices": 2, "strategy": "ddp"})
         self.write()
         directory = run_experiment(self.path, 0)
-        scale = torch.tensor(json.loads((directory / "normalization.json").read_text())["scale"])
-        for stage in (Path("pretraining/checkpoints/last.ckpt"), Path("checkpoints/last.ckpt")):
+        scale = torch.tensor(
+            json.loads((directory / "normalization.json").read_text())["scale"]
+        )
+        for stage in (
+            Path("pretraining/checkpoints/last.ckpt"),
+            Path("checkpoints/last.ckpt"),
+        ):
             with self.subTest(stage=stage):
-                checkpoint = torch.load(directory / stage, map_location="cpu", weights_only=True)
-                torch.testing.assert_close(checkpoint["state_dict"]["normalization_scale"], scale)
+                checkpoint = torch.load(
+                    directory / stage, map_location="cpu", weights_only=True
+                )
+                torch.testing.assert_close(
+                    checkpoint["state_dict"]["normalization_scale"], scale
+                )
 
     def test_revisions_cannot_change_on_resume(self):
         """This test aims to verify that resume does not silently change recorded revisions.
@@ -810,9 +859,10 @@ class RunnerTests(unittest.TestCase):
             "--operatorbench-revision",
             "def",
         ]
-        with patch.object(sys, "argv", arguments), patch.object(
-            runner_module, "run_comparison"
-        ) as run:
+        with (
+            patch.object(sys, "argv", arguments),
+            patch.object(runner_module, "run_comparison") as run,
+        ):
             runner_module.main()
         run.assert_called_once_with(
             str(self.path),
@@ -875,15 +925,9 @@ class RunnerTests(unittest.TestCase):
         Why: Every stage must use the same saved data membership.
         """
         preparation = self.root / "diffusion"
-        (preparation / "data").mkdir(parents=True)
-        for name in (
-            "preparation.json",
-            "split.csv",
-            "folds.csv",
-            "data/manifest.json",
-        ):
-            (preparation / name).write_text(name)
-        directory = create_run(_settings(self.path, 0), architecture={"model": "fno"})
+        settings = _settings(self.path, 0)
+        case = runner_module._load_case(settings)
+        directory = create_run(settings, architecture={"model": "fno"}, data_snapshot=case.snapshot)
         (preparation / "split.csv").write_text("changed")
         with patch.object(runner_module, "_load_case") as load:
             with self.assertRaisesRegex(ValueError, "split.csv"):
@@ -993,9 +1037,10 @@ class RunnerTests(unittest.TestCase):
         Why: A job must not begin preparation when its GPU allocation is too small.
         """
         execution = {"accelerator": "gpu", "devices": 8}
-        with patch(
-            "operatorbench.runner.torch.cuda.is_available", return_value=True
-        ), patch("operatorbench.runner.torch.cuda.device_count", return_value=2):
+        with (
+            patch("operatorbench.runner.torch.cuda.is_available", return_value=True),
+            patch("operatorbench.runner.torch.cuda.device_count", return_value=2),
+        ):
             with self.assertRaisesRegex(ValueError, "8 GPUs.*2 are visible"):
                 _check_devices(execution)
 

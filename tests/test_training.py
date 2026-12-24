@@ -18,7 +18,12 @@ from operatorbench.data import CaseData, RoleData
 from operatorbench.batches import make_loaders
 from operatorbench.losses import rollout, rollout_loss
 from operatorbench.models import FNO2d, LSNO, SNO
-from operatorbench.training import RolloutTraining, TrajectoryData, _check_gradients, make_trainer
+from operatorbench.training import (
+    RolloutTraining,
+    TrajectoryData,
+    _check_gradients,
+    make_trainer,
+)
 
 
 def make_case():
@@ -194,6 +199,7 @@ class TrainingTests(unittest.TestCase):
         Expect: Training reports the bad weight gradient and leaves its weight unchanged.
         Why: Finite predictions and loss do not guarantee a safe optimizer update.
         """
+
         class BadBackward(torch.autograd.Function):
             @staticmethod
             def forward(ctx, value):
@@ -212,7 +218,10 @@ class TrainingTests(unittest.TestCase):
         module = RolloutTraining(model, loss="mse", checkpoint_steps=False)
         with self.assertRaisesRegex(ValueError, "gradient norm is nonfinite"):
             trainer(limit_train_batches=1, limit_val_batches=0).fit(
-                module, datamodule=TrajectoryData(make_case(), batch_size=2, workers=0, seed=17)
+                module,
+                datamodule=TrajectoryData(
+                    make_case(), batch_size=2, workers=0, seed=17
+                ),
             )
         torch.testing.assert_close(model.weight, initial)
 
@@ -247,10 +256,15 @@ class TrainingTests(unittest.TestCase):
                 return BadRankBackward.apply(super().forward(inputs))
 
         module = RolloutTraining(BadRankModel(), loss="mse", checkpoint_steps=False)
-        run = trainer(devices=2, strategy="ddp_fork", limit_train_batches=1, limit_val_batches=0)
+        run = trainer(
+            devices=2, strategy="ddp_fork", limit_train_batches=1, limit_val_batches=0
+        )
         with self.assertRaisesRegex(Exception, "gradient norm is nonfinite"):
             run.fit(
-                module, datamodule=TrajectoryData(make_case(), batch_size=1, workers=0, seed=17)
+                module,
+                datamodule=TrajectoryData(
+                    make_case(), batch_size=1, workers=0, seed=17
+                ),
             )
 
     def test_training_logs_each_loss_component_per_step(self):
@@ -322,9 +336,10 @@ class TrainingTests(unittest.TestCase):
             ),
         )
         for model in models:
-            with self.subTest(
-                model=type(model).__name__
-            ), tempfile.TemporaryDirectory() as directory:
+            with (
+                self.subTest(model=type(model).__name__),
+                tempfile.TemporaryDirectory() as directory,
+            ):
                 fresh = deepcopy(model)
                 module = RolloutTraining(model, loss="mse", checkpoint_steps=False)
                 run = make_trainer(

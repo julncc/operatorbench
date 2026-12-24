@@ -1,5 +1,6 @@
 """Check the model and fold comparison configuration."""
 
+from copy import deepcopy
 import json
 from pathlib import Path
 import tempfile
@@ -16,13 +17,16 @@ class ComparisonConfigTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.path = Path(self.temporary.name) / "experiment.json"
         self.config = json.loads(EXAMPLE.read_text())
-        case = next(case for case in self.config["data"]["cases"] if case["name"] == "diffusion_isotropic")
+        case = next(
+            case
+            for case in self.config["data"]["cases"]
+            if case["name"] == "diffusion_isotropic"
+        )
         case["name"] = "diffusion"
-        case["path"] = "../runs/diffusion-data"
+        case["artifact_path"] = "../runs/diffusion-data"
         self.config["data"]["cases"] = [case]
-        del self.config["data"]["root"]
-        self.config["data"]["split"]["n_splits"] = 10
-        self.config["data"]["folds"] = [0]
+        self.config["data"]["cases"][0]["split"]["n_splits"] = 10
+        self.config["data"]["cases"][0]["folds"] = [0]
         self.config["models"] = {"lsno": {}, "sno": {}, "fno": {}}
         self.config["run"]["case"] = "diffusion"
 
@@ -36,11 +40,11 @@ class ComparisonConfigTests(unittest.TestCase):
         Test ID: CC28
         Given: Valid cases and run settings with no case field.
         When: Load the comparison settings.
-        Expect: The resolved run has no selected case.
-        Why: The runner can compare every configured problem without a default problem.
+        Expect: The resolved run selects the first declared case, diffusion.
+        Why: Worker settings must identify the case even when the input uses the default.
         """
         del self.config["run"]["case"]
-        self.assertIsNone(self.load()["experiment"]["run"]["case"])
+        self.assertEqual(self.load()["experiment"]["run"]["case"], "diffusion")
 
     def test_configured_model_order(self):
         """This test aims to verify that comparison keeps the configured model order.
@@ -57,13 +61,13 @@ class ComparisonConfigTests(unittest.TestCase):
         """This test aims to verify that the comparison uses the selected fold.
 
         Test ID: CC02
-        Given: An experiment selecting fold three in data.folds.
+        Given: An experiment selecting fold three in its case.folds.
         When: Load the comparison configuration.
         Expect: The selected comparison folds contain only fold three.
         Why: The comparison must use the experiment's explicit split.
         """
-        self.config["data"]["folds"] = [3]
-        self.assertEqual(self.load()["comparison"]["folds"], [3])
+        self.config["data"]["cases"][0]["folds"] = [3]
+        self.assertEqual(self.load()["experiment"]["data"]["cases"][0]["folds"], [3])
 
     def test_configured_trajectory_count_is_five(self):
         """This test aims to verify that the image count is five trajectories per role.
@@ -97,8 +101,8 @@ class ComparisonConfigTests(unittest.TestCase):
         Expect: The selected folds are seven and two in that order.
         Why: The comparison must use the saved memberships selected by the user.
         """
-        self.config["data"]["folds"] = [7, 2]
-        self.assertEqual(self.load()["comparison"]["folds"], [7, 2])
+        self.config["data"]["cases"][0]["folds"] = [7, 2]
+        self.assertEqual(self.load()["experiment"]["data"]["cases"][0]["folds"], [7, 2])
 
     def test_user_can_choose_trajectory_count(self):
         """This test aims to verify that the image trajectory count is configurable.
@@ -233,7 +237,9 @@ class ComparisonConfigTests(unittest.TestCase):
         Why: Duplicate names would collide in comparison results and run directories.
         """
         content = json.dumps(self.config)
-        content = content.replace(json.dumps(self.config["models"]), '{"fno": {}, "fno": {}}', 1)
+        content = content.replace(
+            json.dumps(self.config["models"]), '{"fno": {}, "fno": {}}', 1
+        )
         self.path.write_text(content)
         with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
             load_comparison(self.path)
@@ -260,7 +266,7 @@ class ComparisonConfigTests(unittest.TestCase):
         Expect: A ValueError identifies duplicate folds.
         Why: Each fold should produce one distinct set of model runs.
         """
-        self.config["data"]["folds"] = [1, 1]
+        self.config["data"]["cases"][0]["folds"] = [1, 1]
         with self.assertRaisesRegex(ValueError, "folds.*duplicates"):
             self.load()
 
@@ -273,7 +279,7 @@ class ComparisonConfigTests(unittest.TestCase):
         Expect: A ValueError identifies the out-of-range fold.
         Why: The runner must not use an undefined test membership.
         """
-        self.config["data"]["folds"] = [10]
+        self.config["data"]["cases"][0]["folds"] = [10]
         with self.assertRaisesRegex(ValueError, "fold.*exceeds"):
             self.load()
 
@@ -316,7 +322,7 @@ class ComparisonConfigTests(unittest.TestCase):
         Expect: A ValueError identifies the out-of-range fold.
         Why: The number of saved holdout repeats determines the available roles.
         """
-        self.config["data"]["split"] = {
+        self.config["data"]["cases"][0]["split"] = {
             "policy": "repeated_holdout",
             "n_repeats": 2,
             "n_val_groups": 2,
@@ -324,7 +330,7 @@ class ComparisonConfigTests(unittest.TestCase):
             "test_policy": "fixed",
             "seed": 43,
         }
-        self.config["data"]["folds"] = [2]
+        self.config["data"]["cases"][0]["folds"] = [2]
         with self.assertRaisesRegex(ValueError, "fold.*exceeds"):
             self.load()
 
@@ -334,11 +340,11 @@ class ComparisonConfigTests(unittest.TestCase):
         Test ID: CC18
         Given: A fold list containing true.
         When: Load the comparison configuration.
-        Expect: A TypeError identifies data.folds.
+        Expect: A TypeError identifies the case folds.
         Why: A boolean must not silently select a numbered fold.
         """
-        self.config["data"]["folds"] = [True]
-        with self.assertRaisesRegex(TypeError, "data.folds"):
+        self.config["data"]["cases"][0]["folds"] = [True]
+        with self.assertRaisesRegex(TypeError, "folds"):
             self.load()
 
     def test_empty_models_are_rejected(self):
@@ -360,125 +366,178 @@ class ComparisonConfigTests(unittest.TestCase):
         Test ID: CC20
         Given: An empty fold list.
         When: Load the comparison configuration.
-        Expect: A ValueError identifies data.folds.
+        Expect: A ValueError identifies the case folds.
         Why: A comparison needs a saved train, validation and test split.
         """
-        self.config["data"]["folds"] = []
-        with self.assertRaisesRegex(ValueError, "data.folds"):
+        self.config["data"]["cases"][0]["folds"] = []
+        with self.assertRaisesRegex(ValueError, "folds"):
             self.load()
 
-    def test_root_derives_case_path_from_case_name(self):
-        """This test aims to verify that a shared root defines each preparation directory.
+    def test_artifact_path_resolves_relative_to_config(self):
+        """This test aims to verify that a case artifact path is resolved from the JSON directory.
 
         Test ID: CC21
-        Given: A data root named results and a case named diffusion without a path.
+        Given: A case with artifact_path results/diffusion.
         When: Load the comparison configuration.
-        Expect: The preparation path resolves to results/diffusion beside the JSON file.
-        Why: Users should specify one root instead of repeating a path for every case.
+        Expect: Its artifact path is the absolute results/diffusion path beside the JSON file.
+        Why: Launching from another directory must not change experiment storage.
         """
-        self.config["data"]["root"] = "results"
-        del self.config["data"]["cases"][0]["path"]
+        self.config["data"]["cases"][0]["artifact_path"] = "results/diffusion"
         case = self.load()["experiment"]["data"]["cases"][0]
-        self.assertEqual(Path(case["path"]), self.path.parent / "results" / "diffusion")
+        self.assertEqual(Path(case["artifact_path"]), self.path.parent / "results" / "diffusion")
 
-    def test_root_cannot_be_combined_with_case_path(self):
-        """This test aims to verify that shared and individual paths cannot conflict.
+    def test_removed_shared_root_is_rejected(self):
+        """This test aims to verify that removed data.root shorthand is rejected.
 
         Test ID: CC22
-        Given: A data root and an explicit path on a case.
+        Given: Canonical per-case paths plus a data.root value.
         When: Load the comparison configuration.
-        Expect: A ValueError identifies the conflicting path settings.
-        Why: The preparation location must have one clear source.
+        Expect: A ValueError identifies the unknown root setting.
+        Why: Paths must have one explicit per-case declaration.
         """
         self.config["data"]["root"] = "results"
-        with self.assertRaisesRegex(ValueError, "case.path.*data.root"):
+        with self.assertRaisesRegex(ValueError, "unknown keys.*root"):
             self.load()
 
-    def test_root_rejects_case_names_that_escape_the_root(self):
-        """This test aims to verify that case names cannot escape a shared root.
+    def test_missing_artifact_path_is_rejected(self):
+        """This test aims to verify that each case explicitly declares its artifact directory.
 
         Test ID: CC23
-        Given: A root named results and a case named ../escape.
+        Given: A case missing artifact_path.
         When: Load the comparison configuration.
-        Expect: A ValueError identifies case.name.
-        Why: A case must not write its data outside the requested root.
+        Expect: A ValueError identifies the missing artifact_path.
+        Why: A case name does not imply an output directory.
         """
-        self.config["data"]["root"] = "results"
-        case = self.config["data"]["cases"][0]
-        del case["path"]
-        case["name"] = "../escape"
-        self.config["run"]["case"] = "../escape"
-        with self.assertRaisesRegex(ValueError, "case.name"):
+        del self.config["data"]["cases"][0]["artifact_path"]
+        with self.assertRaisesRegex(ValueError, "artifact_path"):
             self.load()
 
-    def test_resolved_root_settings_can_be_loaded_as_a_single_run(self):
-        """This test aims to verify that resolved case paths remain usable by model workers.
+    def test_resolved_settings_can_be_loaded_as_a_single_run(self):
+        """This test aims to verify that resolved campaign cases remain usable by model workers.
 
         Test ID: CC24
-        Given: An experiment whose case path is derived from a shared root.
-        When: Save the resolved experiment and load it as a single model run.
-        Expect: The saved and reloaded preparation paths are equal.
-        Why: Training workers must use the same directory as the comparison coordinator.
+        Given: A campaign with an explicit artifact directory.
+        When: Add a resolved model, save the experiment and load it as a single run.
+        Expect: The reloaded case declarations equal the original resolved declarations.
+        Why: Workers must use the coordinator's sources, paths, tasks and selected folds.
         """
-        self.config["data"]["root"] = "results"
-        del self.config["data"]["cases"][0]["path"]
         resolved = self.load()["experiment"]
         resolved["model"] = {
-            "model": "lsno", "parameters": {"history": 10, "channels_per_frame": 1, "grid_size": 128}
+            "model": "lsno",
+            "parameters": {"history": 10, "channels_per_frame": 1, "grid_size": 128},
         }
         self.path.write_text(json.dumps(resolved))
         reloaded = load_experiment(self.path)
-        self.assertEqual(reloaded["data"]["cases"][0]["path"],
-                         resolved["data"]["cases"][0]["path"])
+        self.assertEqual(reloaded["data"], resolved["data"])
 
-    def test_loading_shared_root_does_not_create_directories(self):
-        """This test aims to verify that resolving the shared root does not create it.
+    def test_loading_does_not_create_artifact_directories(self):
+        """This test aims to verify that resolving an artifact path creates no directories.
 
         Test ID: CC25
-        Given: A shared root whose directory does not exist.
+        Given: A case whose artifact directory does not exist.
         When: Load the comparison configuration.
         Expect: The directory is still absent.
         Why: Inspecting settings should not start preparing an experiment.
         """
-        self.config["data"]["root"] = "results"
-        del self.config["data"]["cases"][0]["path"]
+        self.config["data"]["cases"][0]["artifact_path"] = "results/diffusion"
         self.load()
         self.assertFalse((self.path.parent / "results").exists())
 
-    def test_root_rejects_a_case_symlink_leading_outside_it(self):
-        """This test aims to verify that a case directory cannot resolve outside the shared root.
+    def test_artifact_path_aliases_are_rejected(self):
+        """This test aims to verify that symlink aliases cannot give two cases the same outputs.
 
         Test ID: CC26
-        Given: A case directory symlink that points outside the configured root.
+        Given: Two case paths resolving to the same directory through a symlink.
         When: Load the comparison configuration.
-        Expect: A ValueError identifies the case as outside data.root.
-        Why: A shared root must contain the actual preparation directories.
+        Expect: A ValueError identifies non-distinct artifact paths.
+        Why: Separate cases must not overwrite each other's saved membership or runs.
         """
-        root = self.path.parent / "results"
-        outside = self.path.parent / "outside"
-        root.mkdir()
-        outside.mkdir()
-        (root / "diffusion").symlink_to(outside, target_is_directory=True)
-        self.config["data"]["root"] = str(root)
-        del self.config["data"]["cases"][0]["path"]
-        with self.assertRaisesRegex(ValueError, "inside data.root"):
+        destination = self.path.parent / "destination"
+        destination.mkdir()
+        alias = self.path.parent / "alias"
+        alias.symlink_to(destination, target_is_directory=True)
+        case = self.config["data"]["cases"][0]
+        case["artifact_path"] = str(destination)
+        other = deepcopy(case)
+        other.update(name="other", artifact_path=str(alias))
+        self.config["data"]["cases"].append(other)
+        with self.assertRaisesRegex(ValueError, "artifact paths must be distinct"):
             self.load()
 
-    def test_shared_root_must_be_a_nonblank_string(self):
-        """This test aims to verify that the shared root names a directory explicitly.
+    def test_artifact_path_must_be_nonblank(self):
+        """This test aims to verify that artifact_path names a directory explicitly.
 
         Test ID: CC27
-        Given: Empty, whitespace, null and numeric root values.
+        Given: Empty and whitespace artifact paths.
         When: Load each comparison configuration.
-        Expect: A ValueError identifies data.root for each value.
-        Why: An invalid root must not silently select the working directory.
+        Expect: A ValueError identifies artifact_path for each value.
+        Why: A blank path must not silently select the configuration directory.
         """
-        del self.config["data"]["cases"][0]["path"]
-        for value in ("", " ", None, 5):
-            with self.subTest(root=value):
-                self.config["data"]["root"] = value
-                with self.assertRaisesRegex(ValueError, "data.root"):
+        for value in ("", " "):
+            with self.subTest(artifact_path=value):
+                self.config["data"]["cases"][0]["artifact_path"] = value
+                with self.assertRaisesRegex(ValueError, "artifact_path"):
                     self.load()
+
+    def test_each_case_retains_its_own_fold_selection(self):
+        """This test aims to verify that comparison membership selections remain per case.
+
+        Test ID: CC33
+        Given: Two generated cases selecting folds [7, 2] and [4, 1] respectively.
+        When: Load the campaign configuration.
+        Expect: Both ordered selections remain intact and comparison has no global folds.
+        Why: Different scientific cases may require different saved assignments.
+        """
+        first = self.config["data"]["cases"][0]
+        first["folds"] = [7, 2]
+        second = deepcopy(first)
+        second.update(name="second", artifact_path="runs/second", folds=[4, 1])
+        self.config["data"]["cases"].append(second)
+        plan = self.load()
+        self.assertEqual([case["folds"] for case in plan["experiment"]["data"]["cases"]],
+                         [[7, 2], [4, 1]])
+        self.assertNotIn("folds", plan["comparison"])
+
+    def test_mixed_generated_and_official_cases_keep_distinct_membership_policies(self):
+        """This test aims to verify that generated and official assignments coexist in one campaign.
+
+        Test ID: CC34
+        Given: A generated case with folds [3, 1] and a Well case with official fold zero.
+        When: Load with pretraining disabled and select the Well case by index.
+        Expect: The run selects Well fold zero while both cases retain their own policies.
+        Why: Adding a benchmark must not resample its official membership or remove generated experiments.
+        """
+        self.config["data"]["cases"][0]["folds"] = [3, 1]
+        self.config["data"]["cases"].append({
+            "name": "well", "artifact_path": "runs/well",
+            "source": {
+                "kind": "external", "provider": "the_well", "source_id": "well",
+                "dataset_id": "release-a", "dataset_name": "helmholtz_staircase",
+                "data_path": "raw/well",
+            },
+            "split": {"policy": "official"}, "folds": [0],
+            "task": {"fields": ["pressure"], "history": 2, "frames": 4},
+        })
+        self.config["pretraining"]["enabled"] = False
+        self.path.write_text(json.dumps(self.config))
+        plan = load_comparison(self.path, case_index=1)
+        experiment = plan["experiment"]
+        self.assertEqual((experiment["run"]["case"], experiment["run"]["fold"]), ("well", 0))
+        self.assertEqual([case["split"]["policy"] for case in experiment["data"]["cases"]],
+                         ["group_kfold", "official"])
+
+    def test_global_fold_selection_is_rejected(self):
+        """This test aims to verify that campaigns reject removed global fold settings.
+
+        Test ID: CC35
+        Given: Canonical per-case memberships plus data.folds.
+        When: Load the campaign configuration.
+        Expect: A ValueError identifies the unknown global folds setting.
+        Why: Fold intent must have one authoritative per-case declaration.
+        """
+        self.config["data"]["folds"] = [0]
+        with self.assertRaisesRegex(ValueError, "unknown keys.*folds"):
+            self.load()
 
 
 if __name__ == "__main__":

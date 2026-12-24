@@ -233,8 +233,9 @@ class ShearletConvolutionTests(unittest.TestCase):
         Why: A channel dimension must contain at least one channel.
         """
         for value in (0, -1):
-            with self.subTest(channels=value), self.assertRaisesRegex(
-                ValueError, "channels"
+            with (
+                self.subTest(channels=value),
+                self.assertRaisesRegex(ValueError, "channels"),
             ):
                 ShearletConv2d(value, 8)
 
@@ -248,8 +249,9 @@ class ShearletConvolutionTests(unittest.TestCase):
         Why: A channel dimension must be an explicit integer.
         """
         for value in (True, 1.5):
-            with self.subTest(channels=value), self.assertRaisesRegex(
-                TypeError, "channels"
+            with (
+                self.subTest(channels=value),
+                self.assertRaisesRegex(TypeError, "channels"),
             ):
                 ShearletConv2d(value, 8)
 

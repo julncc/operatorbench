@@ -20,6 +20,8 @@ from datum.preparation import load_prepared, prepare_generated
 from datum.records import Field
 from datum.sources.generated import generate
 from operatorbench.data import load_case
+from operatorbench.data_config import parse_case_config
+from operatorbench.case_data import load_source_case
 
 
 def request():
@@ -242,8 +244,9 @@ class DataTests(unittest.TestCase):
         for workers in (0, -1, True, 1.5):
             self.config["workers"] = workers
             self.write_config()
-            with self.subTest(workers=workers), self.assertRaisesRegex(
-                (TypeError, ValueError), "workers"
+            with (
+                self.subTest(workers=workers),
+                self.assertRaisesRegex((TypeError, ValueError), "workers"),
             ):
                 load_case(self.config_path, "diffusion")
 
@@ -498,15 +501,14 @@ class DataTests(unittest.TestCase):
         Expect: Each role contains 50 frames and the history length is 10.
         Why: The configuration should work without a large simulation or repository data.
         """
-        example = Path(__file__).resolve().parents[1] / "examples" / "experiment.json"
-        experiment = json.loads(example.read_text(encoding="utf-8"))
-        experiment["data"]["workers"] = 1
-        experiment["data"]["split"]["n_splits"] = 3
-        experiment["data"]["cases"][0]["source"]["n_records"] = 6
-        experiment["data"]["cases"][0]["source"]["parameters"]["N"] = 8
-        experiment["data"]["cases"][0]["path"] = str(self.root / "example-data")
-        self.config_path.write_text(json.dumps(experiment), encoding="utf-8")
-        case = load_case(self.config_path, "diffusion")
+        example = Path(__file__).resolve().parent / "fixtures" / "single_experiment.json"
+        raw = json.loads(example.read_text())["data"]["cases"][0]
+        raw["split"]["n_splits"] = 3
+        raw["source"]["n_records"] = 6
+        raw["source"]["parameters"]["N"] = 8
+        raw["artifact_path"] = str(self.root / "example-data")
+        spec = parse_case_config(raw, base_dir=self.root)
+        case = load_source_case(spec, 0).eager
         self.assertEqual(case.history, 10)
         for role in (case.train, case.val, case.test):
             self.assertEqual(role.trajectories.shape[1], 50)
@@ -555,8 +557,9 @@ class DataTests(unittest.TestCase):
         for history in (0, -1, True, 1.5):
             self.rollout["history"] = history
             self.write_config()
-            with self.subTest(history=history), self.assertRaisesRegex(
-                (TypeError, ValueError), "rollout.history"
+            with (
+                self.subTest(history=history),
+                self.assertRaisesRegex((TypeError, ValueError), "rollout.history"),
             ):
                 load_case(self.config_path, "diffusion")
 
@@ -572,8 +575,9 @@ class DataTests(unittest.TestCase):
         for frames in (0, 1, True, 1.5):
             self.rollout["frames"] = frames
             self.write_config()
-            with self.subTest(frames=frames), self.assertRaisesRegex(
-                (TypeError, ValueError), "rollout.frames"
+            with (
+                self.subTest(frames=frames),
+                self.assertRaisesRegex((TypeError, ValueError), "rollout.frames"),
             ):
                 load_case(self.config_path, "diffusion")
 

@@ -2,6 +2,2681 @@
 
 Each test checks one behavior; see the test file for its executable assertions.
 
+
+## test_static_data.py
+
+### StaticConfigTests.test_default_has_no_static_fields
+
+This test aims to verify that ForecastConfig defaults to no conditioning.
+
+- **Test ID:** STD01
+- **Given:** Only state, history and frames are declared.
+- **When:** Construct ForecastConfig.
+- **Expect:** static_fields is empty.
+- **Why:** Existing generated configurations retain their model inputs.
+
+### StaticConfigTests.test_static_field_order_is_owned
+
+This test aims to verify that ForecastConfig copies ordered static selections.
+
+- **Test ID:** STD02
+- **Given:** A caller list selects mask then coefficient.
+- **When:** Construct a task and mutate the list.
+- **Expect:** The original ordered tuple remains.
+- **Why:** Caller mutation cannot change conditioning channel identities.
+
+### StaticConfigTests.test_static_selection_requires_an_ordered_sequence
+
+This test aims to verify that ForecastConfig requires ordered static selections.
+
+- **Test ID:** STD03
+- **Given:** Scalar, unordered or absent static selections.
+- **When:** Construct each task.
+- **Expect:** TypeError rejects the declaration.
+- **Why:** Channel meaning requires an explicit unambiguous selection.
+
+### StaticConfigTests.test_static_and_forecast_fields_are_disjoint
+
+This test aims to verify that ForecastConfig rejects overlapping static targets.
+
+- **Test ID:** STD04
+- **Given:** State is both forecast and static.
+- **When:** Construct a task.
+- **Expect:** ValueError reports overlap.
+- **Why:** A field cannot both evolve and remain fixed during rollout.
+
+### StaticConfigTests.test_parser_keeps_static_fields_for_generated_sources
+
+This test aims to verify that parse_case_config accepts explicit static fields.
+
+- **Test ID:** STD05
+- **Given:** A generated source selects a mask as static conditioning.
+- **When:** Parse its case declaration.
+- **Expect:** The task retains mask separately from state.
+- **Why:** Conditioning is a shared record contract independent of source provider.
+
+### StaticAdapterTests.test_scalar_static_axes_are_packed_by_name
+
+This test aims to verify that adapt_record packs static axes by physical names.
+
+- **Test ID:** STD06
+- **Given:** A mask is stored in y,x order on a rectangular grid.
+- **When:** Adapt it as conditioning.
+- **Expect:** The x,y,channel array equals [[0,1,2],[3,4,5]].
+- **Why:** Native storage order must not rotate conditioning geometry.
+
+### StaticAdapterTests.test_static_field_and_component_order_are_explicit
+
+This test aims to verify that adapt_record preserves static component ordering.
+
+- **Test ID:** STD07
+- **Given:** Vector coefficients declare z,x before a scalar mask.
+- **When:** Select coefficient then mask.
+- **Expect:** Values and units follow z,x,mask without alphabetization.
+- **Why:** The model input must match declared scientific channel meaning.
+
+### StaticAdapterTests.test_static_storage_is_owned_without_temporal_repetition
+
+This test aims to verify that adapt_record owns one copy of static spatial fields.
+
+- **Test ID:** STD08
+- **Given:** A source mask and two independently adapted trajectories.
+- **When:** Modify one returned static array.
+- **Expect:** The source and other adaptation remain unchanged with float32 C storage.
+- **Why:** Geometry should occupy one spatial array and preserve record ownership.
+
+### StaticAdapterTests.test_static_conditioning_does_not_change_forecast_values
+
+This test aims to verify that adapt_record keeps static channels outside targets.
+
+- **Test ID:** STD09
+- **Given:** The same dynamic state adapted with and without a mask.
+- **When:** Compare dynamic arrays and selected targets.
+- **Expect:** Values, context, targets and forecast channels agree exactly.
+- **Why:** Geometry must never become a predicted output.
+
+### StaticAdapterTests.test_static_metadata_is_retained
+
+This test aims to verify that adapt_record preserves selected static metadata.
+
+- **Test ID:** STD10
+- **Given:** Mask metadata declares fixed geometry.
+- **When:** Select the mask as conditioning.
+- **Expect:** Its immutable metadata remains available.
+- **Why:** Packing must retain source declarations without interpreting boundaries.
+
+### StaticAdapterTests.test_missing_static_field_reports_record_and_name
+
+This test aims to verify that adapt_record reports absent conditioning fields.
+
+- **Test ID:** STD11
+- **Given:** A task requests missing coefficient.
+- **When:** Adapt record-0.
+- **Expect:** ValueError names record-0 and coefficient.
+- **Why:** Missing geometry must not be silently omitted.
+
+### StaticAdapterTests.test_static_field_cannot_evolve
+
+This test aims to verify that adapt_record rejects evolving conditioning fields.
+
+- **Test ID:** STD12
+- **Given:** A field declared static uses the state trajectory.
+- **When:** Adapt it as coefficient.
+- **Expect:** ValueError identifies its evolution axis.
+- **Why:** Future observations cannot leak into fixed model inputs.
+
+### StaticAdapterTests.test_static_fields_require_complete_spatial_axes
+
+This test aims to verify that adapt_record rejects incomplete static geometry.
+
+- **Test ID:** STD13
+- **Given:** A static field varies only in x.
+- **When:** Request it as the mask.
+- **Expect:** ValueError requires exactly x and y.
+- **Why:** Undeclared broadcasting would invent a spatial interpretation.
+
+### StaticAdapterTests.test_static_coordinates_must_match_dynamic_grid
+
+This test aims to verify that adapt_record compares static spatial coordinates.
+
+- **Test ID:** STD14
+- **Given:** The mask x coordinates differ from the forecast grid.
+- **When:** Adapt it as conditioning.
+- **Expect:** ValueError names the mismatched x coordinates.
+- **Why:** Matching shapes alone cannot align physical geometry.
+
+### StaticAdapterTests.test_static_coordinate_units_must_match_dynamic_grid
+
+This test aims to verify that adapt_record compares static coordinate units.
+
+- **Test ID:** STD15
+- **Given:** The mask declares centimeters while state declares meters.
+- **When:** Adapt it as conditioning.
+- **Expect:** ValueError names coordinate units.
+- **Why:** Equal coordinate numbers with different units are not the same grid.
+
+### StaticAdapterTests.test_static_float32_overflow_is_rejected
+
+This test aims to verify that adapt_record rejects static float32 overflow.
+
+- **Test ID:** STD16
+- **Given:** A finite float64 mask contains 1e100.
+- **When:** Pack it into model float32 inputs.
+- **Expect:** ValueError identifies mask and float32 finiteness.
+- **Why:** Source precision conversion must not introduce infinite model inputs.
+
+### StaticBatchTests.test_layout_owns_static_channel_descriptions
+
+This test aims to verify that TrajectoryLayout copies static channel metadata.
+
+- **Test ID:** STD17
+- **Given:** A caller-owned list describes a scalar mask.
+- **When:** Construct the layout and clear that list.
+- **Expect:** The layout still describes mask and dynamic shape is unchanged.
+- **Why:** Replay metadata must not depend on later caller mutation.
+
+### StaticBatchTests.test_layout_rejects_static_forecast_field_overlap
+
+This test aims to verify that TrajectoryLayout rejects overlapping field roles.
+
+- **Test ID:** STD18
+- **Given:** State appears in dynamic and static channel declarations.
+- **When:** Construct the layout.
+- **Expect:** ValueError reports overlap.
+- **Why:** Shape metadata must preserve distinct fixed and predicted fields.
+
+### StaticBatchTests.test_lazy_batch_carries_one_static_array_per_sample
+
+This test aims to verify that lazy batches append static inputs separately.
+
+- **Test ID:** STD19
+- **Given:** Three role-separated records with one static mask.
+- **When:** Read a validation batch.
+- **Expect:** Dynamic shapes are unchanged and static has shape 1,2,3,1.
+- **Why:** The model needs geometry once per sample without target duplication.
+
+### StaticBatchTests.test_unconditioned_lazy_batches_keep_pairs
+
+This test aims to verify that lazy batches preserve pairs without static fields.
+
+- **Test ID:** STD20
+- **Given:** A task selects only dynamic state.
+- **When:** Read its validation loader.
+- **Expect:** The batch contains context and targets only.
+- **Why:** Existing generated and external training contracts remain usable.
+
+### StaticBatchTests.test_static_layout_order_is_checked_before_io
+
+This test aims to verify that lazy loaders validate declared static selections.
+
+- **Test ID:** STD21
+- **Given:** The task requests mask but the layout describes coefficient.
+- **When:** Construct loaders.
+- **Expect:** ValueError occurs before the reader is called.
+- **Why:** Invalid channel declarations should fail before expensive source reads.
+
+### StaticBatchTests.test_later_static_channel_units_must_match_layout
+
+This test aims to verify that lazy batches validate each static channel identity.
+
+- **Test ID:** STD22
+- **Given:** Validation declares mask unit 1 while training leaves it unknown.
+- **When:** Read validation.
+- **Expect:** ValueError names static channels.
+- **Why:** A later record cannot change input units silently.
+
+### StaticBatchTests.test_layout_extraction_does_not_scan_values
+
+This test aims to verify that TrajectoryLayout reads only static metadata.
+
+- **Test ID:** STD23
+- **Given:** An already validated adapted trajectory and disabled NumPy isfinite.
+- **When:** Extract its layout.
+- **Expect:** Static channels are retained without any numeric scan.
+- **Why:** Batch schema checks must not repeat expensive per-value validation.
+
+### StaticBatchTests.test_eager_batches_carry_static_inputs
+
+This test aims to verify that eager batching supplies fixed spatial inputs.
+
+- **Test ID:** STD24
+- **Given:** An eager case contains one mask per record.
+- **When:** Read a validation batch.
+- **Expect:** Its third tensor exactly equals the saved mask.
+- **Why:** Generated and external records share the conditioning contract.
+
+### StaticBatchTests.test_eager_static_grid_matches_trajectories
+
+This test aims to verify that eager loaders reject mismatched static grids.
+
+- **Test ID:** STD25
+- **Given:** Validation static fields have swapped spatial dimensions.
+- **When:** Construct loaders.
+- **Expect:** ValueError reports the static grid mismatch.
+- **Why:** Conditioning tensors must match their trajectory pixels.
+
+### StaticBatchTests.test_eager_static_channel_counts_match_between_roles
+
+This test aims to verify that eager loaders require conditioning in every role.
+
+- **Test ID:** STD26
+- **Given:** Training has a mask but validation has no conditioning.
+- **When:** Construct loaders.
+- **Expect:** ValueError reports differing static channel counts.
+- **Why:** One model input schema must apply during training and evaluation.
+
+### StaticBatchTests.test_generated_source_case_preserves_static_role_arrays
+
+This test aims to verify that load_source_case retains generated static fields.
+
+- **Test ID:** STD27
+- **Given:** A prepared diffusion collection is enriched with record-specific masks.
+- **When:** Load its saved fold with mask conditioning through the shared adapter.
+- **Expect:** Every role preserves the exact mask and trajectory access shares tensor storage.
+- **Why:** Generated experiments need the same fixed-input contract as external data.
+
+### AdditionalStaticDeclarationTests.test_static_selection_requires_distinct_names
+
+This test aims to verify that ForecastConfig rejects duplicate static names.
+
+- **Test ID:** STD28
+- **Given:** Mask is selected twice.
+- **When:** Construct ForecastConfig.
+- **Expect:** ValueError reports unique names.
+- **Why:** Duplicate inputs must not silently alter the model channel count.
+
+### AdditionalStaticDeclarationTests.test_static_selection_requires_nonblank_names
+
+This test aims to verify that ForecastConfig rejects blank static names.
+
+- **Test ID:** STD29
+- **Given:** A static selection contains whitespace.
+- **When:** Construct ForecastConfig.
+- **Expect:** ValueError reports a blank name.
+- **Why:** Input channels need meaningful scientific identifiers.
+
+### AdditionalStaticDeclarationTests.test_well_parser_preserves_explicit_nonfinite_policy
+
+This test aims to verify that parse_case_config preserves Well numeric policy.
+
+- **Test ID:** STD30
+- **Given:** A Helmholtz source explicitly declares nan_to_num and mask conditioning.
+- **When:** Parse the source case.
+- **Expect:** Both declarations are retained.
+- **Why:** Source cleaning must be explicit and replayable alongside model inputs.
+
+## test_static_rollout.py
+
+### StaticRolloutTests.test_static_channels_follow_flattened_dynamic_history
+
+This test aims to verify that rollout appends static channels once per step.
+
+- **Test ID:** SR01
+- **Given:** Two two-channel histories [1, 10], [2, 20] and static value 3.
+- **When:** Predict two frames by adding the static value to both latest channels.
+- **Expect:** Inputs are [1,10,2,20,3], then [2,20,5,23,3]; outputs have two channels.
+- **Why:** Geometry conditions every step without becoming history or a prediction.
+
+### StaticRolloutTests.test_rollout_preserves_caller_static_values
+
+This test aims to verify that rollout does not modify caller conditioning.
+
+- **Test ID:** SR02
+- **Given:** Spatial static values [-2, 5] and two dynamic history frames.
+- **When:** Forecast three steps with a conditioned model.
+- **Expect:** The caller's static tensor retains exactly [-2, 5].
+- **Why:** Reusing geometry across rollouts must not mutate source data.
+
+### StaticRolloutTests.test_static_rollout_gradients_match_recurrence_with_checkpointing
+
+This test aims to verify that rollout differentiates fixed conditioning across steps.
+
+- **Test ID:** SR03
+- **Given:** y_next = 2*y + 5, latest y=3, and two forecast steps.
+- **When:** Differentiate the prediction sum with and without checkpointed steps.
+- **Expect:** Outputs [11,27], weight gradient 20, latest gradient 6, static gradient 4.
+- **Why:** Appending geometry must preserve feedback and recomputation gradients.
+
+### StaticRolloutTests.test_static_fields_must_be_tensors
+
+This test aims to verify that rollout rejects non-tensor static fields.
+
+- **Test ID:** SR04
+- **Given:** A nested Python list supplied as spatial conditioning.
+- **When:** Forecast a frame.
+- **Expect:** TypeError names static_fields and the torch.Tensor requirement.
+- **Why:** Implicit conversion could silently choose a different device or precision.
+
+### StaticRolloutTests.test_static_fields_require_four_nonempty_axes
+
+This test aims to verify that rollout rejects malformed static tensor ranks.
+
+- **Test ID:** SR05
+- **Given:** A three-axis static tensor or a four-axis tensor with no channels.
+- **When:** Forecast a frame.
+- **Expect:** ValueError requires four nonempty axes.
+- **Why:** Static fields have one batch axis, two spatial axes and a channel axis.
+
+### StaticRolloutTests.test_static_fields_match_batch_and_space
+
+This test aims to verify that rollout rejects static batch or spatial mismatch.
+
+- **Test ID:** SR06
+- **Given:** Static fields with a different batch, height or width from context.
+- **When:** Forecast a frame.
+- **Expect:** ValueError names the context batch, height and width requirement.
+- **Why:** Broadcasting must not reuse another sample's geometry.
+
+### StaticRolloutTests.test_static_fields_require_floating_values
+
+This test aims to verify that rollout rejects nonfloating static tensors.
+
+- **Test ID:** SR07
+- **Given:** Integer spatial conditioning and floating-point context.
+- **When:** Forecast a frame.
+- **Expect:** TypeError requires float32 or float64 for static_fields.
+- **Why:** The data adapter owns explicit conversion of native masks to model inputs.
+
+### StaticRolloutTests.test_static_fields_match_context_dtype
+
+This test aims to verify that rollout rejects a static precision mismatch.
+
+- **Test ID:** SR08
+- **Given:** Float64 conditioning and float32 context.
+- **When:** Forecast a frame.
+- **Expect:** ValueError requires the context dtype and device.
+- **Why:** Implicit promotion can conflict with model parameters and alter runtime cost.
+
+### StaticRolloutTests.test_static_fields_match_context_device
+
+This test aims to verify that rollout rejects a static device mismatch.
+
+- **Test ID:** SR09
+- **Given:** CPU context and shape-only static fields on the meta device.
+- **When:** Forecast a frame.
+- **Expect:** ValueError requires the context dtype and device before accessing values.
+- **Why:** A device contract error should not reach concatenation or model execution.
+
+### StaticRolloutTests.test_static_fields_require_finite_values
+
+This test aims to verify that rollout rejects nonfinite static conditioning.
+
+- **Test ID:** SR10
+- **Given:** Static conditioning containing NaN, positive infinity or negative infinity.
+- **When:** Forecast a frame.
+- **Expect:** ValueError identifies nonfinite static_fields before the model runs.
+- **Why:** Data policy must resolve source values before autoregressive evaluation.
+
+### StaticRolloutTests.test_static_mask_does_not_change_full_grid_loss
+
+This test aims to verify that rollout losses include every spatial position.
+
+- **Test ID:** SR11
+- **Given:** Predictions [2,3], targets [1,1] and static mask [0,1].
+- **When:** Forecast using the mask as conditioning and evaluate MSE.
+- **Expect:** The full-grid loss is (1+4)/2 = 2.5.
+- **Why:** Baseline conditioning does not mask residuals or clamp predicted outputs.
+
+### StaticTrainingTests.test_training_normalizes_only_dynamic_fields
+
+This test aims to verify that RolloutTraining scales dynamic fields only.
+
+- **Test ID:** SR12
+- **Given:** Histories [4,6], targets [16,26], saved dynamic scale 2 and static 5.
+- **When:** Train a model adding the static value to the latest normalized prediction.
+- **Expect:** Inputs begin [2,3,5], predictions are [8,13] and MSE is zero.
+- **Why:** Geometry has separate meaning from physical channels and must retain its scale.
+
+### StaticTrainingTests.test_evaluation_preserves_static_fields_and_physical_unit_metric
+
+This test aims to verify that validation and test use unscaled conditioning.
+
+- **Test ID:** SR13
+- **Given:** Histories [4,6], targets [8,13], saved scale 2 and static 5.
+- **When:** Validate or test a model adding static 5 at each normalized forecast step.
+- **Expect:** Predictions in physical units are [16,26], giving relative L2 exactly 1.
+- **Why:** Held-out evaluation must reuse train scales without scaling geometry or refitting.
+
+### StaticTrainingTests.test_training_accepts_static_fields_without_normalization
+
+This test aims to verify that RolloutTraining conditions unnormalized batches.
+
+- **Test ID:** SR14
+- **Given:** Histories [4,6], static 5 and targets [11,16], with scaling disabled.
+- **When:** Train a model adding static 5 at each step.
+- **Expect:** The unchanged inputs produce zero loss.
+- **Why:** Static conditioning must not depend on a particular normalization setting.
+
+### StaticTrainingTests.test_training_rejects_invalid_batch_length
+
+This test aims to verify that RolloutTraining rejects ambiguous batch arity.
+
+- **Test ID:** SR15
+- **Given:** A batch containing one or four tensors.
+- **When:** Train one step.
+- **Expect:** ValueError requires context, targets and optional static_fields.
+- **Why:** An extra field must not be ignored or mistaken for model conditioning.
+
+## test_well_baseline.py
+
+### WellBaselineSourceTests.test_dynamic_and_static_trajectory_share_one_native_read
+
+This test aims to verify that SourceCase reads pressure and mask together.
+
+- **Test ID:** WB01
+- **Given:** Two pressure channels, a boolean mask and NaNs at its false cell.
+- **When:** Read test trajectory one while observing native collection reads.
+- **Expect:** One read yields five finite pressure frames, one float mask and values [1038,-2076].
+- **Why:** Conditioning should not double HDF5 reads or leak nonfinite values to training.
+
+### WellBaselineSourceTests.test_training_scales_exclude_static_and_heldout_values
+
+This test aims to verify that normalization fits only dynamic training channels.
+
+- **Test ID:** WB02
+- **Given:** Train pressure extrema 38 and 76, a binary mask and held-out extrema above 1000.
+- **When:** Fit the explicit training dataset while observing collection reads.
+- **Expect:** Exactly two train identities are read and the scale is [38,76].
+- **Why:** Geometry adds an input channel without adding a target scale or held-out leakage.
+
+### WellBaselineSourceTests.test_replay_rejects_changed_nonfinite_policy_before_read
+
+This test aims to verify that Well replay preserves its nonfinite value policy.
+
+- **Test ID:** WB03
+- **Given:** A saved nan_to_num case and an otherwise identical source using error policy.
+- **When:** Replay while the native reader deliberately fails if invoked.
+- **Expect:** The saved source declaration mismatch raises before any trajectory read.
+- **Why:** Reinterpreting native NaNs would silently change the scientific training data.
+
+### WellBaselineSourceTests.test_replay_rejects_changed_static_selection_before_read
+
+This test aims to verify that Well replay preserves selected conditioning fields.
+
+- **Test ID:** WB04
+- **Given:** A saved pressure-and-mask task and a task dropping the mask.
+- **When:** Replay while the native reader deliberately fails if invoked.
+- **Expect:** The saved task declaration mismatch raises before any trajectory read.
+- **Why:** Removing geometry changes model input meaning even with unchanged role identities.
+
+### WellBaselineSourceTests.test_runner_prediction_conditions_every_step_in_physical_units
+
+This test aims to verify that runner prediction passes unchanged static masks.
+
+- **Test ID:** WB05
+- **Given:** Two pressure channels, history two, mask and dynamic scales [2,4].
+- **When:** Predict three frames with a model adding the mask each normalized step.
+- **Expect:** Physical channels increase by mask times [2,4] at every step.
+- **Why:** Inspection plots must use the same conditioning and denormalization as training.
+
+### WellBaselineSourceTests.test_evaluation_prediction_conditions_every_step_in_physical_units
+
+This test aims to verify that evaluation prediction passes unchanged static masks.
+
+- **Test ID:** WB06
+- **Given:** A real adapted HDF5 trajectory and dynamic scales [2,4].
+- **When:** Evaluate a model adding its mask to both latest normalized pressure channels.
+- **Expect:** Predictions follow the analytic physical recurrence and references stay unchanged.
+- **Why:** Saved-run evaluation must preserve conditioning outside the Lightning worker.
+
+### WellBaselineSourceTests.test_model_comparison_conditions_and_denormalizes_before_metrics
+
+This test aims to verify that comparison metrics use conditioned physical predictions.
+
+- **Test ID:** WB07
+- **Given:** One real test trajectory and a deterministic pressure-plus-mask predictor.
+- **When:** Evaluate comparison statistics using dynamic scales [2,4].
+- **Expect:** Per-step L2 errors and final mean square equal independent NumPy calculations.
+- **Why:** Comparison aggregation must not omit static inputs or evaluate normalized units.
+
+### WellBaselineSourceTests.test_loaded_layout_rejects_surplus_fno_input_channels
+
+This test aims to verify that model construction enforces exact static channel count.
+
+- **Test ID:** WB14
+- **Given:** A configuration declaring six FNO inputs for history2*pressure2 plus one mask.
+- **When:** Parse the declaration, then construct its model against the loaded native layout.
+- **Expect:** Parsing succeeds but construction requires exactly five actual input channels.
+- **Why:** A static field can have multiple components, so exact counts require inspected layout.
+
+### WellBaselineSourceTests.test_non_fno_config_rejects_static_inputs
+
+This test aims to verify that experiment configuration rejects unsupported static models.
+
+- **Test ID:** WB15
+- **Given:** SNO or LSNO configured with a selected static mask field.
+- **When:** Parse the experiment without reading data or constructing a model.
+- **Expect:** ValueError explains that static input fields currently require FNO.
+- **Why:** Transport/history models must not interpret final static channels as dynamic state.
+
+### WellBaselineCampaignTests.test_real_fno_fit_and_test_complete_with_masked_native_nans
+
+This test aims to verify that a real conditioned Well FNO campaign completes.
+
+- **Test ID:** WB08
+- **Given:** Official HDF5 roles with bool masks, masked NaNs and three forecast targets.
+- **When:** Run one actual CPU FNO epoch and the separate test worker.
+- **Expect:** A checkpoint, completed status and finite full-grid test error are saved.
+- **Why:** Static/nonfinite integration must work beyond isolated adapters and mock models.
+
+### WellBaselineCampaignTests.test_saved_architecture_identifies_conditioning_and_boundary_policy
+
+This test aims to verify that the campaign records its baseline model input contract.
+
+- **Test ID:** WB09
+- **Given:** History two, two pressure targets and one static mask channel.
+- **When:** Read architecture.json from the completed FNO campaign.
+- **Expect:** Five input channels, two outputs and model-default/full-grid boundary policy.
+- **Why:** Geometry conditioning must be reproducible without suggesting physical enforcement.
+
+### WellBaselineCampaignTests.test_saved_source_snapshot_and_scales_preserve_conditioning_policy
+
+This test aims to verify that the campaign saves exact source handling and training scales.
+
+- **Test ID:** WB10
+- **Given:** Explicit mask selection, nan_to_num policy and training pressure extrema [38,76].
+- **When:** Read data.json and normalization.json from the actual run.
+- **Expect:** Both policies and mask layout are recorded while scale contains only [38,76].
+- **Why:** Workers and resume must replay the same source interpretation and train-only statistics.
+
+### WellBaselineCampaignTests.test_campaign_plots_dynamic_fields_for_official_role_records
+
+This test aims to verify that conditioned campaign plotting preserves official records.
+
+- **Test ID:** WB11
+- **Given:** A completed pressure-and-mask campaign with one inspected trajectory per role.
+- **When:** Inspect train/validation images and the test comparison artifacts.
+- **Expect:** Each role uses its first official identity and both pressure channel images exist.
+- **Why:** Static geometry conditions forecasts without becoming an additional prediction image.
+
+### WellBaselineCampaignTests.test_completed_campaign_resume_never_refits
+
+This test aims to verify that conditioned campaign resume reuses saved scales and model.
+
+- **Test ID:** WB12
+- **Given:** A completed real FNO campaign with saved mask and nonfinite policies.
+- **When:** Resume while worker launches and scale fitting deliberately fail if invoked.
+- **Expect:** Resume succeeds and saved data, normalization and architecture bytes stay identical.
+- **Why:** Replotting or continuing a completed experiment must not refit train statistics.
+
+### WellBaselineCampaignTests.test_campaign_keeps_native_nan_and_mask_bytes_unchanged
+
+This test aims to verify that baseline source conversion never rewrites raw HDF5.
+
+- **Test ID:** WB13
+- **Given:** Exact source file bytes captured before conditioned training and plotting.
+- **When:** Compare the collection after the complete campaign.
+- **Expect:** Every native file remains byte-identical, including its NaNs and boolean mask.
+- **Why:** Runtime sanitization must be an explicit interpretation, not a destructive data edit.
+
+## test_trajectory_normalization.py
+
+LN01–LN30 cover training-only membership, sequential channel fitting, bounded array lifetime, physical layout validation, native Well integration and eager reduction compatibility.
+
+### TrajectoryNormalizationTests.test_channel_extrema_include_history_and_targets_across_records
+
+This test aims to verify that fit_trajectory_max_abs reduces all selected observations.
+
+- **Test ID:** LN01
+- **Given:** Channel u reaches minus nine in the second history and v reaches minus eight in the first target.
+- **When:** Fit the two training records.
+- **Expect:** The ordered float32 CPU scales are nine and eight.
+- **Why:** Both initial histories and forecast targets contribute to per-channel training statistics.
+
+### TrajectoryNormalizationTests.test_training_is_read_once_in_declared_order
+
+This test aims to verify that fit_trajectory_max_abs performs exactly one training pass.
+
+- **Test ID:** LN02
+- **Given:** Two training records and held-out readers configured to fail if accessed.
+- **When:** Fit the training dataset.
+- **Expect:** Only train-a and then train-b are read, once each.
+- **Why:** Repeated disk reads waste preparation time and held-out reads risk information leakage.
+
+### TrajectoryNormalizationTests.test_adapted_arrays_are_released_before_the_next_read
+
+This test aims to verify that fit_trajectory_max_abs retains no completed trajectory arrays.
+
+- **Test ID:** LN03
+- **Given:** Weak references to every actual adapted values array and a callback before each source read.
+- **When:** Fit both training records and inspect the weak references between reads and afterward.
+- **Expect:** Every previously reduced array is already released before the next read.
+- **Why:** Streaming statistics must not accumulate trajectories or overlap consecutive adapted arrays.
+
+### TrajectoryNormalizationTests.test_channel_may_be_zero_in_individual_records
+
+This test aims to verify that fit_trajectory_max_abs allows locally zero channels.
+
+- **Test ID:** LN04
+- **Given:** The first record has only u equal to two and the second only v equal to minus five.
+- **When:** Fit both records.
+- **Expect:** The scales are two and five without an early zero-channel failure.
+- **Why:** A channel needs nonzero support somewhere in training, not in every trajectory.
+
+### TrajectoryNormalizationTests.test_globally_zero_channel_is_rejected_after_full_pass
+
+This test aims to verify that fit_trajectory_max_abs rejects an unusable global divisor.
+
+- **Test ID:** LN05
+- **Given:** Channel v remains zero in both training records while u is nonzero.
+- **When:** Fit the complete training dataset.
+- **Expect:** Both records are read before a nonzero-scale ValueError is raised.
+- **Why:** Zero-channel validation must use the complete role rather than a partial prefix.
+
+### TrajectoryNormalizationTests.test_only_requested_fields_and_frame_prefix_contribute
+
+This test aims to verify that fit_trajectory_max_abs follows the forecast selection.
+
+- **Test ID:** LN06
+- **Given:** Selected state frames peak at three and eight, a fourth frame at thousands, and an unselected field at a million.
+- **When:** Fit a task requesting state and the first three frames only.
+- **Expect:** The scales remain three and eight in requested component order.
+- **Why:** Values outside the experiment's field and frame selection must not change its normalization.
+
+### TrajectoryNormalizationTests.test_streaming_scale_equals_eager_scale
+
+This test aims to verify that lazy and eager normalization share the same numerical rule.
+
+- **Test ID:** LN07
+- **Given:** The same two-channel training records adapted eagerly and through an on-demand dataset.
+- **When:** Fit both representations.
+- **Expect:** Their scale tensors are exactly equal.
+- **Why:** Generated-data and external-data experiments must use comparable maximum-absolute scaling.
+
+### TrajectoryNormalizationTests.test_heldout_values_use_the_fixed_training_scale
+
+This test aims to verify that normalize reuses lazy training scales for held-out data.
+
+- **Test ID:** LN08
+- **Given:** Training scales nine and eight, validation values ten times larger, and test values twenty times larger.
+- **When:** Normalize and denormalize each held-out tensor with the fitted scales.
+- **Expect:** Held-out magnitudes can exceed one, physical values are restored, and fitting performs no further reads.
+- **Why:** Evaluation must preserve training-only statistics without clipping or refitting on held-out values.
+
+### TrajectoryNormalizationTests.test_heldout_membership_is_rejected_before_io
+
+This test aims to verify that fit_trajectory_max_abs refuses held-out references before reading data.
+
+- **Test ID:** LN09
+- **Given:** Datasets containing validation, test, or training plus a held-out record.
+- **When:** Fit them against the authoritative training membership.
+- **Expect:** Every attempt raises ValueError and the reader receives no calls.
+- **Why:** A caller must not fit held-out observations merely by passing them under a training argument.
+
+### TrajectoryNormalizationTests.test_training_reference_order_is_authoritative
+
+This test aims to verify that fit_trajectory_max_abs requires saved training reference order.
+
+- **Test ID:** LN10
+- **Given:** Both training records in reversed order.
+- **When:** Fit against the original ordered membership.
+- **Expect:** A membership ValueError occurs before any reader call.
+- **Why:** Fitting must replay the declared source sequence instead of silently accepting a different assignment.
+
+### TrajectoryNormalizationTests.test_training_group_identity_must_match_membership
+
+This test aims to verify that fit_trajectory_max_abs compares complete training identities.
+
+- **Test ID:** LN11
+- **Given:** The expected record IDs with a changed group identity for train-a.
+- **When:** Fit against the authoritative membership.
+- **Expect:** A membership ValueError occurs without reading a source record.
+- **Why:** Record names alone cannot establish that the supplied scientific grouping is unchanged.
+
+### TrajectoryNormalizationTests.test_omitted_training_records_are_rejected_before_io
+
+This test aims to verify that fit_trajectory_max_abs requires complete training membership.
+
+- **Test ID:** LN12
+- **Given:** Only the first of two assigned training records.
+- **When:** Fit against the full authoritative membership.
+- **Expect:** A membership ValueError occurs before data is read.
+- **Why:** Fitting a silent subset can underestimate scales and misrepresent preparation provenance.
+
+### TrajectoryNormalizationTests.test_training_requires_a_trajectory_dataset
+
+This test aims to verify that fit_trajectory_max_abs rejects undeclared array collections.
+
+- **Test ID:** LN13
+- **Given:** A plain list instead of a dataset carrying training references.
+- **When:** Request membership-bound fitting.
+- **Expect:** TypeError identifies the required TrajectoryDataset.
+- **Why:** Array collections cannot establish the identity contract needed by the lazy fitting API.
+
+### TrajectoryNormalizationTests.test_membership_requires_a_validated_fold
+
+This test aims to verify that fit_trajectory_max_abs requires validated role membership.
+
+- **Test ID:** LN14
+- **Given:** A real training dataset and a dictionary in place of FoldMembership.
+- **When:** Fit channel scales.
+- **Expect:** TypeError identifies FoldMembership before any read occurs.
+- **Why:** Training isolation relies on the split object's disjoint and nonempty role validation.
+
+### TrajectoryNormalizationTests.test_layout_requires_an_explicit_trajectory_layout
+
+This test aims to verify that fit_trajectory_max_abs requires declared channel semantics.
+
+- **Test ID:** LN15
+- **Given:** A training dataset with no explicit TrajectoryLayout.
+- **When:** Fit using layout None.
+- **Expect:** TypeError identifies TrajectoryLayout before any read occurs.
+- **Why:** Channel scales must be tied to an explicit schema rather than an implicitly sampled record.
+
+### TrajectoryNormalizationTests.test_later_record_shape_must_match_layout
+
+This test aims to verify that fit_trajectory_max_abs checks every record's tensor shape.
+
+- **Test ID:** LN16
+- **Given:** A correctly shaped first record and a second record with two x coordinates instead of one.
+- **When:** Fit both training records.
+- **Expect:** ValueError names train-b and the layout mismatch.
+- **Why:** A reference record alone cannot establish that all reduced observations share a batch schema.
+
+### TrajectoryNormalizationTests.test_later_component_order_must_match_layout
+
+This test aims to verify that fit_trajectory_max_abs rejects reordered channel meaning.
+
+- **Test ID:** LN17
+- **Given:** Equal tensor shapes but the second record declares components v then u.
+- **When:** Fit scales declared for u then v.
+- **Expect:** ValueError names train-b and the layout mismatch.
+- **Why:** Positionally combining different physical components would silently corrupt their scales.
+
+### TrajectoryNormalizationTests.test_later_field_units_must_match_layout
+
+This test aims to verify that fit_trajectory_max_abs rejects incompatible value units.
+
+- **Test ID:** LN18
+- **Given:** Matching component names but train-b declares kPa instead of Pa.
+- **When:** Fit against the Pa layout.
+- **Expect:** ValueError names train-b and the layout mismatch.
+- **Why:** Numerical extrema cannot be combined across declared physical units without an explicit conversion.
+
+### TrajectoryNormalizationTests.test_later_coordinate_units_must_match_layout
+
+This test aims to verify that fit_trajectory_max_abs rejects incompatible coordinate units.
+
+- **Test ID:** LN19
+- **Given:** The second training record declares milliseconds where the layout declares seconds.
+- **When:** Fit channel scales.
+- **Expect:** ValueError names train-b and the layout mismatch.
+- **Why:** Normalization should preserve the shared physical schema used by downstream batching.
+
+### TrajectoryNormalizationTests.test_physical_coordinates_and_times_can_vary
+
+This test aims to verify that fit_trajectory_max_abs does not require identical sample grids.
+
+- **Test ID:** LN20
+- **Given:** Equal shapes and units but different physical timestamps and translated x coordinates.
+- **When:** Fit the two training trajectories.
+- **Expect:** Channel scales are computed normally as three and five.
+- **Why:** Batch layout agreement does not imply equal physical coordinates between trajectories.
+
+### TrajectoryNormalizationTests.test_reader_failure_propagates_unchanged
+
+This test aims to verify that fit_trajectory_max_abs propagates source failures.
+
+- **Test ID:** LN21
+- **Given:** A reader that raises a specific RuntimeError on train-b after train-a succeeds.
+- **When:** Fit the training role.
+- **Expect:** The same exception object reaches the caller and no partial scale is returned.
+- **Why:** Corrupt or unavailable data must not silently produce an incomplete training statistic.
+
+### TrajectoryNormalizationTests.test_reader_index_error_is_not_iteration_exhaustion
+
+This test aims to verify that fit_trajectory_max_abs preserves reader IndexError failures.
+
+- **Test ID:** LN22
+- **Given:** The second declared training record raises IndexError within its reader.
+- **When:** Fit the dataset.
+- **Expect:** The original IndexError propagates instead of returning first-record statistics.
+- **Why:** Source indexing errors must not be mistaken for the end of a dataset.
+
+### TrajectoryNormalizationTests.test_scale_stays_on_cpu_under_a_non_cpu_default
+
+This test aims to verify that fit_trajectory_max_abs explicitly places statistics on CPU.
+
+- **Test ID:** LN23
+- **Given:** CPU source arrays while Torch's default allocation device is meta.
+- **When:** Fit the dataset inside that device context.
+- **Expect:** The resulting real CPU tensor still contains nine and eight.
+- **Why:** Source preparation must not inherit a training device default or require accelerator allocation.
+
+### TrajectoryNormalizationTests.test_native_official_membership_controls_well_scales
+
+This test aims to verify that native Well train membership alone controls fitted scales.
+
+- **Test ID:** LN24
+- **Given:** Native train files peak at nine while valid and test files peak at ninety and one hundred eighty.
+- **When:** Index official roles, fit only train, and apply its scale to separately loaded held-out trajectories.
+- **Expect:** The scale is nine, reads during fitting match official train exactly, and held-out peaks normalize to ten and twenty.
+- **Why:** External-source integration must preserve official split isolation through actual HDF5 loading and adaptation.
+
+### EagerReductionCompatibilityTests.test_eager_fit_preserves_float64_precision
+
+This test aims to verify that fit_max_abs preserves double-precision input scales.
+
+- **Test ID:** LN25
+- **Given:** Float64 channel values one plus two to the minus forty and minus eight.
+- **When:** Fit eager channel scales.
+- **Expect:** The float64 result preserves the sub-float32 increment exactly.
+- **Why:** Sharing the streaming reduction must not narrow existing generated-data statistics.
+
+### EagerReductionCompatibilityTests.test_eager_fit_accepts_noncontiguous_channel_last_tensors
+
+This test aims to verify that fit_max_abs correctly reduces noncontiguous eager tensors.
+
+- **Test ID:** LN26
+- **Given:** Two channels with signed extrema minus nine and eight in a tensor with transposed spatial axes.
+- **When:** Fit its channel scales.
+- **Expect:** The result remains nine and eight without depending on contiguous spatial storage.
+- **Why:** Existing eager callers can pass channel-last views whose flattening requires a copy.
+
+### EagerReductionCompatibilityTests.test_eager_fit_does_not_retain_an_autograd_graph
+
+This test aims to verify that fit_max_abs detaches training statistics from autograd.
+
+- **Test ID:** LN27
+- **Given:** A gradient-tracked training tensor with channel values minus three and eight.
+- **When:** Fit eager scales.
+- **Expect:** Correct scales have no gradient requirement or gradient function and the input remains unchanged.
+- **Why:** Dataset statistics must not keep a training graph alive or change source ownership.
+
+### TrajectoryNormalizationTests.test_fitting_shares_the_adapter_values_with_torch
+
+This test aims to verify that fit_trajectory_max_abs avoids an extra NumPy-to-Torch array copy.
+
+- **Test ID:** LN28
+- **Given:** Captured actual adapter output arrays and a wrapper around Torch's NumPy conversion.
+- **When:** Fit the dataset and observe each conversion's operand and storage pointer.
+- **Expect:** Torch receives the original adapter array and shares its data address for each record.
+- **Why:** Eliminating a full trajectory copy reduces fitting memory and preparation overhead.
+
+### TrajectoryNormalizationTests.test_fitted_scale_is_independent_of_unchanged_trajectory_storage
+
+This test aims to verify that fit_trajectory_max_abs owns its output storage.
+
+- **Test ID:** LN29
+- **Given:** Captured adapter arrays and snapshots taken before fitting reduces them.
+- **When:** Fit scales and then overwrite the returned scale tensor.
+- **Expect:** Every adapted array remains equal to its original snapshot throughout.
+- **Why:** Fitting and subsequent use of the scale must not modify physical trajectories.
+
+### EagerReductionCompatibilityTests.test_eager_extrema_reject_both_signs_of_infinity
+
+This test aims to verify that fit_max_abs rejects infinite signed extrema.
+
+- **Test ID:** LN30
+- **Given:** Otherwise finite two-channel tensors with either positive or negative infinity.
+- **When:** Fit the eager channel scales.
+- **Expect:** A finite-value ValueError is raised for either sign.
+- **Why:** Checking reduced extrema must retain the full finite-input contract.
+
+## test_lazy_batches.py
+
+LB01–LB46 cover exact rollout batching, deferred reads, shared tensor storage, fixed layout validation and worker execution.
+
+### LayoutTests.test_layout_copies_ordered_declarations
+
+This test aims to verify that TrajectoryLayout snapshots caller declarations.
+
+- **Test ID:** LB01
+- **Given:** Mutable shape, channel and coordinate-unit lists describing one scalar.
+- **When:** Construct a layout and then change those lists.
+- **Expect:** The layout retains the original tuples and cannot be reassigned.
+- **Why:** Worker schemas must not change through external container mutation.
+
+### LayoutTests.test_layout_requires_four_positive_python_integer_dimensions
+
+This test aims to verify that TrajectoryLayout validates tensor dimensions.
+
+- **Test ID:** LB02
+- **Given:** Wrong-rank, zero, negative, boolean, float and NumPy-integer shapes.
+- **When:** Construct layouts from those declarations.
+- **Expect:** Each raises TypeError or ValueError before any data loading.
+- **Why:** Explicit tensor sizes must leave a history and at least one target frame.
+
+### LayoutTests.test_layout_channel_count_matches_tensor_width
+
+This test aims to verify that TrajectoryLayout accounts for every tensor channel.
+
+- **Test ID:** LB03
+- **Given:** Shape declares two channels but metadata describes only one.
+- **When:** Construct the layout.
+- **Expect:** ValueError rejects the incomplete channel declaration.
+- **Why:** Unlabelled output channels can silently mix scientific variables.
+
+### LayoutTests.test_layout_rejects_duplicate_channel_identity
+
+This test aims to verify that TrajectoryLayout requires distinct channel identities.
+
+- **Test ID:** LB04
+- **Given:** Two channels share field and component but declare different units.
+- **When:** Construct a two-channel layout.
+- **Expect:** ValueError rejects duplicate scientific channel identity.
+- **Why:** Units cannot make repeated copies of a field component distinct variables.
+
+### LayoutTests.test_layout_validates_channel_names_and_units
+
+This test aims to verify that TrajectoryLayout rejects malformed channel metadata.
+
+- **Test ID:** LB05
+- **Given:** Non-Channel objects or channels with blank or non-string names and units.
+- **When:** Construct one-channel layouts.
+- **Expect:** TypeError or ValueError rejects each malformed declaration.
+- **Why:** A fixed schema must carry usable field names and honest units.
+
+### LayoutTests.test_layout_requires_three_valid_coordinate_units
+
+This test aims to verify that TrajectoryLayout validates physical coordinate units.
+
+- **Test ID:** LB06
+- **Given:** Two units, blank units or a non-string unit.
+- **When:** Construct a layout with each coordinate declaration.
+- **Expect:** TypeError or ValueError rejects it, while three unknown units are allowed.
+- **Why:** Time and both spatial axes need explicit known or unknown unit metadata.
+
+### LayoutTests.test_from_trajectory_extracts_metadata_without_scanning_values
+
+This test aims to verify that TrajectoryLayout.from_trajectory only extracts metadata.
+
+- **Test ID:** LB07
+- **Given:** An adapted trajectory whose array scan dependency deliberately raises.
+- **When:** Derive its layout with numpy.isfinite disabled.
+- **Expect:** Shape, channels and coordinate units match the explicit declaration.
+- **Why:** Reading a reference trajectory once must not trigger another full-array validation.
+
+### LayoutTests.test_from_trajectory_requires_float32_four_dimensional_values
+
+This test aims to verify that TrajectoryLayout.from_trajectory validates array representation.
+
+- **Test ID:** LB08
+- **Given:** Trajectories altered to contain float64, rank-three or non-array values.
+- **When:** Extract their layouts.
+- **Expect:** TypeError or ValueError rejects each representation.
+- **Why:** Batching must not hide a dtype conversion or guess missing axes.
+
+### LazyBatchTests.test_construction_reads_no_records
+
+This test aims to verify that make_trajectory_loaders does not infer layouts by reading.
+
+- **Test ID:** LB09
+- **Given:** Three explicit role datasets with a reader recording every call.
+- **When:** Build loaders and inspect their lengths and sampler indices.
+- **Expect:** No reader call occurs and all declared samples remain present.
+- **Why:** A large external collection must not be materialized during loader setup.
+
+### LazyBatchTests.test_each_sample_reads_once_and_splits_exact_frames
+
+This test aims to verify that lazy batches read one record for each requested sample.
+
+- **Test ID:** LB10
+- **Given:** Validation records four and five encode record, time and spatial indices.
+- **When:** Read one batch with two history frames and three total frames.
+- **Expect:** Two reads produce exact independent context and target tensors.
+- **Why:** Context and targets must share one record read and preserve every selected value.
+
+### LazyBatchTests.test_single_sample_tensor_views_share_adapted_array_storage
+
+This test aims to verify that lazy batch samples avoid a second trajectory copy.
+
+- **Test ID:** LB11
+- **Given:** A loader dataset and the actual trajectory returned by adapt_record.
+- **When:** Fetch one sample before DataLoader collation while retaining that trajectory.
+- **Expect:** Both tensors share its values array's storage with the correct target offset.
+- **Why:** Conversion should reuse the adapter's float32 allocation on the hot path.
+
+### LazyBatchTests.test_repeated_access_rereads_without_a_hidden_cache
+
+This test aims to verify that lazy batches do not cache adapted trajectories.
+
+- **Test ID:** LB12
+- **Given:** A validation dataset backed by a call-recording reader.
+- **When:** Fetch the same sample twice.
+- **Expect:** The same record ID is read twice and distinct tensor storage is returned.
+- **Why:** An implicit epoch cache would make memory grow with the entire collection.
+
+### LazyBatchTests.test_partial_batches_preserve_all_role_members
+
+This test aims to verify that lazy loaders preserve partial batches and role membership.
+
+- **Test ID:** LB13
+- **Given:** Roles have four, three and two records with batch size three.
+- **When:** Iterate every loader.
+- **Expect:** Train visits zero through three once and evaluation keeps its original order.
+- **Why:** Native official split sizes must not be balanced, padded or truncated.
+
+### LazyBatchTests.test_cross_role_record_overlap_fails_before_reads
+
+This test aims to verify that lazy loader setup rejects shared records across roles.
+
+- **Test ID:** LB14
+- **Given:** Validation includes a training record reference.
+- **When:** Construct loaders.
+- **Expect:** ValueError names overlapping records and the reader remains unused.
+- **Why:** On-demand access must not postpone split-leakage checks until training.
+
+### LazyBatchTests.test_cross_role_group_overlap_fails_before_reads
+
+This test aims to verify that lazy loader setup rejects related groups across roles.
+
+- **Test ID:** LB15
+- **Given:** Distinct training and validation records share group-zero.
+- **When:** Construct loaders.
+- **Expect:** ValueError identifies group overlap before calling the reader.
+- **Why:** Distinct file or record identities do not establish scientific independence.
+
+### LazyBatchTests.test_related_records_within_one_role_remain_allowed
+
+This test aims to verify that lazy loaders permit a group to contain multiple records.
+
+- **Test ID:** LB16
+- **Given:** Two training references share one group but no evaluation group overlaps.
+- **When:** Build loaders and visit training.
+- **Expect:** Every training record appears once without a group-uniqueness restriction.
+- **Why:** Related fragments are safe when their scientific group stays within one role.
+
+### LazyBatchTests.test_roles_require_the_same_forecast_task
+
+This test aims to verify that lazy loaders reject inconsistent role tasks.
+
+- **Test ID:** LB17
+- **Given:** Validation has history two while other roles have history one.
+- **When:** Construct loaders.
+- **Expect:** ValueError rejects differing tasks before any record reads.
+- **Why:** All roles of an experiment must evaluate the same forecast problem.
+
+### LazyBatchTests.test_layout_frame_count_matches_the_forecast_task
+
+This test aims to verify that lazy loaders require the declared task frame count.
+
+- **Test ID:** LB18
+- **Given:** The task selects three frames but layout declares four.
+- **When:** Construct loaders.
+- **Expect:** ValueError rejects the declaration before any read.
+- **Why:** The tensor contract must not silently override configured frame selection.
+
+### LazyBatchTests.test_layout_field_groups_follow_task_order
+
+This test aims to verify that lazy loaders require ordered contiguous field channels.
+
+- **Test ID:** LB19
+- **Given:** A task selects fields a,b while layouts declare b,a or a,b,a channels.
+- **When:** Construct loaders for each declaration.
+- **Expect:** ValueError rejects each layout before reading records.
+- **Why:** Component packing must follow complete selected fields in their configured order.
+
+### LazyBatchTests.test_each_role_rejects_mismatched_shape_on_access
+
+This test aims to verify that every lazy role validates each accessed tensor shape.
+
+- **Test ID:** LB20
+- **Given:** Each role in turn has a second record with a different spatial width.
+- **When:** Read its valid first sample followed by its mismatched second sample.
+- **Expect:** ValueError identifies the offending record before returning that sample.
+- **Why:** A schema check cannot be limited to the first batch or the training role.
+
+### LazyBatchTests.test_channel_semantics_are_checked_across_separate_batches
+
+This test aims to verify that lazy batches enforce semantic channel identity.
+
+- **Test ID:** LB21
+- **Given:** Equal-sized vector records reverse x,y component order after the first sample.
+- **When:** Iterate validation with batch size one and a declared x,y layout.
+- **Expect:** The first batch succeeds and the second raises an error naming record-five.
+- **Why:** Identical tensor shapes do not prevent components being silently interchanged.
+
+### LazyBatchTests.test_channel_units_are_checked_on_every_access
+
+This test aims to verify that lazy batches reject an unexpected physical field unit.
+
+- **Test ID:** LB22
+- **Given:** A later validation scalar declares kPa while layout declares Pa.
+- **When:** Read validation samples in separate batches.
+- **Expect:** The second batch raises ValueError naming record-five.
+- **Why:** Equal channel names must not allow values expressed in incompatible units.
+
+### LazyBatchTests.test_coordinate_units_are_checked_on_every_access
+
+This test aims to verify that lazy batches reject unexpected coordinate units.
+
+- **Test ID:** LB23
+- **Given:** A later validation record uses milliseconds where the layout declares seconds.
+- **When:** Read validation samples in separate batches.
+- **Expect:** The second batch raises ValueError naming record-five.
+- **Why:** Variable observation times remain meaningful only when their units are preserved.
+
+### LazyBatchTests.test_physical_coordinate_values_may_vary_between_records
+
+This test aims to verify that lazy loaders allow sample-specific physical coordinates.
+
+- **Test ID:** LB24
+- **Given:** Equal tensor sizes and units but different uneven times and spatial coordinates.
+- **When:** Batch the validation records together.
+- **Expect:** Both records retain exact stored values without rejection or interpolation.
+- **Why:** Helmholtz and other external trajectories need not share one global time cadence.
+
+### LazyBatchTests.test_reader_failure_propagates_from_the_requested_sample
+
+This test aims to verify that lazy loaders preserve source read failures.
+
+- **Test ID:** LB25
+- **Given:** The second validation reader call deliberately raises a distinctive I/O error.
+- **When:** Consume two separate validation batches.
+- **Expect:** The first succeeds and the original failure propagates on the second.
+- **Why:** Corrupt external records must not be skipped or replaced with cached samples.
+
+### LazyBatchTests.test_distributed_ranks_cover_each_role_without_padding
+
+This test aims to verify that lazy distributed samplers partition complete roles.
+
+- **Test ID:** LB26
+- **Given:** Eight train and four records per evaluation role distributed over two ranks.
+- **When:** Read both ranks with per-rank batch size three.
+- **Expect:** Disjoint rank samples cover every role once, including partial batches.
+- **Why:** Distributed training must not duplicate official records to pad a sampler.
+
+### LazyBatchTests.test_nondivisible_distributed_role_fails_before_reads
+
+This test aims to verify that lazy distributed setup rejects nondivisible memberships.
+
+- **Test ID:** LB27
+- **Given:** Each role in turn has three records while the world size is two.
+- **When:** Construct loaders.
+- **Expect:** ValueError names the role before any record reads.
+- **Why:** The sampler must neither repeat nor drop native split members.
+
+### LazyBatchTests.test_seed_and_epoch_reproduce_lazy_training_order
+
+This test aims to verify that lazy training order follows the shared seed and epoch.
+
+- **Test ID:** LB28
+- **Given:** Two independently built loaders with sixteen training records and the same seed.
+- **When:** Compare epoch zero, then set epoch one on both loaders.
+- **Expect:** Each epoch agrees across loaders, visits every record and changes permutation.
+- **Why:** Reproducible shuffling must work independently of read timing and global RNG state.
+
+### LoaderOptionsTests.test_zero_worker_defaults_avoid_worker_only_options
+
+This test aims to verify that lazy zero-worker loaders use valid execution defaults.
+
+- **Test ID:** LB29
+- **Given:** Default zero-worker construction.
+- **When:** Inspect the public DataLoader configuration and read validation.
+- **Expect:** Persistence is false, prefetch is absent and all validation values are returned.
+- **Why:** Worker-only options must not break ordinary in-process loading.
+
+### LoaderOptionsTests.test_worker_defaults_enable_bounded_prefetch_and_persistence
+
+This test aims to verify that lazy worker defaults bound prefetched batches.
+
+- **Test ID:** LB30
+- **Given:** A picklable reader and two configured workers.
+- **When:** Construct loaders without starting iteration.
+- **Expect:** Public DataLoader options specify persistence and one prefetched batch per worker.
+- **Why:** The training hot path should reuse workers without unbounded trajectory queues.
+
+### LoaderOptionsTests.test_persistent_workers_must_be_boolean_and_require_workers
+
+This test aims to verify that lazy loader persistence has an explicit valid policy.
+
+- **Test ID:** LB31
+- **Given:** Nonboolean persistence values or enabled persistence with zero workers.
+- **When:** Construct loaders.
+- **Expect:** TypeError or ValueError rejects each invalid setting.
+- **Why:** Ambiguous truthy settings or impossible persistent workers must fail at setup.
+
+### LoaderOptionsTests.test_prefetch_factor_requires_a_positive_python_integer
+
+This test aims to verify that lazy loaders validate their prefetch bound.
+
+- **Test ID:** LB32
+- **Given:** Zero, negative, boolean and fractional prefetch factors.
+- **When:** Construct loaders with each value.
+- **Expect:** TypeError or ValueError rejects the setting.
+- **Why:** Prefetch capacity must have an explicit finite positive batch count.
+
+### LoaderOptionsTests.test_pin_memory_requires_boolean_and_is_forwarded
+
+This test aims to verify that lazy loader pinning is an explicit execution option.
+
+- **Test ID:** LB33
+- **Given:** True pinning and several nonboolean alternatives.
+- **When:** Construct loaders.
+- **Expect:** True reaches all public DataLoader pin_memory options and invalid types fail.
+- **Why:** Device-transfer preparation must be configurable without implicit truth coercion.
+
+### LoaderOptionsTests.test_multiprocessing_context_requires_workers_and_available_method
+
+This test aims to verify that lazy loaders validate explicit multiprocessing methods.
+
+- **Test ID:** LB34
+- **Given:** A spawn context with zero workers or unavailable and non-string methods.
+- **When:** Construct loaders.
+- **Expect:** TypeError or ValueError rejects each invalid declaration.
+- **Why:** Process startup must not silently substitute another execution method.
+
+### LoaderOptionsTests.test_spawn_rejects_unpicklable_reader_before_reads_or_workers
+
+This test aims to verify that spawn startup diagnoses an unpicklable reader early.
+
+- **Test ID:** LB35
+- **Given:** A local closure reader that cannot be pickled by Python multiprocessing.
+- **When:** Build lazy loaders with one spawn worker.
+- **Expect:** A clear TypeError mentions serialization or pickling without reading records.
+- **Why:** Reader ownership limitations should fail before an opaque worker-start exception.
+
+### LoaderOptionsTests.test_batch_size_requires_a_positive_python_integer
+
+This test aims to verify that lazy loaders require a valid per-rank batch size.
+
+- **Test ID:** LB36
+- **Given:** Zero, negative, boolean and fractional batch sizes.
+- **When:** Construct loaders for each declaration.
+- **Expect:** TypeError or ValueError identifies batch_size before reading records.
+- **Why:** Samples must be grouped into explicit nonempty batches.
+
+### WorkerIntegrationTests.test_spawn_reader_produces_exact_values
+
+This test aims to verify that lazy loading works in a real spawned worker.
+
+- **Test ID:** LB37
+- **Given:** A top-level picklable reader and one explicitly spawned worker.
+- **When:** Iterate the validation loader with persistence disabled.
+- **Expect:** Records four, five and six retain their exact expected order and values.
+- **Why:** A successful pickle preflight alone does not establish actual worker interoperability.
+
+### WorkerIntegrationTests.test_fork_reader_supports_unpicklable_generated_mapping
+
+This test aims to verify that fork workers support existing immutable generated records.
+
+- **Test ID:** LB38
+- **Given:** A mapping of real Datum records whose immutable metadata is not spawn-picklable.
+- **When:** Read validation through an explicitly forked worker.
+- **Expect:** All three expected record values are returned in order.
+- **Why:** Reader serialization checks must respect the explicitly selected process method.
+
+### WorkerIntegrationTests.test_persistent_workers_reuse_processes_across_epochs
+
+This test aims to verify that lazy persistent workers survive repeated epochs.
+
+- **Test ID:** LB39
+- **Given:** Two spawned workers whose readers encode their own process IDs in values.
+- **When:** Fully iterate the same validation loader twice using default persistence.
+- **Expect:** The same two nonparent process IDs appear in both epochs.
+- **Why:** Reusing real readers avoids process startup overhead without timing-based assertions.
+
+### WorkerIntegrationTests.test_official_well_hdf5_roles_reach_lazy_batches
+
+This test aims to verify that native Well membership reaches on-demand batching intact.
+
+- **Test ID:** LB40
+- **Given:** Tiny local train, valid and test HDF5 files with distinct role-encoded values.
+- **When:** Build role datasets from index_well and iterate their batch loaders.
+- **Expect:** Each role contains only its exact native samples and frame values.
+- **Why:** Synthetic adapters alone do not exercise the native HDF5 reader and official splits.
+
+### LoaderOptionsTests.test_worker_count_requires_a_nonnegative_python_integer
+
+This test aims to verify that lazy loaders validate the worker count.
+
+- **Test ID:** LB41
+- **Given:** Negative, boolean and fractional worker counts.
+- **When:** Construct loaders for each declaration.
+- **Expect:** TypeError or ValueError identifies workers before reading records.
+- **Why:** Parallel source reads need an explicit valid process count.
+
+### LoaderOptionsTests.test_shuffle_seed_requires_a_nonnegative_python_integer
+
+This test aims to verify that lazy loaders validate their shuffle seed.
+
+- **Test ID:** LB42
+- **Given:** Negative, boolean and fractional seeds.
+- **When:** Construct loaders for each declaration.
+- **Expect:** TypeError or ValueError identifies seed before reading records.
+- **Why:** Training order must follow a reproducible explicit integer seed.
+
+### LoaderOptionsTests.test_world_size_requires_a_positive_python_integer
+
+This test aims to verify that lazy loaders validate the distributed world size.
+
+- **Test ID:** LB43
+- **Given:** Zero, negative, boolean and fractional world sizes.
+- **When:** Construct loaders for each declaration.
+- **Expect:** TypeError or ValueError identifies world_size before reading records.
+- **Why:** Distributed coverage cannot be defined without a positive replica count.
+
+### LoaderOptionsTests.test_rank_requires_an_integer_inside_the_world
+
+This test aims to verify that lazy loaders validate the distributed rank.
+
+- **Test ID:** LB44
+- **Given:** Negative, boolean, fractional and out-of-range ranks for world size one.
+- **When:** Construct loaders for each declaration.
+- **Expect:** TypeError or ValueError identifies rank before reading records.
+- **Why:** Every sampler must correspond to exactly one declared replica.
+
+### LoaderOptionsTests.test_platform_default_spawn_also_checks_reader_serialization
+
+This test aims to verify that lazy loaders respect a spawn platform default.
+
+- **Test ID:** LB45
+- **Given:** A local unpicklable reader and a reported default start method of spawn.
+- **When:** Construct worker loaders without an explicit multiprocessing context.
+- **Expect:** TypeError diagnoses serialization before any reader call.
+- **Why:** Omitting the context must not bypass preflight or silently force fork.
+
+### WorkerIntegrationTests.test_fork_workers_read_well_files_on_demand
+
+This test aims to verify that actual fork workers can read native Well trajectories.
+
+- **Test ID:** LB46
+- **Given:** Official local HDF5 roles read through their WellCollection callback.
+- **When:** Iterate validation using one explicitly forked worker.
+- **Expect:** The native validation records ten and eleven arrive in order.
+- **Why:** Large HDF5 sources need verified worker I/O, not only synthetic reader support.
+
+## test_trajectories.py
+
+TRJ01–TRJ49 cover shared record packing, per-trajectory scientific metadata and on-demand access through explicit membership.
+
+### AdapterTests.test_scalar_values_follow_named_axes
+
+This test aims to verify that adapt_record packs scalar axes by their names.
+
+- **Test ID:** TRJ01
+- **Given:** A rectangular field stored as y,time,x with index-encoded values.
+- **When:** Adapt its first three frames.
+- **Expect:** Every time,x,y,channel position equals 100*time + 10*x + y.
+- **Why:** Independent index values detect accidental axis swaps on rectangles.
+
+### AdapterTests.test_requested_field_and_native_component_order
+
+This test aims to verify that adapt_record preserves field and component order.
+
+- **Test ID:** TRJ02
+- **Given:** Velocity stores z then x components before time, and density is scalar.
+- **When:** Select velocity followed by density.
+- **Expect:** Channels contain velocity-z, velocity-x, density with their declared units.
+- **Why:** Packing must not alphabetize, select only one component or lose unknown units.
+
+### AdapterTests.test_uniform_vector_unit_applies_to_each_component
+
+This test aims to verify that adapt_record carries a shared vector unit.
+
+- **Test ID:** TRJ03
+- **Given:** A two-component field declares unit m/s and no component-specific units.
+- **When:** Adapt the vector field.
+- **Expect:** Both output channel descriptions retain m/s.
+- **Why:** A known common unit must not become unknown during channel packing.
+
+### AdapterTests.test_unknown_scalar_and_coordinate_units_remain_unknown
+
+This test aims to verify that adapt_record does not invent physical units.
+
+- **Test ID:** TRJ04
+- **Given:** A scalar field has no value or coordinate units.
+- **When:** Adapt the field.
+- **Expect:** Its scalar channel unit and all three coordinate units are None.
+- **Why:** Field names and numerical coordinates do not establish physical units.
+
+### AdapterTests.test_coordinates_preserve_physical_values_and_precision
+
+This test aims to verify that adapt_record preserves selected physical coordinates.
+
+- **Test ID:** TRJ05
+- **Given:** Uneven float64 times, integer x and descending float32 y coordinates.
+- **When:** Adapt three stored frames with declared seconds and meters.
+- **Expect:** The exact time prefix, spatial ordering, dtypes and units are retained.
+- **Why:** Adapter selection must not invent cadence, shift time or reorder spatial points.
+
+### AdapterTests.test_context_and_targets_use_the_selected_frame_prefix
+
+This test aims to verify that adapt_record separates selected context and targets.
+
+- **Test ID:** TRJ06
+- **Given:** Four stored frames with history two and total selected frames three.
+- **When:** Adapt the trajectory and inspect context and targets.
+- **Expect:** Context starts with values zero and 100, targets contain only frame 200.
+- **Why:** History and total frames must not be confused with prediction length.
+
+### AdapterTests.test_output_arrays_own_independent_storage
+
+This test aims to verify that adapt_record owns its packed arrays and coordinates.
+
+- **Test ID:** TRJ07
+- **Given:** An immutable source field with float64 scientific values.
+- **When:** Adapt it twice and mutate the first result's values and coordinates.
+- **Expect:** Output is owned contiguous float32, and source and second result are unchanged.
+- **Why:** Consumer transforms must not corrupt scientific records or another dataset read.
+
+### AdapterTests.test_identity_and_original_provenance_are_retained
+
+This test aims to verify that adapt_record retains scientific identity and provenance.
+
+- **Test ID:** TRJ08
+- **Given:** A record names a source, group and native valid split with nested provenance.
+- **When:** Adapt the selected field.
+- **Expect:** The same reference, source ID and immutable provenance mapping remain available.
+- **Why:** Data transformations must preserve the evidence used to audit official membership.
+
+### AdapterTests.test_selected_field_metadata_remains_available
+
+This test aims to verify that adapt_record preserves selected field metadata.
+
+- **Test ID:** TRJ09
+- **Given:** State declares boundary metadata and an unselected field has unrelated metadata.
+- **When:** Adapt state alone.
+- **Expect:** Only state's existing immutable metadata appears in field_metadata.
+- **Why:** Later boundary work needs the original declarations without retaining source arrays.
+
+### AdapterTests.test_record_argument_requires_a_record
+
+This test aims to verify that adapt_record rejects non-Record inputs.
+
+- **Test ID:** TRJ10
+- **Given:** None, a field and a mapping that resembles record data.
+- **When:** Pass each value to adapt_record.
+- **Expect:** TypeError rejects each input.
+- **Why:** Structural guesses bypass Datum's validated scientific record contract.
+
+### AdapterTests.test_task_argument_requires_a_forecast_config
+
+This test aims to verify that adapt_record requires a validated ForecastConfig.
+
+- **Test ID:** TRJ11
+- **Given:** None and a mapping with forecast-looking values.
+- **When:** Adapt a record with each task.
+- **Expect:** TypeError rejects the task before field packing.
+- **Why:** Frame and field selection must use the shared validated task declaration.
+
+### AdapterTests.test_missing_selected_field_is_not_ignored
+
+This test aims to verify that adapt_record rejects absent selected fields.
+
+- **Test ID:** TRJ12
+- **Given:** A record contains state but the task also requests pressure.
+- **When:** Adapt the requested fields.
+- **Expect:** ValueError names pressure and the record identity.
+- **Why:** Silently dropping a variable changes the model's scientific task.
+
+### AdapterTests.test_static_fields_are_not_repeated_over_time
+
+This test aims to verify that adapt_record rejects selected static fields.
+
+- **Test ID:** TRJ13
+- **Given:** A static x,y material field has no evolution axis.
+- **When:** Request it as the forecast state.
+- **Expect:** ValueError rejects the field.
+- **Why:** Repeating a static coefficient as a dynamical variable would invent observations.
+
+### AdapterTests.test_evolution_axis_must_be_named_time
+
+This test aims to verify that adapt_record requires the explicit time evolution axis.
+
+- **Test ID:** TRJ14
+- **Given:** A field evolves over an axis declared phase rather than time.
+- **When:** Adapt it for forecasting.
+- **Expect:** ValueError rejects the unsupported evolution declaration.
+- **Why:** An arbitrary ordered coordinate must not silently become physical time.
+
+### AdapterTests.test_missing_spatial_axis_is_not_broadcast
+
+This test aims to verify that adapt_record rejects fields lacking a spatial axis.
+
+- **Test ID:** TRJ15
+- **Given:** A time-varying field declares only x or only y spatial variation.
+- **When:** Adapt it to a two-dimensional trajectory.
+- **Expect:** ValueError rejects both incomplete spatial declarations.
+- **Why:** The adapter must not fabricate a missing dimension by broadcasting.
+
+### AdapterTests.test_extra_axis_requires_a_channel_declaration
+
+This test aims to verify that adapt_record rejects unexplained dimensions.
+
+- **Test ID:** TRJ16
+- **Given:** A time,x,y field has an undeclared member axis of length two.
+- **When:** Adapt the field.
+- **Expect:** ValueError rejects the extra axis.
+- **Why:** Ensemble members or tensor dimensions cannot be guessed to be output channels.
+
+### AdapterTests.test_channel_axis_cannot_also_be_spatial
+
+This test aims to verify that adapt_record keeps channel and spatial axes distinct.
+
+- **Test ID:** TRJ17
+- **Given:** A Datum field labels its x dimension as a two-component channel axis.
+- **When:** Adapt the field as a spatial trajectory.
+- **Expect:** ValueError rejects the conflicting interpretation.
+- **Why:** One dimension cannot simultaneously represent spatial points and field components.
+
+### AdapterTests.test_all_physical_coordinate_vectors_are_required
+
+This test aims to verify that adapt_record requires time, x and y coordinates.
+
+- **Test ID:** TRJ18
+- **Given:** A well-shaped field omits one of its physical coordinate vectors.
+- **When:** Adapt each incomplete declaration.
+- **Expect:** ValueError rejects every missing coordinate.
+- **Why:** Array positions alone do not define the physical domain or observation times.
+
+### AdapterTests.test_selected_frame_count_must_be_available
+
+This test aims to verify that adapt_record refuses an insufficient stored trajectory.
+
+- **Test ID:** TRJ19
+- **Given:** Four stored frames and a task requesting five.
+- **When:** Adapt the record.
+- **Expect:** ValueError rejects the unmet frame count.
+- **Why:** Truncation must not silently shorten the forecast task.
+
+### AdapterTests.test_selected_fields_require_equal_time_prefixes
+
+This test aims to verify that adapt_record rejects misaligned selected observation times.
+
+- **Test ID:** TRJ20
+- **Given:** Two fields have equal shapes but different time values in frame one.
+- **When:** Select both fields.
+- **Expect:** ValueError rejects their incompatible time prefixes.
+- **Why:** Channel stacking must not combine observations from different physical times.
+
+### AdapterTests.test_unselected_time_suffixes_need_not_match
+
+This test aims to verify that adapt_record compares only the selected time prefix.
+
+- **Test ID:** TRJ21
+- **Given:** Two fields share three observations but have different later times and lengths.
+- **When:** Select exactly the common three frames.
+- **Expect:** Both fields pack successfully with the exact common physical times.
+- **Why:** Observations outside the declared task must not impose unnecessary alignment rules.
+
+### AdapterTests.test_selected_fields_require_equal_spatial_coordinates
+
+This test aims to verify that adapt_record rejects incompatible spatial grids.
+
+- **Test ID:** TRJ22
+- **Given:** Two fields have a different x or y coordinate despite equal array shapes.
+- **When:** Pack the fields as channels of one trajectory.
+- **Expect:** ValueError rejects each spatial misalignment.
+- **Why:** Matching array sizes do not prove that values describe the same physical points.
+
+### AdapterTests.test_selected_fields_require_equal_coordinate_units
+
+This test aims to verify that adapt_record rejects conflicting coordinate units.
+
+- **Test ID:** TRJ23
+- **Given:** Equal numerical grids with different known units or a known/unknown pair.
+- **When:** Pack the fields together.
+- **Expect:** ValueError rejects each incompatible unit declaration.
+- **Why:** Equal numbers in seconds and milliseconds need not denote equal physical times.
+
+### AdapterTests.test_float32_overflow_is_rejected
+
+This test aims to verify that adapt_record rejects values overflowing model precision.
+
+- **Test ID:** TRJ24
+- **Given:** A finite float64 scientific value larger than float32's finite range.
+- **When:** Adapt the selected trajectory to float32.
+- **Expect:** ValueError rejects the nonfinite converted value.
+- **Why:** A valid source array must not silently become infinite model input.
+
+### AdapterTests.test_unselected_fields_do_not_constrain_the_task
+
+This test aims to verify that adapt_record ignores unselected static and extreme fields.
+
+- **Test ID:** TRJ25
+- **Given:** State accompanies a static mask and an unselected float64 field above float32 range.
+- **When:** Select state only.
+- **Expect:** A one-channel trajectory containing state's original values is returned.
+- **Why:** Source records may legitimately retain fields irrelevant to the forecast task.
+
+### DatasetTests.test_construction_and_length_do_not_read_records
+
+This test aims to verify that TrajectoryDataset construction and length are lazy.
+
+- **Test ID:** TRJ26
+- **Given:** Two references and a reader deliberately failing if called.
+- **When:** Construct the dataset and inspect its length.
+- **Expect:** The length is two and the reader has no calls.
+- **Why:** Dataset setup must not materialize trajectories before they are requested.
+
+### DatasetTests.test_references_are_snapshotted_and_wrapper_is_frozen
+
+This test aims to verify that TrajectoryDataset owns its reference sequence.
+
+- **Test ID:** TRJ27
+- **Given:** A caller-owned reference list and a validated forecast task.
+- **When:** Construct the dataset, mutate that list and try replacing its references.
+- **Expect:** The stored tuple keeps the original identity and replacement is refused.
+- **Why:** External mutation must not silently change the dataset's assigned membership.
+
+### DatasetTests.test_references_require_a_list_or_tuple
+
+This test aims to verify that TrajectoryDataset requires explicit ordered references.
+
+- **Test ID:** TRJ28
+- **Given:** A set, iterator, string or mapping instead of a list or tuple.
+- **When:** Construct each dataset.
+- **Expect:** TypeError rejects each container.
+- **Why:** Membership order must be explicit and construction must not consume lazy iterators.
+
+### DatasetTests.test_empty_reference_collection_is_rejected
+
+This test aims to verify that TrajectoryDataset rejects an empty role.
+
+- **Test ID:** TRJ29
+- **Given:** No trajectory references.
+- **When:** Construct a dataset.
+- **Expect:** ValueError rejects the empty collection.
+- **Why:** An experiment role needs observations and must not silently yield no batches.
+
+### DatasetTests.test_references_require_record_refs
+
+This test aims to verify that TrajectoryDataset validates every reference entry.
+
+- **Test ID:** TRJ30
+- **Given:** A valid reference followed by an ID string or Record object.
+- **When:** Construct the dataset.
+- **Expect:** TypeError rejects the unsupported entry without invoking the reader.
+- **Why:** Group identity must remain available before any scientific data are loaded.
+
+### DatasetTests.test_duplicate_record_ids_are_rejected
+
+This test aims to verify that TrajectoryDataset rejects repeated record identities.
+
+- **Test ID:** TRJ31
+- **Given:** The same record ID appears twice with equal or different group IDs.
+- **When:** Construct the dataset.
+- **Expect:** ValueError rejects both duplicate-ID collections.
+- **Why:** Multiplicity must not silently overweight one scientific record.
+
+### DatasetTests.test_distinct_records_may_share_a_group
+
+This test aims to verify that TrajectoryDataset permits related records within one role.
+
+- **Test ID:** TRJ32
+- **Given:** Two distinct record IDs share their declared scientific group.
+- **When:** Construct the dataset.
+- **Expect:** Both references remain present in their supplied order.
+- **Why:** Group separation applies across roles, not to relatives inside one role.
+
+### DatasetTests.test_reader_must_be_callable
+
+This test aims to verify that TrajectoryDataset requires a callable record reader.
+
+- **Test ID:** TRJ33
+- **Given:** None or a record catalog mapping in the reader position.
+- **When:** Construct each dataset.
+- **Expect:** TypeError rejects the reader.
+- **Why:** On-demand reads require an explicit callable contract rather than inferred lookup.
+
+### DatasetTests.test_dataset_task_must_be_a_forecast_config
+
+This test aims to verify that TrajectoryDataset validates its forecast declaration.
+
+- **Test ID:** TRJ34
+- **Given:** A valid reader and references but a mapping or None as task.
+- **When:** Construct each dataset.
+- **Expect:** TypeError rejects the task without a record read.
+- **Why:** Invalid task configuration should fail before lazy access begins.
+
+### DatasetTests.test_indices_require_python_integers
+
+This test aims to verify that TrajectoryDataset rejects unsupported index types.
+
+- **Test ID:** TRJ35
+- **Given:** Boolean, NumPy integer, floating-point, string and slice indices.
+- **When:** Index a one-record dataset with each value.
+- **Expect:** TypeError occurs before invoking the reader.
+- **Why:** Index coercion and implicit slicing could hide unintended reads or membership changes.
+
+### DatasetTests.test_bounds_are_checked_before_reading
+
+This test aims to verify that TrajectoryDataset checks bounds before record I/O.
+
+- **Test ID:** TRJ36
+- **Given:** A two-record dataset and indices two, minus three and a large positive integer.
+- **When:** Request each out-of-range index.
+- **Expect:** IndexError occurs with no reader calls.
+- **Why:** Invalid positions must not trigger expensive reads or wrap into valid membership.
+
+### DatasetTests.test_negative_index_reads_the_corresponding_identity
+
+This test aims to verify that TrajectoryDataset supports ordinary negative indexing.
+
+- **Test ID:** TRJ37
+- **Given:** Two records ordered b then a.
+- **When:** Request index minus one and minus two.
+- **Expect:** The reader receives a then b exactly once per access.
+- **Why:** Negative indexing must follow declared membership order without sorting identities.
+
+### DatasetTests.test_each_access_performs_one_fresh_record_read
+
+This test aims to verify that TrajectoryDataset does not cache loaded trajectories.
+
+- **Test ID:** TRJ38
+- **Given:** A reader returns the same identity first with zero then with 1000 at frame zero.
+- **When:** Request that position twice.
+- **Expect:** Two reader calls occur and each result reflects the corresponding read.
+- **Why:** The dataset must keep memory bounded to requested results and expose source read behavior.
+
+### DatasetTests.test_reader_must_return_a_record
+
+This test aims to verify that TrajectoryDataset validates the reader's return type.
+
+- **Test ID:** TRJ39
+- **Given:** A reader returns None or a field instead of a Record.
+- **When:** Request its dataset position.
+- **Expect:** TypeError rejects the result after exactly one read.
+- **Why:** Adaptation must not accept unvalidated source results by structural coincidence.
+
+### DatasetTests.test_reader_identity_must_match_record_and_group
+
+This test aims to verify that TrajectoryDataset verifies the complete requested identity.
+
+- **Test ID:** TRJ40
+- **Given:** A reader returns the wrong record ID or the wrong group ID.
+- **When:** Request record-a/group-a.
+- **Expect:** ValueError rejects each mismatched reference before adaptation.
+- **Why:** Reading a different scientific identity invalidates the assigned split membership.
+
+### DatasetTests.test_iteration_propagates_reader_index_errors
+
+This test aims to verify that TrajectoryDataset iteration preserves source IndexErrors.
+
+- **Test ID:** TRJ41
+- **Given:** The second record reader call raises an IndexError representing malformed source data.
+- **When:** Consume the dataset iterator after its first valid trajectory.
+- **Expect:** The identical source exception propagates rather than terminating iteration silently.
+- **Why:** Python's implicit sequence iteration would otherwise hide an incomplete experiment role.
+
+### DatasetTests.test_different_trajectories_may_have_different_times_and_grids
+
+This test aims to verify that TrajectoryDataset imposes no cross-record grid equality.
+
+- **Test ID:** TRJ42
+- **Given:** One record has a two-by-three grid and another a three-by-two grid at different times.
+- **When:** Read both trajectories from the same dataset.
+- **Expect:** Each keeps its own shape and physical times.
+- **Why:** Reader-level variation is valid; any batching compatibility rule belongs to a later layer.
+
+### GeneratedIntegrationTests.test_generated_kfold_preparation_and_replay_remain_usable
+
+This test aims to verify that TrajectoryDataset adapts prepared generated k-fold roles.
+
+- **Test ID:** TRJ43
+- **Given:** Six real diffusion trajectories persisted with three cyclic group folds.
+- **When:** Replay the preparation and lazily adapt every saved role through its record catalog.
+- **Expect:** Identities, scientific values, times and source provenance match the saved records.
+- **Why:** The shared adapter must preserve generated experiments alongside external sources.
+
+### GeneratedIntegrationTests.test_generated_holdout_preparation_and_replay_remain_usable
+
+This test aims to verify that TrajectoryDataset adapts prepared generated holdout roles.
+
+- **Test ID:** TRJ44
+- **Given:** Six real diffusion trajectories persisted with two fixed-test repeated holdouts.
+- **When:** Replay the preparation and adapt every saved role through the eager record catalog.
+- **Expect:** Each dataset retains its saved membership and the generated time/channel values.
+- **Why:** Supporting The Well must not remove the existing repeated-holdout experiment path.
+
+### WellIntegrationTests.test_official_roles_keep_native_membership_and_numeric_values
+
+This test aims to verify that TrajectoryDataset consumes official Well role references.
+
+- **Test ID:** TRJ45
+- **Given:** Local train, valid and test HDF5 fixtures with distinct samples and reversed y,x storage.
+- **When:** Read each official role using collection.read and select velocity then density.
+- **Expect:** Exact independent channel values, role identities and native valid provenance survive.
+- **Why:** The integration must map scientific axes while preserving The Well's prescribed assignment.
+
+### WellIntegrationTests.test_well_access_reads_only_requested_sample_and_closes_file
+
+This test aims to verify that TrajectoryDataset defers Well reads to one requested sample.
+
+- **Test ID:** TRJ46
+- **Given:** Indexed local Well fixtures and an unrelated sample corrupted with NaN afterward.
+- **When:** Construct a train dataset and read only its second trajectory twice.
+- **Expect:** Construction reads nothing, both reads succeed, and no HDF5 handle remains open.
+- **Why:** The dataset must neither preload other samples nor cache data or retain file handles.
+
+### WellIntegrationTests.test_helmholtz_selector_uses_the_same_adapter
+
+This test aims to verify that TrajectoryDataset accepts the supported Helmholtz source.
+
+- **Test ID:** TRJ47
+- **Given:** A tiny valid Well file declares helmholtz_staircase and sample-specific times.
+- **When:** Read a test-role trajectory through the shared adapter.
+- **Expect:** The dataset name, native test provenance and physical sample times are retained.
+- **Why:** The adapter must depend on scientific records rather than hard-coded turbulent-source names.
+
+### ImportTests.test_module_import_needs_no_training_or_hdf5_backend
+
+This test aims to verify that importing trajectories requires no training or HDF5 backend.
+
+- **Test ID:** TRJ48
+- **Given:** A fresh interpreter with import hooks rejecting torch, neuralop, lightning and h5py.
+- **When:** Import the trajectories module.
+- **Expect:** Import succeeds without touching any deliberately blocked dependency.
+- **Why:** Scientific adaptation and injected readers must remain usable independently of model stacks.
+
+### AdapterTests.test_unselected_frames_do_not_require_float32_range
+
+This test aims to verify that adapt_record converts only selected observations.
+
+- **Test ID:** TRJ49
+- **Given:** Three ordinary frames followed by a finite float64 frame above float32 range.
+- **When:** Adapt a task selecting only the first three frames.
+- **Expect:** Adaptation succeeds with the exact selected values in float32.
+- **Why:** Conversion must not reject the task because of unselected observations.
+
+## test_data_config.py
+
+### DataConfigTests.test_forecast_keeps_field_order
+
+This test aims to verify that ForecastConfig preserves the requested field order.
+
+- **Test ID:** DCFG01
+- **Given:** Velocity precedes density in an explicit field list.
+- **When:** Construct the forecast declaration.
+- **Expect:** The field tuple is velocity then density.
+- **Why:** Channel packing must follow an explicit reproducible order.
+
+### DataConfigTests.test_forecast_copies_field_list
+
+This test aims to verify that ForecastConfig owns its field selection.
+
+- **Test ID:** DCFG02
+- **Given:** A caller-owned field list contains state.
+- **When:** Construct the declaration and mutate the original list.
+- **Expect:** The declaration still selects only state.
+- **Why:** Caller mutation must not change the experiment task.
+
+### DataConfigTests.test_fields_require_ordered_sequence
+
+This test aims to verify that ForecastConfig rejects unordered or scalar field selections.
+
+- **Test ID:** DCFG03
+- **Given:** A string, set, mapping or None is supplied as fields.
+- **When:** Construct each forecast declaration.
+- **Expect:** Each selection raises TypeError.
+- **Why:** A channel order cannot be inferred from an unordered selection.
+
+### DataConfigTests.test_fields_cannot_be_empty
+
+This test aims to verify that ForecastConfig requires a forecast field.
+
+- **Test ID:** DCFG04
+- **Given:** An empty field list.
+- **When:** Construct the declaration.
+- **Expect:** ValueError names task.fields.
+- **Why:** An empty model state cannot define prediction targets.
+
+### DataConfigTests.test_fields_cannot_repeat
+
+This test aims to verify that ForecastConfig rejects repeated field names.
+
+- **Test ID:** DCFG05
+- **Given:** State is selected twice.
+- **When:** Construct the declaration.
+- **Expect:** ValueError rejects the duplicate.
+- **Why:** A repeated field would silently duplicate prediction channels.
+
+### DataConfigTests.test_field_names_are_nonblank_strings
+
+This test aims to verify that ForecastConfig requires nonblank string field names.
+
+- **Test ID:** DCFG06
+- **Given:** An empty string, whitespace or an integer field name.
+- **When:** Construct each declaration.
+- **Expect:** TypeError or ValueError rejects each name.
+- **Why:** The adapter needs explicit field identities rather than positions.
+
+### DataConfigTests.test_history_requires_python_integer
+
+This test aims to verify that ForecastConfig rejects noninteger history counts.
+
+- **Test ID:** DCFG07
+- **Given:** Boolean, fractional and string history counts.
+- **When:** Construct each forecast declaration.
+- **Expect:** TypeError names task.history.
+- **Why:** History counts must not be coerced from other types.
+
+### DataConfigTests.test_history_is_positive
+
+This test aims to verify that ForecastConfig requires at least one context frame.
+
+- **Test ID:** DCFG08
+- **Given:** Zero and negative history counts.
+- **When:** Construct each forecast declaration.
+- **Expect:** ValueError names task.history.
+- **Why:** Autoregressive prediction needs an initial context.
+
+### DataConfigTests.test_frames_require_python_integer
+
+This test aims to verify that ForecastConfig rejects noninteger total frame counts.
+
+- **Test ID:** DCFG09
+- **Given:** Boolean, fractional and string frame counts.
+- **When:** Construct each declaration.
+- **Expect:** TypeError names task.frames.
+- **Why:** Stored observations are selected by integer counts.
+
+### DataConfigTests.test_frames_include_context_and_target
+
+This test aims to verify that ForecastConfig requires at least two stored frames.
+
+- **Test ID:** DCFG10
+- **Given:** Total frame counts zero, one and negative one.
+- **When:** Construct each declaration.
+- **Expect:** ValueError names task.frames.
+- **Why:** At least one context and one target are needed.
+
+### DataConfigTests.test_history_leaves_forecast_target
+
+This test aims to verify that ForecastConfig rejects history consuming every selected frame.
+
+- **Test ID:** DCFG11
+- **Given:** History is equal to or greater than three selected frames.
+- **When:** Construct the declaration.
+- **Expect:** ValueError identifies the history/frame relationship.
+- **Why:** The task must leave observations to predict.
+
+### DataConfigTests.test_both_well_sources_use_official_membership
+
+This test aims to verify that parse_case_config retains the two supported Well source declarations.
+
+- **Test ID:** DCFG12
+- **Given:** Each supported dataset name with a collection identity and revision.
+- **When:** Parse its official-membership case.
+- **Expect:** A WellSourceConfig retains identity, revision, raw path and the single assignment.
+- **Why:** External experiment configuration must identify the intended immutable collection.
+
+### DataConfigTests.test_generated_configuration_retains_seed_and_parameters
+
+This test aims to verify that parse_case_config preserves generated scientific settings.
+
+- **Test ID:** DCFG13
+- **Given:** A six-record diffusion source with distinct generation and split seeds.
+- **When:** Parse the case.
+- **Expect:** Datum source and split types retain the supplied parameters and seeds.
+- **Why:** Supporting external sources must preserve reproducible generated experiments.
+
+### DataConfigTests.test_repeated_holdout_configuration_is_preserved
+
+This test aims to verify that parse_case_config preserves repeated grouped holdout settings.
+
+- **Test ID:** DCFG14
+- **Given:** Three repeats with one validation group and two fixed test groups.
+- **When:** Parse the generated case.
+- **Expect:** All holdout counts, policy and seed are retained.
+- **Why:** Existing repeated-holdout experiments must remain expressible.
+
+### DataConfigTests.test_fold_selection_preserves_order
+
+This test aims to verify that CaseConfig preserves assignment execution order.
+
+- **Test ID:** DCFG15
+- **Given:** Selected folds are two then zero.
+- **When:** Parse the case.
+- **Expect:** The case retains the tuple two then zero.
+- **Why:** Case execution must follow the declared assignment order.
+
+### DataConfigTests.test_fold_selection_requires_ordered_sequence
+
+This test aims to verify that CaseConfig rejects unordered fold selections.
+
+- **Test ID:** DCFG16
+- **Given:** A scalar, set, mapping or None for folds.
+- **When:** Replace the fold selection in a valid case.
+- **Expect:** TypeError identifies folds.
+- **Why:** Execution order must be supplied explicitly.
+
+### DataConfigTests.test_fold_selection_is_nonempty
+
+This test aims to verify that CaseConfig requires a selected assignment.
+
+- **Test ID:** DCFG17
+- **Given:** An empty fold list.
+- **When:** Replace a valid case selection.
+- **Expect:** ValueError identifies folds.
+- **Why:** A case must name an assignment to execute.
+
+### DataConfigTests.test_fold_indices_are_nonnegative_python_integers
+
+This test aims to verify that CaseConfig validates assignment indices without coercion.
+
+- **Test ID:** DCFG18
+- **Given:** Boolean, fractional, string and negative indices.
+- **When:** Replace a valid case selection with each index.
+- **Expect:** TypeError or ValueError rejects every invalid index.
+- **Why:** Assignments are addressed by nonnegative integer identity.
+
+### DataConfigTests.test_fold_indices_are_unique
+
+This test aims to verify that CaseConfig rejects repeated assignment execution.
+
+- **Test ID:** DCFG19
+- **Given:** Fold zero occurs twice.
+- **When:** Replace a valid case selection.
+- **Expect:** ValueError identifies duplicate folds.
+- **Why:** Duplicate selection must not launch the same experiment twice.
+
+### DataConfigTests.test_generated_fold_indices_are_in_range
+
+This test aims to verify that CaseConfig rejects nonexistent generated assignments.
+
+- **Test ID:** DCFG20
+- **Given:** Index three for a three-fold or three-repeat plan.
+- **When:** Parse each case.
+- **Expect:** ValueError identifies the assignment count.
+- **Why:** A selected index must exist in the declared plan.
+
+### DataConfigTests.test_well_rejects_resampled_split_policies
+
+This test aims to verify that CaseConfig requires official membership for Well sources.
+
+- **Test ID:** DCFG21
+- **Given:** A Well case with either generated split policy.
+- **When:** Parse the case.
+- **Expect:** ValueError requires the official split policy.
+- **Why:** External roles must not be resampled into experimental folds.
+
+### DataConfigTests.test_generated_rejects_official_split_policy
+
+This test aims to verify that CaseConfig rejects official membership for generated sources.
+
+- **Test ID:** DCFG22
+- **Given:** A generated source with an official policy.
+- **When:** Parse the case.
+- **Expect:** ValueError requires a generated split policy.
+- **Why:** Generated data has no native official directory assignment.
+
+### DataConfigTests.test_official_membership_has_only_assignment_zero
+
+This test aims to verify that CaseConfig allows only the single official assignment.
+
+- **Test ID:** DCFG23
+- **Given:** A Well case selecting one or zero followed by one.
+- **When:** Parse each case.
+- **Expect:** ValueError requires folds zero only.
+- **Why:** One official membership must not be presented as repeated evaluation folds.
+
+### DataConfigTests.test_kfold_count_cannot_exceed_records
+
+This test aims to verify that CaseConfig rejects impossible group k-fold declarations.
+
+- **Test ID:** DCFG24
+- **Given:** Seven partitions requested for six records.
+- **When:** Parse the generated case.
+- **Expect:** ValueError identifies n_splits.
+- **Why:** There cannot be more independent groups than records.
+
+### DataConfigTests.test_holdout_counts_leave_training_records
+
+This test aims to verify that CaseConfig rejects holdout counts consuming the population.
+
+- **Test ID:** DCFG25
+- **Given:** Three validation and three test groups for six records.
+- **When:** Parse the generated case.
+- **Expect:** ValueError requires records for training.
+- **Why:** Even the maximum possible group count must leave a training role.
+
+### DataConfigTests.test_source_discriminators_are_explicit
+
+This test aims to verify that parse_case_config rejects unsupported source/provider combinations.
+
+- **Test ID:** DCFG26
+- **Given:** Missing or incompatible generated/external provider selectors.
+- **When:** Parse each source declaration.
+- **Expect:** ValueError identifies the source selector.
+- **Why:** A provider must not be guessed from its other fields.
+
+### DataConfigTests.test_unknown_keys_are_rejected
+
+This test aims to verify that parse_case_config rejects ignored settings at each declaration level.
+
+- **Test ID:** DCFG27
+- **Given:** An extra key at case, source, split or task level.
+- **When:** Parse each modified declaration.
+- **Expect:** ValueError names the unknown key.
+- **Why:** Misspellings and resampling controls must not be silently ignored.
+
+### DataConfigTests.test_missing_keys_are_rejected
+
+This test aims to verify that parse_case_config rejects incomplete case declarations.
+
+- **Test ID:** DCFG28
+- **Given:** A required case, source, split or task setting is absent.
+- **When:** Parse each incomplete declaration.
+- **Expect:** ValueError identifies the missing key.
+- **Why:** Required scientific choices must not acquire accidental defaults.
+
+### DataConfigTests.test_official_policy_rejects_seed
+
+This test aims to verify that parse_case_config rejects a seed on official membership.
+
+- **Test ID:** DCFG29
+- **Given:** A Well split declares policy official and seed 43.
+- **When:** Parse the case.
+- **Expect:** ValueError names the extra seed.
+- **Why:** Official directory membership is not a random split.
+
+### DataConfigTests.test_paths_preserve_literal_components
+
+This test aims to verify that parse_case_config joins paths without changing their meaning.
+
+- **Test ID:** DCFG30
+- **Given:** Relative paths contain parent, home and environment markers.
+- **When:** Parse with an explicit absolute base.
+- **Expect:** Both paths retain their literal components below that base.
+- **Why:** Lexical cleanup can change path meaning when symlinks are present.
+
+### DataConfigTests.test_relative_paths_require_absolute_base
+
+This test aims to verify that parse_case_config requires an explicit absolute path base.
+
+- **Test ID:** DCFG31
+- **Given:** Relative input/output paths with no base or a relative base.
+- **When:** Parse each case.
+- **Expect:** ValueError identifies the missing or relative base.
+- **Why:** The working directory must not implicitly choose the dataset.
+
+### DataConfigTests.test_absolute_paths_need_no_base
+
+This test aims to verify that parse_case_config preserves explicit absolute paths.
+
+- **Test ID:** DCFG32
+- **Given:** Absolute raw and artifact paths without base_dir.
+- **When:** Parse the case.
+- **Expect:** Both absolute locations are retained.
+- **Why:** Server configurations can state their locations directly.
+
+### DataConfigTests.test_direct_case_requires_absolute_artifact_path
+
+This test aims to verify that CaseConfig requires direct callers to supply an absolute output location.
+
+- **Test ID:** DCFG33
+- **Given:** An otherwise valid case with a relative artifact path.
+- **When:** Replace the output declaration.
+- **Expect:** ValueError names artifact_path.
+- **Why:** Typed construction must not silently use process working-directory state.
+
+### DataConfigTests.test_input_and_output_declarations_must_differ
+
+This test aims to verify that CaseConfig rejects identical Well input/output paths.
+
+- **Test ID:** DCFG34
+- **Given:** A Well artifact path equal to its raw dataset directory.
+- **When:** Parse the case.
+- **Expect:** ValueError identifies the two path declarations.
+- **Why:** Experiment output must have its own declared location.
+
+### DataConfigTests.test_parsing_preserves_caller_mapping
+
+This test aims to verify that parse_case_config leaves caller-owned mappings unchanged.
+
+- **Test ID:** DCFG35
+- **Given:** Nested generated and Well request dictionaries.
+- **When:** Parse each declaration.
+- **Expect:** Each original dictionary equals its untouched copy.
+- **Why:** Parsing must not consume discriminator keys or alter scientific settings.
+
+### DataConfigTests.test_parsed_parameters_are_snapshots
+
+This test aims to verify that parse_case_config retains immutable generated parameter values.
+
+- **Test ID:** DCFG36
+- **Given:** Caller-owned generated parameters.
+- **When:** Parse then change the original parameters.
+- **Expect:** The parsed parameters retain their original values and reject assignment.
+- **Why:** Later caller mutation must not change experiment provenance.
+
+### DataConfigTests.test_parsing_has_no_data_or_random_side_effects
+
+This test aims to verify that parse_case_config does not read data or generate memberships.
+
+- **Test ID:** DCFG37
+- **Given:** Filesystem resolution, generation, indexing, split-making and RNG calls are forced to fail.
+- **When:** Parse generated and Well cases with nonexistent paths.
+- **Expect:** Both declarations succeed without triggering any guarded operation.
+- **Why:** Inspecting configuration must remain cheap and independent of local datasets.
+
+### DataConfigTests.test_import_does_not_require_training_or_hdf5
+
+This test aims to verify that data_config imports without model or HDF5 libraries.
+
+- **Test ID:** DCFG38
+- **Given:** A fresh interpreter rejects imports of torch, neuralop, lightning, h5py and the_well.
+- **When:** Import and construct an official split declaration.
+- **Expect:** The interpreter succeeds without those dependencies.
+- **Why:** Configuration inspection must not require the training or reader backend.
+
+### DataConfigTests.test_current_campaign_remains_expressible
+
+This test aims to verify that parse_case_config preserves every currently declared generated campaign case.
+
+- **Test ID:** DCFG39
+- **Given:** The current all_experiments.json per-case source, split, fold and task settings.
+- **When:** Parse each canonical case using the shared declaration parser.
+- **Expect:** Every source setting, selected fold and forecast setting is retained.
+- **Why:** The schema change must preserve existing generated experiment definitions.
+
+### DataConfigTests.test_recipe_availability_is_deferred
+
+This test aims to verify that parse_case_config retains a generated recipe selector without invoking a solver.
+
+- **Test ID:** DCFG40
+- **Given:** A declaration selecting forced_navier_stokes.
+- **When:** Parse its source and generated split.
+- **Expect:** The selector is retained without generation.
+- **Why:** Source configuration must not become a second recipe registry.
+
+### DataConfigTests.test_parsed_kfold_case_prepares_and_replays
+
+This test aims to verify that parsed generated declarations work with real Datum group-fold preparation.
+
+- **Test ID:** DCFG41
+- **Given:** Six small diffusion trajectories and three group folds.
+- **When:** Prepare and reload using the parsed source and split.
+- **Expect:** All six records and three disjoint 2/2/2 role assignments are restored.
+- **Why:** Generated experiments need working declarations beyond parser acceptance.
+
+### DataConfigTests.test_parsed_holdout_case_prepares_and_replays
+
+This test aims to verify that parsed generated declarations work with real Datum repeated holdout preparation.
+
+- **Test ID:** DCFG42
+- **Given:** Six diffusion records with three repeated fixed-test holdouts.
+- **When:** Prepare and reload using the parsed source and split.
+- **Expect:** All repeats have 3/1/2 roles and share the same test references.
+- **Why:** The external source extension must retain the existing holdout protocol.
+
+### DataConfigTests.test_case_declaration_is_frozen
+
+This test aims to verify that CaseConfig cannot be modified in place.
+
+- **Test ID:** DCFG43
+- **Given:** A parsed generated case.
+- **When:** Assign a different case name.
+- **Expect:** FrozenInstanceError rejects the assignment.
+- **Why:** A validated case must remain stable for its consumers.
+
+### DataConfigTests.test_case_copies_fold_selection
+
+This test aims to verify that CaseConfig owns its selected fold list.
+
+- **Test ID:** DCFG44
+- **Given:** A caller-owned selection of folds two then zero.
+- **When:** Parse the case and reverse the original list.
+- **Expect:** The parsed selection remains two then zero.
+- **Why:** Caller mutation must not change the validated execution order.
+
+## test_evaluation.py
+
+### EvaluationTests.test_evaluation_source_uses_history_plus_forecast
+
+This test aims to verify that evaluation generates history plus forecast frames.
+
+- **Test ID:** EV01
+- **Given:** A trained source with two history frames and a request for four predictions.
+- **When:** Build the source configuration for a 16x16 evaluation grid.
+- **Expect:** The source requests six frames at size 16 and keeps the original time spacing.
+- **Why:** A forecast step needs a target after the complete input history.
+
+### EvaluationTests.test_evaluation_source_does_not_mutate_training_source
+
+This test aims to verify that evaluation leaves the training source unchanged.
+
+- **Test ID:** EV02
+- **Given:** A saved 8x8, four-frame training source.
+- **When:** Build an evaluation source with a new size and horizon.
+- **Expect:** The original source and its parameters remain unchanged.
+- **Why:** Evaluation must not alter the provenance of the trained models.
+
+### EvaluationTests.test_original_seed_is_rejected
+
+This test aims to verify that evaluation rejects the training population's seed.
+
+- **Test ID:** EV03
+- **Given:** A training population generated with seed 31.
+- **When:** Request independent evaluation with that same seed.
+- **Expect:** A ValueError identifies the seed conflict.
+- **Why:** A separate grid or horizon does not make the sampled initial conditions independent.
+
+### EvaluationTests.test_one_hundred_steps_generate_history_and_targets
+
+This test aims to verify that a 100-step forecast includes the input history.
+
+- **Test ID:** EV07
+- **Given:** A training history of 10 frames.
+- **When:** Request 100 forecast steps at 128x128.
+- **Expect:** Datum is configured to save 110 frames at 128x128.
+- **Why:** Forecast length counts targets, not the observed history.
+
+### EvaluationTests.test_normalized_checkpoint_requires_scale
+
+This test aims to verify that normalized checkpoints require their saved scale.
+
+- **Test ID:** EV08
+- **Given:** A run configured for max-absolute normalization and a checkpoint without a scale.
+- **When:** Load the checkpoint for evaluation.
+- **Expect:** A ValueError identifies the missing scale.
+- **Why:** Predictions cannot be evaluated in physical units without training normalization.
+
+### EvaluationTests.test_matching_scientific_group_is_rejected
+
+This test aims to verify that evaluation rejects overlap with the original population.
+
+- **Test ID:** EV04
+- **Given:** An original manifest and a generated test record with the same group ID.
+- **When:** Check evaluation data independence.
+- **Expect:** A ValueError names the overlapping group.
+- **Why:** Training, validation and old test relatives must not enter independent evaluation.
+
+### EvaluationTests.test_comparison_ignores_old_data_paths
+
+This test aims to verify that moved data paths do not block model comparison.
+
+- **Test ID:** EV09
+- **Given:** Two saved models with the same source and history but different old data paths.
+- **When:** Resolve their shared evaluation settings.
+- **Expect:** The models are accepted as sharing the same source.
+- **Why:** A saved directory path does not define the scientific test population.
+
+### EvaluationTests.test_comparison_rejects_different_source_settings
+
+This test aims to verify that model comparison rejects different training sources.
+
+- **Test ID:** EV10
+- **Given:** Two saved models whose source configurations use different seeds.
+- **When:** Resolve their shared evaluation settings.
+- **Expect:** A ValueError identifies the incompatible run.
+- **Why:** One evaluation must have an unambiguous original population and PDE.
+
+### EvaluationTests.test_numerical_solver_cap_can_be_reduced
+
+This test aims to verify that evaluation can override a numerical solver cap.
+
+- **Test ID:** EV05
+- **Given:** A source with max_step 0.001.
+- **When:** Build a higher-resolution source with max_step 0.0005.
+- **Expect:** The numerical cap changes without changing the observation interval.
+- **Why:** Refining the grid can require smaller integration steps.
+
+### EvaluationTests.test_multi_model_fine_grid_and_longer_rollout
+
+This test aims to verify that saved models evaluate a longer fine-grid forecast.
+
+- **Test ID:** EV06
+- **Given:** FNO, SNO and LSNO checkpoints for 8x8, four-frame diffusion trajectories.
+- **When:** Evaluate them at 16x16 for four forecasts using two independently seeded trajectories.
+- **Expect:** Data, each model's four predictions, metrics, provenance and field plots are saved.
+- **Why:** Resolution transfer and longer rollouts must work together without training-data leakage.
+
+### EvaluationTests.test_gif_stride_preserves_actual_steps_and_time
+
+This test aims to verify that GIF frames retain their actual forecast time.
+
+- **Test ID:** EV11
+- **Given:** Six forecasts, history two and observation times 0.2 through 0.7.
+- **When:** Animate with a stride of two.
+- **Expect:** Forecasts 1, 3, 5 and 6 appear with their original time and frame labels.
+- **Why:** Skipping animation frames must not misrepresent the simulation timeline.
+
+### EvaluationTests.test_comparison_gif_shows_every_model_and_error
+
+This test aims to verify that a comparison GIF animates every model's error.
+
+- **Test ID:** EV13
+- **Given:** A numerical trajectory and two models with distinct predictions.
+- **When:** Render their comparison GIF.
+- **Expect:** Each frame shows the reference and both models with their signed errors.
+- **Why:** A shared animation must compare every model against the same trajectory.
+
+### EvaluationTests.test_gif_field_color_limits_follow_numerical_trajectory
+
+This test aims to verify that GIF field colors use numerical limits.
+
+- **Test ID:** EV14
+- **Given:** Numerical values from -3 to 4 and predictions from -100 to 100.
+- **When:** Render a GIF that skips the frame containing the numerical minimum.
+- **Expect:** Every numerical and prediction field uses fixed limits -3 and 4.
+- **Why:** Prediction outliers must not wash out comparable numerical fields.
+
+### EvaluationTests.test_gif_stride_must_be_positive
+
+This test aims to verify that evaluation rejects a nonpositive GIF stride.
+
+- **Test ID:** EV12
+- **Given:** A GIF stride of zero.
+- **When:** Start evaluation.
+- **Expect:** A ValueError identifies gif_stride before data generation.
+- **Why:** Animation sampling needs a positive interval.
+
+### EvaluationTests.test_independent_evaluation_rejects_well_before_generation
+
+This test aims to verify that independent evaluation rejects external Well populations.
+
+- **Test ID:** EV15
+- **Given:** A saved Well run using its official membership and an unread local raw path.
+- **When:** Request a generated evaluation population.
+- **Expect:** Evaluation reports the official-test requirement without generating data or output.
+- **Why:** Independent simulation controls cannot resample a fixed external benchmark.
+
+## test_model_comparison.py
+
+### ModelComparisonTests.test_final_statistics_report_mean_square
+
+This test aims to verify that final statistics report the prediction mean square.
+
+- **Test ID:** MC01
+- **Given:** Two scalar frames with known predicted values.
+- **When:** Calculate final-frame statistics.
+- **Expect:** The mean square matches the hand calculation across all pixels.
+- **Why:** The table must report a meaningful final-frame field statistic.
+
+### ModelComparisonTests.test_final_statistics_average_each_peak_ratio
+
+This test aims to verify that peak ratios are averaged per trajectory.
+
+- **Test ID:** MC08
+- **Given:** Two scalar frames with different reference and predicted peaks.
+- **When:** Calculate final-frame statistics.
+- **Expect:** The peak ratio is the mean of the two individual ratios.
+- **Why:** Each trajectory must contribute equally despite its field scale.
+
+### ModelComparisonTests.test_mean_square_standard_deviation_uses_trajectory_values
+
+This test aims to verify that mean-square SD is computed across trajectories.
+
+- **Test ID:** MC11
+- **Given:** Two final predictions with per-trajectory mean squares 2 and 8.
+- **When:** Calculate final-frame statistics.
+- **Expect:** The population standard deviation of the mean squares is 3.
+- **Why:** SD must describe variability between trajectories rather than pixels.
+
+### ModelComparisonTests.test_peak_ratio_standard_deviation_uses_trajectory_values
+
+This test aims to verify that peak-ratio SD is computed across trajectories.
+
+- **Test ID:** MC12
+- **Given:** Two final fields with predicted-to-reference peak ratios 1 and 2.
+- **When:** Calculate final-frame statistics.
+- **Expect:** The population standard deviation of the ratios is 0.5.
+- **Why:** The table must report variation of the same quantity it averages.
+
+### ModelComparisonTests.test_comparison_figure_has_no_overshoot
+
+This test aims to verify that the comparison figure omits overshoot.
+
+- **Test ID:** MC07
+- **Given:** Two models with relative errors, mean squares and peak ratios.
+- **When:** Plot their forecast comparison.
+- **Expect:** Both models and the remaining metrics appear without overshoot text.
+- **Why:** The figure should contain only the requested comparison metrics.
+
+### ModelComparisonTests.test_comparison_table_shows_standard_deviations
+
+This test aims to verify that the table displays across-trajectory standard deviations.
+
+- **Test ID:** MC09
+- **Given:** Two steps and known field and peak statistics with standard deviations.
+- **When:** Plot one model's forecast comparison.
+- **Expect:** Each metric and the reference show their mean and standard deviation; mean squares use scientific notation.
+- **Why:** The table must show trajectory variability for every reported statistic.
+
+### ModelComparisonTests.test_comparison_curve_shows_standard_deviation
+
+This test aims to verify that rollout error bars display standard deviations.
+
+- **Test ID:** MC10
+- **Given:** A first-step mean relative error of 10% with standard deviation 2%.
+- **When:** Plot the forecast comparison.
+- **Expect:** Its first error bar spans 8% to 12%.
+- **Why:** The whiskers must correspond to across-trajectory variability.
+
+### ModelComparisonTests.test_curve_markers_align_with_error_bars
+
+This test aims to verify that every curve marker aligns with its error bar.
+
+- **Test ID:** MC17
+- **Given:** A 40-step forecast with different means and standard deviations per step.
+- **When:** Plot its rollout curve and error bars.
+- **Expect:** The markers and error bars share the same forecast steps and mean values.
+- **Why:** Error bars must be visibly attached to the points they describe.
+
+### ModelComparisonTests.test_comparison_curve_clips_lower_error_bar_at_zero
+
+This test aims to verify that the lower error bar stops at zero.
+
+- **Test ID:** MC15
+- **Given:** A first-step mean relative error of 1% with standard deviation 3%.
+- **When:** Plot the forecast comparison.
+- **Expect:** Its first error bar spans 0% to 4%.
+- **Why:** Relative errors cannot be negative and the plot labels this truncation.
+
+### ModelComparisonTests.test_vorticity_table_scales_enstrophy_standard_deviation
+
+This test aims to verify that enstrophy SD uses half the squared-field SD.
+
+- **Test ID:** MC16
+- **Given:** Mean squared vorticity 0.5 ± 0.1 and reference 0.7 ± 0.2.
+- **When:** Plot a vorticity comparison.
+- **Expect:** Enstrophy is 0.25 ± 0.05 and the reference is 0.35 ± 0.1.
+- **Why:** Both the mean and SD must reflect the one-half enstrophy convention.
+
+### ModelComparisonTests.test_peak_ratio_rejects_zero_reference
+
+This test aims to verify that final statistics reject an undefined peak ratio.
+
+- **Test ID:** MC02
+- **Given:** A final reference frame whose values are all zero.
+- **When:** Calculate final-frame statistics.
+- **Expect:** A ValueError identifies the undefined peak ratio.
+- **Why:** Division by a zero reference peak must not produce a misleading number.
+
+### ModelComparisonTests.test_different_history_lengths_are_rejected
+
+This test aims to verify that comparisons reject different history lengths.
+
+- **Test ID:** MC03
+- **Given:** Two runs with the same case and split but different history lengths.
+- **When:** Compare the selected runs.
+- **Expect:** A ValueError identifies different saved forecasting tasks.
+- **Why:** Models must be assessed with the same forecast origin and test data.
+
+### ModelComparisonTests.test_no_saved_models_reports_fold
+
+This test aims to verify that comparison discovery reports an empty fold.
+
+- **Test ID:** MC04
+- **Given:** A problem directory with an empty runs folder.
+- **When:** Search for saved runs in fold 2.
+- **Expect:** A ValueError identifies the fold and runs directory.
+- **Why:** A missing model must not result in a blank comparison figure.
+
+### ModelComparisonTests.test_evaluation_averages_each_trajectorys_relative_error
+
+This test aims to verify that evaluation averages relative errors per trajectory.
+
+- **Test ID:** MC06
+- **Given:** Two test trajectories with different amplitudes and relative errors.
+- **When:** Evaluate two forecast steps with deterministic model predictions.
+- **Expect:** Mean relative L2 is 25% at step one and 75% at step two.
+- **Why:** Each trajectory must contribute equally regardless of its field amplitude.
+
+### ModelComparisonTests.test_evaluation_reports_error_standard_deviation
+
+This test aims to verify that evaluation reports relative-error SD per step.
+
+- **Test ID:** MC13
+- **Given:** Two trajectories with errors 50% and 0%, then 100% and 50%.
+- **When:** Evaluate their forecast steps.
+- **Expect:** Population standard deviation is 25% at both steps.
+- **Why:** The curve's error bars must reflect variability between trajectories.
+
+### ModelComparisonTests.test_evaluation_reports_reference_mean_square_standard_deviation
+
+This test aims to verify that evaluation reports reference mean-square SD.
+
+- **Test ID:** MC14
+- **Given:** Two final reference frames with scalar values 4 and 8.
+- **When:** Evaluate the two forecasts.
+- **Expect:** Reference mean square is 40 with population standard deviation 24.
+- **Why:** The reference table value should include its variation across trajectories.
+
+### ModelComparisonTests.test_saved_models_create_comparison_figure
+
+This test aims to verify that comparison evaluates saved models on their test fold.
+
+- **Test ID:** MC05
+- **Given:** A moved problem folder with normalized FNO and LSNO runs.
+- **When:** Compare their best checkpoints after removing run metadata and scale files.
+- **Expect:** Both models are plotted in a PNG in the problem's comparison directory.
+- **Why:** Saved data, checkpoint restoration, scaling and rendering must work together.
+
+### ModelComparisonTests.test_well_saved_test_data_preserves_official_membership
+
+This test aims to verify that saved-model comparison loads official Well membership.
+
+- **Test ID:** MC18
+- **Given:** A saved Well snapshot and separate native HDF5 files for all roles.
+- **When:** Restore test data through the comparison loader.
+- **Expect:** The source case stays lazy and returns native test values 200 through 217.
+- **Why:** Comparison must use authoritative external identities without generated CSV files.
+
+### ModelComparisonTests.test_unknown_physical_timeline_uses_step_label
+
+This test aims to verify that Well comparison plots do not invent a common timestep.
+
+- **Test ID:** MC19
+- **Given:** A plot description with no shared physical timeline.
+- **When:** Plot a forecast comparison.
+- **Expect:** The horizontal axis says Autoregressive step without a delta time.
+- **Why:** External trajectories may have different physical observation times.
+
+### ModelComparisonTests.test_comparison_rejects_different_saved_membership
+
+This test aims to verify that comparison rejects inconsistent saved record roles.
+
+- **Test ID:** MC20
+- **Given:** A generated case and a valid run snapshot with swapped train/test roles.
+- **When:** Validate the run's comparison data contract.
+- **Expect:** A same-membership error occurs before checkpoint evaluation.
+- **Why:** Model curves must summarize exactly the same test identities.
+
+### ModelComparisonTests.test_comparison_output_alias_cannot_write_into_raw_well
+
+This test aims to verify that comparison output aliases cannot write raw Well data.
+
+- **Test ID:** MC21
+- **Given:** A Well run whose artifact comparisons directory symlinks to the raw collection.
+- **When:** Request its default comparison figure with evaluation deliberately forbidden.
+- **Expect:** Path overlap is rejected before evaluating models or writing an image.
+- **Why:** Disjoint declared artifact roots do not make symlinked output children safe.
+
 ## test_all_experiments.py
 
 ### AllExperimentsTests.test_campaign_uses_mse_for_training
@@ -24,25 +2699,25 @@ This test aims to verify that the campaign declares each model's settings.
 - **Expect:** LSNO, SNO and FNO each have explicit architecture settings.
 - **Why:** Readers must be able to find each model's configurable settings in one place.
 
-### AllExperimentsTests.test_campaign_has_one_model_section_and_data_folds
+### AllExperimentsTests.test_campaign_has_one_model_section_and_per_case_folds
 
 This test aims to verify that the campaign declares models and folds once.
 
 - **Test ID:** AE24
 - **Given:** The all-experiments JSON configuration.
 - **When:** Inspect its top-level sections and data settings.
-- **Expect:** Models are in models, folds are in data.folds, and model and comparison are absent.
+- **Expect:** Models are in models, each case declares its folds, and model and comparison are absent.
 - **Why:** The configuration should have one clear place for each choice.
 
-### AllExperimentsTests.test_resume_accepts_equivalent_older_plan
+### AllExperimentsTests.test_resume_rejects_removed_plan_schema
 
-This test aims to verify that an equivalent older plan can resume.
+This test aims to verify that resume rejects an obsolete configuration schema.
 
 - **Test ID:** AE25
 - **Given:** A saved plan with the earlier base-model section and equivalent resolved models.
-- **When:** Compare it with the current campaign plan for a 64-point case.
-- **Expect:** The plans match after resolving all model settings.
-- **Why:** Reorganizing the configuration must not prevent an unchanged run from resuming.
+- **When:** Compare it with the current canonical campaign plan.
+- **Expect:** The plans do not match the canonical saved configuration.
+- **Why:** Resume must reproduce the exact saved canonical configuration without legacy fallbacks.
 
 ### AllExperimentsTests.test_resume_rejects_a_changed_model_architecture
 
@@ -50,7 +2725,7 @@ This test aims to verify that resume rejects a changed model architecture.
 
 - **Test ID:** AE26
 - **Given:** A saved plan with a different LSNO core width.
-- **When:** Compare it with the current campaign plan for a 64-point case.
+- **When:** Compare it with the current canonical campaign plan.
 - **Expect:** The plans do not match.
 - **Why:** A checkpoint must not be resumed with a different architecture.
 
@@ -84,14 +2759,14 @@ This test aims to verify that the campaign does not require a problem selection.
 - **Expect:** The configuration has no case field.
 - **Why:** Every configured problem should be included by default.
 
-### AllExperimentsTests.test_campaign_schedules_all_sixteen_cases
+### AllExperimentsTests.test_campaign_schedules_all_fifteen_cases
 
 This test aims to verify that the complete campaign schedules every problem.
 
 - **Test ID:** AE15
 - **Given:** The all-experiments configuration with CPU execution for the scheduling check.
 - **When:** Start the campaign without a case index.
-- **Expect:** Each of the sixteen case indices is passed to the comparison runner.
+- **Expect:** Each of the fifteen case indices is passed to the comparison runner.
 - **Why:** No problem should be omitted from the configured campaign.
 
 ### AllExperimentsTests.test_all_generated_problem_variants_are_present
@@ -101,7 +2776,7 @@ This test aims to verify that the configuration includes every planned generated
 - **Test ID:** AE01
 - **Given:** The requested diffusion, wave, advection, Burgers, Navier-Stokes and Euler variants.
 - **When:** Read the complete configuration.
-- **Expect:** All sixteen named cases appear once with distinct preparation paths.
+- **Expect:** All fifteen named cases appear once with distinct preparation paths.
 - **Why:** Each requested problem must be addressable as a separate array job.
 
 ### AllExperimentsTests.test_each_case_uses_requested_trajectory_count_and_observations
@@ -114,35 +2789,35 @@ This test aims to verify that every case requests the same trajectory and time s
 - **Expect:** Each requests 1,280 trajectories and 50 frames.
 - **Why:** All comparisons must use the requested sample count and frame count.
 
-### AllExperimentsTests.test_forced_flow_uses_reference_generation_settings
+### AllExperimentsTests.test_deferred_recipe_retains_its_numerical_declaration
 
-This test aims to verify that the forced-flow case specifies its numerical recipe.
+This test aims to verify that case parsing retains a deferred recipe's numerical settings.
 
 - **Test ID:** AE16
-- **Given:** The appended forced_navier_stokes campaign case.
-- **When:** Inspect the source parameters.
+- **Given:** An explicit forced_navier_stokes declaration for a recipe that is not implemented.
+- **When:** Parse the canonical case without invoking a solver.
 - **Expect:** It uses a 256-point solve grid, 64-point output, unit observations and 1e-4 integration steps.
-- **Why:** A data comparison needs the intended grid and time scales to be explicit.
+- **Why:** Configuration validation must preserve numerical intent while recipe availability remains a generation check.
 
-### AllExperimentsTests.test_forced_flow_observations_begin_at_one
+### AllExperimentsTests.test_unimplemented_recipe_is_rejected_by_generation
 
-This test aims to verify that the forced-flow case starts observations at time one.
+This test aims to verify that generation rejects a declared recipe without a solver.
 
 - **Test ID:** AE18
-- **Given:** The forced-flow case with a small grid and a shorter integration run.
-- **When:** Generate two observations at the configured interval of one.
-- **Expect:** Their physical times are one and two.
-- **Why:** This recipe starts after one observation interval, not at time zero.
+- **Given:** A forced_navier_stokes declaration reduced to a small numerical request.
+- **When:** Invoke the generated-source dispatcher.
+- **Expect:** A ValueError identifies the unsupported recipe.
+- **Why:** A valid declaration must not silently substitute another PDE implementation.
 
-### AllExperimentsTests.test_forced_flow_case_prepares_disjoint_trajectories
+### AllExperimentsTests.test_source_loader_reports_unimplemented_recipe
 
-This test aims to verify that load_case prepares the configured forced-flow source.
+This test aims to verify that source-case preparation propagates an unavailable recipe.
 
 - **Test ID:** AE17
-- **Given:** The forced-flow case reduced to ten trajectories on an eight-point grid.
-- **When:** Prepare it through the training data API using five folds.
-- **Expect:** Train, validation and test contain six, two and two disjoint groups.
-- **Why:** Training must consume generated trajectories without leaking their groups.
+- **Given:** A small forced_navier_stokes declaration with a valid generated split.
+- **When:** Load it through the runner's source-case API.
+- **Expect:** A ValueError identifies the unsupported recipe before a preparation is published.
+- **Why:** The runner must preserve generation failures instead of training on a substitute.
 
 ### AllExperimentsTests.test_each_case_can_generate_its_declared_field
 
@@ -161,7 +2836,7 @@ This test aims to verify that every case records observations at the configured 
 - **Test ID:** AE09
 - **Given:** The original cases' numerical settings, with one record and two frames.
 - **When:** Generate a trajectory using Datum.
-- **Expect:** Its observation times are zero and 0.01.
+- **Expect:** Its observation times are zero and the configured dt times stride.
 - **Why:** Forecast steps must correspond to the requested physical time interval.
 
 ### AllExperimentsTests.test_model_dimensions_follow_each_data_shape
@@ -234,14 +2909,14 @@ This test aims to verify that the comparison selects every configured fold.
 - **Expect:** The selected folds are zero, one, two, three and four in order.
 - **Why:** Every fold must get its own trained models and test comparison.
 
-### AllExperimentsTests.test_all_case_directories_use_the_shared_root
+### AllExperimentsTests.test_all_case_directories_use_declared_artifact_paths
 
-This test aims to verify that every case directory is named under one shared root.
+This test aims to verify that every case directory follows its explicit artifact path.
 
 - **Test ID:** AE13
-- **Given:** The all-experiments configuration and its shared data root.
+- **Given:** The all-experiments configuration with explicit per-case artifact paths.
 - **When:** Load the comparison settings.
-- **Expect:** Each preparation path is the resolved root followed by its case name.
+- **Expect:** Each artifact path resolves relative to the configuration file.
 - **Why:** Data, model runs and comparison artifacts should be organized by problem.
 
 ### AllExperimentsTests.test_campaign_uses_the_requested_training_duration
@@ -251,7 +2926,7 @@ This test aims to verify that each model uses the requested training duration.
 - **Test ID:** AE11
 - **Given:** The complete experiment configuration.
 - **When:** Read its training and pretraining settings.
-- **Expect:** Joint training uses 500 epochs and LSNO pretraining uses 50 epochs.
+- **Expect:** Joint training uses 150 epochs and transport pretraining is disabled.
 - **Why:** The campaign must preserve the configured full training protocol.
 
 ### AllExperimentsTests.test_two_channel_case_trains_and_saves_both_channel_comparisons
@@ -276,295 +2951,187 @@ This test aims to verify that the wave case runs all three models end to end.
 
 ## test_runner_progress.py
 
+### RunnerProgressTests.test_workers_report_normalization_scales
+
+This test aims to verify that workers report the scales used for their inputs.
+
+- **Test ID:** RPR16
+- **Given:** Pretraining, joint training and testing with two channel scales.
+- **When:** Start each worker with its training operation replaced by a stub.
+- **Expect:** Each stage names its inputs and shows both scales with run context.
+- **Why:** Users need to see when and how fields are normalized.
+
+### RunnerProgressTests.test_evaluation_workers_report_prediction_denormalization
+
+This test aims to verify that evaluation workers report prediction restoration.
+
+- **Test ID:** RPR17
+- **Given:** Joint training and testing with two channel scales.
+- **When:** Start each worker with its training operation replaced by a stub.
+- **Expect:** Each reports restoring its predictions for physical-unit relative L2.
+- **Why:** Users need to know which metrics use physical units and the scale used.
+
+### RunnerProgressTests.test_disabled_normalization_does_not_report_scaling
+
+This test aims to verify that unscaled workers do not claim to scale fields.
+
+- **Test ID:** RPR18
+- **Given:** Pretraining, joint training and testing with no normalization scale.
+- **When:** Start each worker with its training operation replaced by a stub.
+- **Expect:** No normalization or denormalization message is printed.
+- **Why:** Progress messages must reflect the configured operations.
+
 ### RunnerProgressTests.test_fresh_training_reports_starting_from_scratch
+
+This test aims to verify that fresh training reports a scratch start.
 
 - **Test ID:** RPR09
 - **Given:** A fresh run without transport pretraining.
 - **When:** Start joint training.
-- **Expect:** The log reports that no joint checkpoint is loaded and training starts from scratch.
-- **Why:** A new run's initialization must be clear.
+- **Expect:** The message says no joint checkpoint will be loaded and training starts from scratch.
+- **Why:** A new run's initialization should be clear even if unrelated checkpoints exist.
 
 ### RunnerProgressTests.test_resume_without_joint_checkpoint_reports_starting_from_scratch
+
+This test aims to verify that a resume without a checkpoint reports a scratch start.
 
 - **Test ID:** RPR10
 - **Given:** A resumed run without a joint checkpoint or transport pretraining.
 - **When:** Start joint training.
-- **Expect:** The log reports that the checkpoint is absent and training starts from scratch.
-- **Why:** A resumed experiment does not always restore model weights.
+- **Expect:** The message says the run has no joint checkpoint and starts from scratch.
+- **Why:** Users must know whether an interrupted run actually restored model weights.
 
 ### RunnerProgressTests.test_fresh_joint_training_reports_pretrained_initialization
 
+This test aims to verify that fresh joint training reports pretrained initialization.
+
 - **Test ID:** RPR11
 - **Given:** A fresh joint run with transport pretraining enabled.
-- **When:** Start joint training.
-- **Expect:** The log identifies pretrained initialization and says no joint checkpoint is loaded.
-- **Why:** Pretrained weights must not be described as starting from scratch.
+- **When:** Start joint training using the pretrained model.
+- **Expect:** The message says no joint checkpoint is loaded and identifies pretrained weights.
+- **Why:** Pretrained initialization must not be described as starting from scratch.
 
 ### RunnerProgressTests.test_fresh_pretraining_reports_starting_from_scratch
 
+This test aims to verify that fresh transport pretraining reports a scratch start.
+
 - **Test ID:** RPR12
-- **Given:** Fresh transport pretraining.
-- **When:** Start its training stage.
-- **Expect:** The log says no checkpoint is loaded and pretraining starts from scratch.
-- **Why:** Users should know that pretraining uses new weights.
-
-### RunnerProgressTests.test_resume_without_pretraining_checkpoint_reports_starting_from_scratch
-
-- **Test ID:** RPR13
-- **Given:** A resumed run with no local pretraining checkpoint.
-- **When:** Start transport pretraining.
-- **Expect:** The log says the checkpoint is absent and pretraining starts from scratch.
-- **Why:** Resuming an experiment does not guarantee pretraining has a checkpoint.
-
-### RunnerProgressTests.test_joint_resume_reports_checkpoint_overrides_pretraining
-
-- **Test ID:** RPR14
-- **Given:** A joint-training checkpoint and enabled pretraining.
-- **When:** Resume joint training.
-- **Expect:** The log says the joint checkpoint replaces pretrained initialization.
-- **Why:** The last restored model weights are the ones used for training.
+- **Given:** A fresh transport pretraining run.
+- **When:** Start pretraining.
+- **Expect:** The message says no checkpoint is loaded and pretraining starts from scratch.
+- **Why:** The user should know that pretraining starts with new weights.
 
 ### RunnerProgressTests.test_resume_without_joint_checkpoint_reports_pretrained_initialization
+
+This test aims to verify that a resume without a joint checkpoint reports pretrained weights.
 
 - **Test ID:** RPR15
 - **Given:** A resumed run with pretraining enabled and no joint checkpoint.
 - **When:** Start joint training.
-- **Expect:** The log reports the absent joint checkpoint and pretrained weights.
-- **Why:** A restarted joint stage can still use completed pretraining.
+- **Expect:** The message says no joint checkpoint exists and pretrained weights are used.
+- **Why:** Restarting joint training can still use the completed transport pretraining.
 
-### RunnerProgressTests.test_workers_report_normalization_scales
+### RunnerProgressTests.test_resume_without_pretraining_checkpoint_reports_starting_from_scratch
 
-- **Test ID:** RPR16
-- **Given:** Pretraining, training and test workers with scales 2 and 4.
-- **When:** Start each worker with the training operation stubbed.
-- **Expect:** The stage reports its inputs, scales and run context.
-- **Why:** Users can see which fields are normalized and by how much.
+This test aims to verify that missing pretraining checkpoints are reported.
 
-### RunnerProgressTests.test_evaluation_workers_report_prediction_denormalization
+- **Test ID:** RPR13
+- **Given:** A resumed run with no pretraining checkpoint in its own directory.
+- **When:** Start transport pretraining.
+- **Expect:** The message says there is no local checkpoint and pretraining starts from scratch.
+- **Why:** A resumed experiment may still need to begin pretraining again.
 
-- **Test ID:** RPR17
-- **Given:** Training and test workers with scales 2 and 4.
-- **When:** Start each worker with the training operation stubbed.
-- **Expect:** The stage reports restoration of validation or test predictions.
-- **Why:** Users can identify the units used for relative L2.
+### RunnerProgressTests.test_joint_resume_reports_checkpoint_overrides_pretraining
 
-### RunnerProgressTests.test_disabled_normalization_does_not_report_scaling
+This test aims to verify that joint resume explains which weights take precedence.
 
-- **Test ID:** RPR18
-- **Given:** Workers with no normalization scale.
-- **When:** Start pretraining, training and test stages.
-- **Expect:** No scaling or restoration message appears.
-- **Why:** Logs must not claim that disabled scaling is applied.
+- **Test ID:** RPR14
+- **Given:** A local joint checkpoint and enabled transport pretraining.
+- **When:** Resume joint training.
+- **Expect:** The message says the joint checkpoint replaces the pretrained initialization.
+- **Why:** Loading pretraining first must not imply its weights remain after checkpoint restore.
 
 ### RunnerProgressTests.test_missing_preparation_reports_generation
 
+This test aims to verify that missing data is reported as generation.
+
 - **Test ID:** RPR01
-- **Given:** A missing data preparation and four generation workers.
-- **When:** Load the selected case.
+- **Given:** The diffusion preparation path does not exist and four workers are configured.
+- **When:** Load the case with the data adapter replaced by a stub.
 - **Expect:** The message names the problem, fold, destination and worker count.
-- **Why:** Data generation can take a long time and should be visible.
+- **Why:** Users need to recognize the potentially long data generation stage.
 
 ### RunnerProgressTests.test_existing_preparation_reports_loading
 
+This test aims to verify that existing data is reported as loading.
+
 - **Test ID:** RPR02
-- **Given:** An existing preparation directory.
-- **When:** Load the selected case.
-- **Expect:** The message reports the saved preparation path.
-- **Why:** Loading existing data should be distinguishable from generation.
+- **Given:** The configured diffusion preparation directory exists.
+- **When:** Load the case with the data adapter replaced by a stub.
+- **Expect:** The message names the saved data path and says it is being loaded.
+- **Why:** Reusing a preparation must be distinguishable from generating it.
 
 ### RunnerProgressTests.test_nonzero_distributed_rank_does_not_repeat_message
 
+This test aims to verify that nonzero ranks do not print progress messages.
+
 - **Test ID:** RPR03
-- **Given:** A distributed worker with local rank three.
-- **When:** Report a stage.
-- **Expect:** No progress message is printed.
-- **Why:** Workers should not duplicate the same event on every GPU.
+- **Given:** A worker with LOCAL_RANK equal to three.
+- **When:** Report a training stage.
+- **Expect:** The worker writes no progress message.
+- **Why:** Eight workers should not print eight copies of the same event.
 
 ### RunnerProgressTests.test_resume_reports_selected_training_checkpoint
 
+This test aims to verify that training reports its local resume checkpoint.
+
 - **Test ID:** RPR04
-- **Given:** A local joint-training checkpoint.
-- **When:** Resume the selected run.
-- **Expect:** The log names its problem, fold, model and checkpoint.
-- **Why:** The user can verify which weights are restored.
+- **Given:** A local last.ckpt in the selected LSNO run.
+- **When:** Resume joint training with a stub trainer.
+- **Expect:** The message includes the problem, fold, model and checkpoint path.
+- **Why:** Users need to identify the weights being restored for this run.
 
 ### RunnerProgressTests.test_loss_plot_reports_output_path
 
+This test aims to verify that loss plotting reports its destination.
+
 - **Test ID:** RPR05
-- **Given:** A selected model run and training metrics.
-- **When:** Generate the loss figure.
-- **Expect:** The log includes the model context and image path.
-- **Why:** Users need to know when and where curves are saved.
-
-### RunnerProgressTests.test_training_and_test_stages_are_announced
-
-- **Test ID:** RPR06
-- **Given:** A joint run without transport pretraining.
-- **When:** Execute training and testing.
-- **Expect:** Messages announce training and evaluation in order and identify the test checkpoint.
-- **Why:** Evaluation must be distinguishable from training.
+- **Given:** An LSNO run with metrics supplied by a stub.
+- **When:** Generate the loss plot with rendering replaced by stubs.
+- **Expect:** The message identifies the problem, fold, model and PNG path.
+- **Why:** Users need to know when and where the training curves are saved.
 
 ### RunnerProgressTests.test_pretrained_weights_report_their_checkpoint
 
+This test aims to verify that loading pretraining reports its checkpoint.
+
 - **Test ID:** RPR07
-- **Given:** A pretrained LSNO checkpoint.
-- **When:** Load it for joint training.
-- **Expect:** The log names the problem, fold, model and checkpoint.
-- **Why:** Users can identify the initialization used for the model.
+- **Given:** LSNO joint training with a saved transport pretraining checkpoint.
+- **When:** Load the pretrained model through a stub checkpoint reader.
+- **Expect:** The message identifies the problem, fold, model and checkpoint path.
+- **Why:** It must be clear which pretrained weights initialize joint training.
 
 ### RunnerProgressTests.test_plotting_reports_the_loaded_model_checkpoint
 
+This test aims to verify that plotting reports its model checkpoint.
+
 - **Test ID:** RPR08
-- **Given:** A selected checkpoint and a model for plotting.
-- **When:** Restore the weights for a prediction figure.
-- **Expect:** The log identifies the problem, fold, model and checkpoint path.
-- **Why:** A plotted prediction should be traceable to its weights.
+- **Given:** A selected LSNO checkpoint and a stub model.
+- **When:** Restore the model for plotting.
+- **Expect:** The message identifies the problem, fold, model and checkpoint path.
+- **Why:** A plotted prediction must be traceable to the model weights it used.
+
+### RunnerProgressTests.test_training_and_test_stages_are_announced
+
+This test aims to verify that joint training and testing are announced.
+
+- **Test ID:** RPR06
+- **Given:** A fresh LSNO run with transport pretraining disabled.
+- **When:** Execute it with stage launches and plots replaced by stubs.
+- **Expect:** Messages announce training and testing in order and name the test checkpoint.
+- **Why:** The user must be able to distinguish training from later evaluation.
 
 ## test_comparison_runner.py
-
-### ComparisonRunnerTests.test_each_fold_is_compared_after_all_its_models_finish
-
-- **Test ID:** CR34
-- **Given:** Two folds and three configured models.
-- **When:** Record training and comparison events for one problem.
-- **Expect:** Each fold trains all three models, then saves its own comparison before the next fold begins.
-- **Why:** Comparisons need every configured model and the correct fold's test data.
-
-### ComparisonRunnerTests.test_saved_model_comparison_includes_signed_error_panels
-
-- **Test ID:** CR33
-- **Given:** Completed models and the same numerical test trajectory.
-- **When:** Create a saved-model comparison.
-- **Expect:** Each model's error panel shows prediction minus numerical data.
-- **Why:** Model errors must be visible in comparisons with their sign preserved.
-
-### LossSeriesTests.test_plot_saved_run_rejects_an_alias_to_another_fold
-
-- **Test ID:** CR32
-- **Given:** A fold-zero path links to a fold-one model run.
-- **When:** Request saved-run plots through that alias.
-- **Expect:** A ValueError occurs before data or checkpoints are loaded.
-- **Why:** Plotting must use the selected fold's model.
-
-### LossSeriesTests.test_saved_comparisons_reject_run_link_to_another_problem
-
-- **Test ID:** CR31
-- **Given:** A problem's runs directory links to another problem's completed run.
-- **When:** Discover saved models for the first problem.
-- **Expect:** A ValueError reports the mismatched data path.
-- **Why:** A comparison must not use an unrelated problem's checkpoint.
-
-### ComparisonRunnerTests.test_each_model_saves_train_and_validation_gifs
-
-- **Test ID:** CR25
-- **Given:** Two predicted frames for a train and validation record for each model.
-- **When:** Finish the model comparison.
-- **Expect:** Each record has a two-frame GIF.
-- **Why:** Predictions must be inspectable over the complete rollout.
-
-### ComparisonRunnerTests.test_saved_comparison_discovers_completed_models
-
-- **Test ID:** CR26
-- **Given:** Completed LSNO, SNO and FNO runs for one problem and fold.
-- **When:** Compare saved models.
-- **Expect:** All three best checkpoints appear in one test comparison.
-- **Why:** Models can be compared without training them again.
-
-### LossSeriesTests.test_gif_animates_prediction_and_signed_error
-
-- **Test ID:** CR27
-- **Given:** Two distinct numerical frames and model predictions.
-- **When:** Render the forecast animation.
-- **Expect:** Every frame shows its reference, prediction and signed difference.
-- **Why:** An animation must show the correct fields at each forecast step.
-
-### LossSeriesTests.test_saved_comparisons_separate_folds_and_histories
-
-- **Test ID:** CR28
-- **Given:** Completed runs with different folds and history lengths, plus an active run.
-- **When:** Compare saved models.
-- **Expect:** Compatible runs are grouped, while the active run is omitted.
-- **Why:** Each comparison must use a common test trajectory and forecast origin.
-
-### LossSeriesTests.test_plot_comparison_command_uses_problem_directory
-
-- **Test ID:** CR29
-- **Given:** A problem directory and a CPU plotting option.
-- **When:** Invoke the saved-model comparison command.
-- **Expect:** The plotting function receives the selected path and device.
-- **Why:** The command must compare the requested problem without training.
-
-### LossSeriesTests.test_failed_gif_save_preserves_existing_file
-
-- **Test ID:** CR30
-- **Given:** An existing GIF and a writer that fails during rendering.
-- **When:** Attempt to save a replacement.
-- **Expect:** The error propagates and the original file remains unchanged.
-- **Why:** Failed rendering must not damage a previous result.
-
-### LossSeriesTests.test_plot_saved_run_checks_preparation_before_loading_data
-
-- **Test ID:** CR24
-- **Given:** A run whose saved preparation cannot be verified.
-- **When:** Request its saved plots.
-- **Expect:** Verification fails before loading or generating data.
-- **Why:** Plotting must not silently recreate a missing dataset.
-
-### ComparisonRunnerTests.test_each_model_saves_a_loss_plot
-
-- **Test ID:** CR17
-- **Given:** Completed LSNO, SNO and FNO runs with epoch metrics.
-- **When:** Finish the comparison.
-- **Expect:** Each model saves `plots/loss.png`.
-- **Why:** The learning curves must be available for every model.
-
-### ComparisonRunnerTests.test_saved_run_plots_without_training
-
-- **Test ID:** CR18
-- **Given:** A completed LSNO run with metrics and a best checkpoint.
-- **When:** Regenerate its plots on CPU.
-- **Expect:** Loss and validation PNGs exist without launching training.
-- **Why:** Saved models must remain inspectable without retraining.
-
-### ComparisonRunnerTests.test_inspection_images_include_prediction_errors
-
-- **Test ID:** CR19
-- **Given:** An LSNO checkpoint and train and validation trajectories.
-- **When:** Create inspection plots.
-- **Expect:** Every figure requests prediction error panels.
-- **Why:** Prediction differences must be visible alongside the fields.
-
-### LossSeriesTests.test_resumed_epoch_replaces_previous_metrics
-
-- **Test ID:** CR20
-- **Given:** A resumed log repeats an epoch from an earlier log.
-- **When:** Read the metric series.
-- **Expect:** The repeated epoch uses the resumed values.
-- **Why:** Curves must not show stale measurements for a restarted epoch.
-
-### LossSeriesTests.test_plots_are_created_before_test_evaluation
-
-- **Test ID:** CR21
-- **Given:** Training has finished and inspection plots are requested.
-- **When:** Run the model stages.
-- **Expect:** Both plots are created before test evaluation.
-- **Why:** Plots remain available if later evaluation fails.
-
-### LossSeriesTests.test_plot_saved_run_rejects_a_locked_run
-
-- **Test ID:** CR22
-- **Given:** Another coordinator holds a model run's lock.
-- **When:** Request its saved plots.
-- **Expect:** A RuntimeError identifies the active coordinator.
-- **Why:** Concurrent processes must not publish conflicting figures and metadata.
-
-### LossSeriesTests.test_plot_command_uses_requested_run_and_device
-
-- **Test ID:** CR23
-- **Given:** A run path, two trajectories per role and CPU plotting.
-- **When:** Invoke the plot command.
-- **Expect:** The plotting function receives those values.
-- **Why:** The command must honor the selected run and resources.
 
 ### ComparisonRunnerTests.test_all_cases_create_separate_comparison_images
 
@@ -586,6 +3153,66 @@ This test aims to verify that every trained model saves its requested inspection
 - **Expect:** Each model run has a PNG for both roles and the selected scalar channel.
 - **Why:** Readers need to see each model's predictions on training and validation data.
 
+### ComparisonRunnerTests.test_each_model_saves_a_loss_plot
+
+This test aims to verify that each completed model saves its loss curves.
+
+- **Test ID:** CR17
+- **Given:** Three models with training and validation epoch metrics.
+- **When:** Finish the comparison.
+- **Expect:** Each run contains a PNG at plots/loss.png.
+- **Why:** The learning curves must be available for each trained model.
+
+### ComparisonRunnerTests.test_each_model_saves_train_and_validation_gifs
+
+This test aims to verify that each model saves animated forecasts.
+
+- **Test ID:** CR25
+- **Given:** Each model forecasts two frames for one train and validation record.
+- **When:** Finish the comparison.
+- **Expect:** Each selected record has a two-frame GIF.
+- **Why:** Both the training and validation predictions must be inspectable over time.
+
+### ComparisonRunnerTests.test_saved_comparison_discovers_completed_models
+
+This test aims to verify that saved comparisons include each completed model.
+
+- **Test ID:** CR26
+- **Given:** Completed LSNO, SNO and FNO runs for the same problem and fold.
+- **When:** Compare saved models on CPU.
+- **Expect:** One comparison contains all three best checkpoints and a test image.
+- **Why:** Already trained models must be comparable without repeating training.
+
+### ComparisonRunnerTests.test_saved_run_plots_without_training
+
+This test aims to verify that plot_saved_run plots a saved model without training.
+
+- **Test ID:** CR18
+- **Given:** A completed LSNO run with metrics and its validation-selected checkpoint.
+- **When:** Regenerate its plots on CPU.
+- **Expect:** The loss and trajectory PNGs exist and no worker is launched.
+- **Why:** Existing training results must be inspectable without repeating training.
+
+### ComparisonRunnerTests.test_inspection_images_include_prediction_errors
+
+This test aims to verify that inspection images request signed error panels.
+
+- **Test ID:** CR19
+- **Given:** A saved LSNO checkpoint and one train and validation trajectory.
+- **When:** Generate the inspection figures.
+- **Expect:** Each plot includes model prediction minus numerical solution.
+- **Why:** Field errors must be visible alongside the numerical and predicted fields.
+
+### ComparisonRunnerTests.test_saved_model_comparison_includes_signed_error_panels
+
+This test aims to verify that saved model comparisons show signed errors.
+
+- **Test ID:** CR33
+- **Given:** Completed models evaluated on the same test trajectory.
+- **When:** Generate the saved comparison figure.
+- **Expect:** Each model's error panel contains prediction minus numerical data.
+- **Why:** Model comparisons should reveal both the magnitude and sign of errors.
+
 ### ComparisonRunnerTests.test_comparison_uses_each_models_best_validation_checkpoint
 
 This test aims to verify that the final image uses each model's best validation checkpoint.
@@ -595,6 +3222,36 @@ This test aims to verify that the final image uses each model's best validation 
 - **When:** Read the saved fold comparison provenance.
 - **Expect:** Every model's recorded checkpoint is its best-epoch file.
 - **Why:** Test results must not select checkpoints using test data or the final epoch.
+
+### ComparisonRunnerTests.test_comparison_records_each_models_normalization
+
+This test aims to verify that a model comparison records each model's scales.
+
+- **Test ID:** CR35
+- **Given:** Three normalized models trained on the same fold.
+- **When:** Read the saved multi-model comparison provenance.
+- **Expect:** Each model points to its own saved normalization statistics.
+- **Why:** The physical-unit predictions must be traceable to each checkpoint's scale.
+
+### ComparisonRunnerTests.test_saved_inspection_reports_scaling
+
+This test aims to verify that saved inspection plots report their scaling.
+
+- **Test ID:** CR36
+- **Given:** A completed normalized LSNO run and its saved scale.
+- **When:** Regenerate its training and validation plots.
+- **Expect:** The messages show the saved scale for normalizing inputs and restoring predictions.
+- **Why:** The plotted fields must be identifiable as physical-unit predictions.
+
+### ComparisonRunnerTests.test_saved_comparison_reports_each_models_scaling
+
+This test aims to verify that saved comparisons report each model's scaling.
+
+- **Test ID:** CR37
+- **Given:** Completed normalized LSNO, SNO and FNO runs with saved scales.
+- **When:** Regenerate the fold's multi-model comparison.
+- **Expect:** Each model reports its own input and prediction scaling.
+- **Why:** Each checkpoint's predictions must use its own recorded physical scale.
 
 ### ComparisonRunnerTests.test_comparison_uses_only_saved_test_group
 
@@ -656,15 +3313,15 @@ This test aims to verify that resuming a comparison does not retrain completed m
 - **Expect:** No new model training starts.
 - **Why:** An interrupted image stage must not require repeating completed training.
 
-### ComparisonRunnerTests.test_resume_accepts_equivalent_older_plan_without_retraining
+### ComparisonRunnerTests.test_resume_rejects_older_plan_without_retraining
 
-This test aims to verify that resume accepts an equivalent older plan.
+This test aims to verify that resume rejects a saved plan using an earlier schema.
 
 - **Test ID:** CR16
 - **Given:** Completed model checkpoints and a saved plan with the earlier model section.
-- **When:** Resume the unchanged campaign with the new configuration layout.
-- **Expect:** The existing checkpoints are reused without starting training.
-- **Why:** Reorganizing settings should not discard completed work.
+- **When:** Resume the campaign with its current canonical configuration layout.
+- **Expect:** A plan mismatch is reported before starting training.
+- **Why:** Resume requires the exact current declaration instead of guessing a legacy migration.
 
 ### ComparisonRunnerTests.test_resume_rejects_changed_comparison_plan
 
@@ -685,6 +3342,16 @@ This test aims to verify that each selected fold runs the configured model seque
 - **When:** Coordinate the comparison with training and plotting replaced by recorded calls.
 - **Expect:** Each fold starts LSNO, SNO and FNO in order and gets one comparison.
 - **Why:** Array jobs must carry out every selected model and fold once in a predictable order.
+
+### ComparisonRunnerTests.test_each_fold_is_compared_after_all_its_models_finish
+
+This test aims to verify that each fold is compared after its models finish.
+
+- **Test ID:** CR34
+- **Given:** Two folds and the configured LSNO, SNO and FNO models.
+- **When:** Run the case with training and rendering recorded as events.
+- **Expect:** Each fold trains all three models, then saves its own comparison, before the next fold starts.
+- **Why:** A fold's comparison must include every configured model and use its own test trajectory.
 
 ### ComparisonRunnerTests.test_selected_folds_use_their_own_test_groups
 
@@ -726,6 +3393,116 @@ This test aims to verify that incompatible model inputs fail before training.
 - **Expect:** A ValueError identifies the input-channel mismatch before any model runs.
 - **Why:** A late architecture error must not waste completed training of earlier models.
 
+### LossSeriesTests.test_plot_saved_run_rejects_an_alias_to_another_fold
+
+This test aims to verify that saved-run plotting rejects an alias to another fold.
+
+- **Test ID:** CR32
+- **Given:** A fold-zero run path links to a fold-one run in the same problem.
+- **When:** Request saved-run plots through the alias.
+- **Expect:** ValueError occurs before loading any data or checkpoint.
+- **Why:** Plotting must not silently use the linked fold's saved model.
+
+### LossSeriesTests.test_saved_comparisons_reject_run_link_to_another_problem
+
+This test aims to verify that saved comparisons reject an unrelated linked run.
+
+- **Test ID:** CR31
+- **Given:** Problem A's runs directory links to a completed run for problem B.
+- **When:** Discover saved models for problem A.
+- **Expect:** A ValueError identifies the mismatched problem directory.
+- **Why:** The comparison must not load another problem's trained model.
+
+### LossSeriesTests.test_failed_gif_save_preserves_existing_file
+
+This test aims to verify that a failed GIF render preserves the saved animation.
+
+- **Test ID:** CR30
+- **Given:** An existing GIF and a writer that fails on its first frame.
+- **When:** Save a replacement animation.
+- **Expect:** The error propagates and the original file remains unchanged.
+- **Why:** An interrupted render must not replace a usable previous result.
+
+### LossSeriesTests.test_saved_comparisons_separate_folds_and_histories
+
+This test aims to verify that saved comparisons group compatible forecasts.
+
+- **Test ID:** CR28
+- **Given:** Completed runs from two folds and two history lengths, and one active run.
+- **When:** Compare the saved models.
+- **Expect:** Each fold and history has its own image, and the active run is omitted.
+- **Why:** Models must share a test trajectory and forecast origin in a comparison.
+
+### LossSeriesTests.test_plot_comparison_command_uses_problem_directory
+
+This test aims to verify that the comparison command uses the selected problem.
+
+- **Test ID:** CR29
+- **Given:** A problem directory and the CPU plotting option.
+- **When:** Run the saved comparison entry point.
+- **Expect:** plot_saved_comparisons receives that directory and device.
+- **Why:** The command must compare the requested problem without launching training.
+
+### LossSeriesTests.test_gif_animates_prediction_and_signed_error
+
+This test aims to verify that GIF frames use matching predictions and errors.
+
+- **Test ID:** CR27
+- **Given:** Two numerical frames and different predictions at both times.
+- **When:** Render the forecast GIF.
+- **Expect:** Each frame contains the numerical field, prediction and prediction minus numerical field.
+- **Why:** The animation must show the actual forecast and error at every time.
+
+### LossSeriesTests.test_plot_saved_run_checks_preparation_before_loading_data
+
+This test aims to verify that plot_saved_run checks saved data before loading.
+
+- **Test ID:** CR24
+- **Given:** A run whose saved preparation cannot be verified.
+- **When:** Request its saved plots.
+- **Expect:** The verification error propagates and no data are loaded or generated.
+- **Why:** A plotting command must never silently recreate a missing dataset.
+
+### LossSeriesTests.test_plot_saved_run_rejects_a_locked_run
+
+This test aims to verify that plot_saved_run does not modify an active run's plots.
+
+- **Test ID:** CR22
+- **Given:** A model run whose coordinator holds the run lock.
+- **When:** Request plots for that run.
+- **Expect:** A RuntimeError reports that another coordinator is using the run.
+- **Why:** Plotting and training must not publish conflicting images and provenance.
+
+### LossSeriesTests.test_plot_command_uses_requested_run_and_device
+
+This test aims to verify that the plot command passes its options to plot_saved_run.
+
+- **Test ID:** CR23
+- **Given:** A saved run path, a trajectory count of two and the CPU device.
+- **When:** Run the plotting entry point.
+- **Expect:** plot_saved_run receives the path, count and device.
+- **Why:** Plot-only jobs must use the selected checkpoint directory and resource settings.
+
+### LossSeriesTests.test_resumed_epoch_replaces_previous_metrics
+
+This test aims to verify that resumed epoch metrics replace older values.
+
+- **Test ID:** CR20
+- **Given:** An initial log for epochs zero and one and a resumed log for epoch one.
+- **When:** Read the saved metric series.
+- **Expect:** Epoch zero stays and epoch one uses the resumed values.
+- **Why:** A restarted epoch must not appear twice or show stale measurements.
+
+### LossSeriesTests.test_plots_are_created_before_test_evaluation
+
+This test aims to verify that training plots are saved before test evaluation.
+
+- **Test ID:** CR21
+- **Given:** A completed training stage and a request for one inspection trajectory.
+- **When:** Execute the remaining model-run stages.
+- **Expect:** The loss and inspection plots are requested before the test worker.
+- **Why:** Readers need the training results even if the later test stage fails.
+
 ## test_comparison_config.py
 
 ### ComparisonConfigTests.test_no_case_needs_to_be_selected
@@ -735,8 +3512,8 @@ This test aims to verify that a comparison configuration can omit a selected cas
 - **Test ID:** CC28
 - **Given:** Valid cases and run settings with no case field.
 - **When:** Load the comparison settings.
-- **Expect:** The resolved run has no selected case.
-- **Why:** The runner can compare every configured problem without a default problem.
+- **Expect:** The resolved run selects the first declared case, diffusion.
+- **Why:** Worker settings must identify the case even when the input uses the default.
 
 ### ComparisonConfigTests.test_configured_model_order
 
@@ -753,7 +3530,7 @@ This test aims to verify that comparison keeps the configured model order.
 This test aims to verify that the comparison uses the selected fold.
 
 - **Test ID:** CC02
-- **Given:** An experiment selecting fold three in data.folds.
+- **Given:** An experiment selecting fold three in its case.folds.
 - **When:** Load the comparison configuration.
 - **Expect:** The selected comparison folds contain only fold three.
 - **Why:** The comparison must use the experiment's explicit split.
@@ -955,7 +3732,7 @@ This test aims to verify that a comparison fold index is an integer.
 - **Test ID:** CC18
 - **Given:** A fold list containing true.
 - **When:** Load the comparison configuration.
-- **Expect:** A TypeError identifies data.folds.
+- **Expect:** A TypeError identifies the case folds.
 - **Why:** A boolean must not silently select a numbered fold.
 
 ### ComparisonConfigTests.test_empty_models_are_rejected
@@ -975,78 +3752,108 @@ This test aims to verify that at least one fold is selected.
 - **Test ID:** CC20
 - **Given:** An empty fold list.
 - **When:** Load the comparison configuration.
-- **Expect:** A ValueError identifies data.folds.
+- **Expect:** A ValueError identifies the case folds.
 - **Why:** A comparison needs a saved train, validation and test split.
 
-### ComparisonConfigTests.test_root_derives_case_path_from_case_name
+### ComparisonConfigTests.test_artifact_path_resolves_relative_to_config
 
-This test aims to verify that a shared root defines each preparation directory.
+This test aims to verify that a case artifact path is resolved from the JSON directory.
 
 - **Test ID:** CC21
-- **Given:** A data root named results and a case named diffusion without a path.
+- **Given:** A case with artifact_path results/diffusion.
 - **When:** Load the comparison configuration.
-- **Expect:** The preparation path resolves to results/diffusion beside the JSON file.
-- **Why:** Users should specify one root instead of repeating a path for every case.
+- **Expect:** Its artifact path is the absolute results/diffusion path beside the JSON file.
+- **Why:** Launching from another directory must not change experiment storage.
 
-### ComparisonConfigTests.test_root_cannot_be_combined_with_case_path
+### ComparisonConfigTests.test_removed_shared_root_is_rejected
 
-This test aims to verify that shared and individual paths cannot conflict.
+This test aims to verify that removed data.root shorthand is rejected.
 
 - **Test ID:** CC22
-- **Given:** A data root and an explicit path on a case.
+- **Given:** Canonical per-case paths plus a data.root value.
 - **When:** Load the comparison configuration.
-- **Expect:** A ValueError identifies the conflicting path settings.
-- **Why:** The preparation location must have one clear source.
+- **Expect:** A ValueError identifies the unknown root setting.
+- **Why:** Paths must have one explicit per-case declaration.
 
-### ComparisonConfigTests.test_root_rejects_case_names_that_escape_the_root
+### ComparisonConfigTests.test_missing_artifact_path_is_rejected
 
-This test aims to verify that case names cannot escape a shared root.
+This test aims to verify that each case explicitly declares its artifact directory.
 
 - **Test ID:** CC23
-- **Given:** A root named results and a case named ../escape.
+- **Given:** A case missing artifact_path.
 - **When:** Load the comparison configuration.
-- **Expect:** A ValueError identifies case.name.
-- **Why:** A case must not write its data outside the requested root.
+- **Expect:** A ValueError identifies the missing artifact_path.
+- **Why:** A case name does not imply an output directory.
 
-### ComparisonConfigTests.test_resolved_root_settings_can_be_loaded_as_a_single_run
+### ComparisonConfigTests.test_resolved_settings_can_be_loaded_as_a_single_run
 
-This test aims to verify that resolved case paths remain usable by model workers.
+This test aims to verify that resolved campaign cases remain usable by model workers.
 
 - **Test ID:** CC24
-- **Given:** An experiment whose case path is derived from a shared root.
-- **When:** Save the resolved experiment and load it as a single model run.
-- **Expect:** The saved and reloaded preparation paths are equal.
-- **Why:** Training workers must use the same directory as the comparison coordinator.
+- **Given:** A campaign with an explicit artifact directory.
+- **When:** Add a resolved model, save the experiment and load it as a single run.
+- **Expect:** The reloaded case declarations equal the original resolved declarations.
+- **Why:** Workers must use the coordinator's sources, paths, tasks and selected folds.
 
-### ComparisonConfigTests.test_loading_shared_root_does_not_create_directories
+### ComparisonConfigTests.test_loading_does_not_create_artifact_directories
 
-This test aims to verify that resolving the shared root does not create it.
+This test aims to verify that resolving an artifact path creates no directories.
 
 - **Test ID:** CC25
-- **Given:** A shared root whose directory does not exist.
+- **Given:** A case whose artifact directory does not exist.
 - **When:** Load the comparison configuration.
 - **Expect:** The directory is still absent.
 - **Why:** Inspecting settings should not start preparing an experiment.
 
-### ComparisonConfigTests.test_root_rejects_a_case_symlink_leading_outside_it
+### ComparisonConfigTests.test_artifact_path_aliases_are_rejected
 
-This test aims to verify that a case directory cannot resolve outside the shared root.
+This test aims to verify that symlink aliases cannot give two cases the same outputs.
 
 - **Test ID:** CC26
-- **Given:** A case directory symlink that points outside the configured root.
+- **Given:** Two case paths resolving to the same directory through a symlink.
 - **When:** Load the comparison configuration.
-- **Expect:** A ValueError identifies the case as outside data.root.
-- **Why:** A shared root must contain the actual preparation directories.
+- **Expect:** A ValueError identifies non-distinct artifact paths.
+- **Why:** Separate cases must not overwrite each other's saved membership or runs.
 
-### ComparisonConfigTests.test_shared_root_must_be_a_nonblank_string
+### ComparisonConfigTests.test_artifact_path_must_be_nonblank
 
-This test aims to verify that the shared root names a directory explicitly.
+This test aims to verify that artifact_path names a directory explicitly.
 
 - **Test ID:** CC27
-- **Given:** Empty, whitespace, null and numeric root values.
+- **Given:** Empty and whitespace artifact paths.
 - **When:** Load each comparison configuration.
-- **Expect:** A ValueError identifies data.root for each value.
-- **Why:** An invalid root must not silently select the working directory.
+- **Expect:** A ValueError identifies artifact_path for each value.
+- **Why:** A blank path must not silently select the configuration directory.
+
+### ComparisonConfigTests.test_each_case_retains_its_own_fold_selection
+
+This test aims to verify that comparison membership selections remain per case.
+
+- **Test ID:** CC33
+- **Given:** Two generated cases selecting folds [7, 2] and [4, 1] respectively.
+- **When:** Load the campaign configuration.
+- **Expect:** Both ordered selections remain intact and comparison has no global folds.
+- **Why:** Different scientific cases may require different saved assignments.
+
+### ComparisonConfigTests.test_mixed_generated_and_official_cases_keep_distinct_membership_policies
+
+This test aims to verify that generated and official assignments coexist in one campaign.
+
+- **Test ID:** CC34
+- **Given:** A generated case with folds [3, 1] and a Well case with official fold zero.
+- **When:** Load with pretraining disabled and select the Well case by index.
+- **Expect:** The run selects Well fold zero while both cases retain their own policies.
+- **Why:** Adding a benchmark must not resample its official membership or remove generated experiments.
+
+### ComparisonConfigTests.test_global_fold_selection_is_rejected
+
+This test aims to verify that campaigns reject removed global fold settings.
+
+- **Test ID:** CC35
+- **Given:** Canonical per-case memberships plus data.folds.
+- **When:** Load the campaign configuration.
+- **Expect:** A ValueError identifies the unknown global folds setting.
+- **Why:** Fold intent must have one authoritative per-case declaration.
 
 ## test_rollout_plots.py
 
@@ -1210,101 +4017,125 @@ This test aims to verify that an unrepresentable error is reported.
 
 ## test_runner.py
 
-### CheckpointScopeTests.test_saved_run_alias_must_match_configured_run_name
-
-- **Test ID:** RU51
-- **Given:** A run directory is an alias to another fold's directory.
-- **When:** Check it against the linked run's configuration.
-- **Expect:** A ValueError reports the directory mismatch.
-- **Why:** Links must not hide a checkpoint's model and fold identity.
-
 ### CheckpointScopeTests.test_fresh_training_does_not_load_local_checkpoint
 
+This test aims to verify that a fresh fit does not load a saved joint checkpoint.
+
 - **Test ID:** RU40
-- **Given:** The selected run has a joint checkpoint.
-- **When:** Start a fresh fit.
+- **Given:** The selected run contains a joint-training checkpoint.
+- **When:** Start joint training without resume.
 - **Expect:** Lightning receives no checkpoint path.
-- **Why:** A fresh run must not silently reuse weights.
+- **Why:** Existing weights must never be loaded into a fresh training run.
 
 ### CheckpointScopeTests.test_resume_does_not_search_other_problem_for_checkpoint
 
+This test aims to verify that resume ignores a different problem's checkpoint.
+
 - **Test ID:** RU41
-- **Given:** Only a different problem has a checkpoint.
-- **When:** Resume the selected run.
+- **Given:** Problem B has a checkpoint and problem A has none.
+- **When:** Resume problem A's joint training.
 - **Expect:** Lightning receives no checkpoint path.
-- **Why:** A missing local checkpoint must not trigger a search elsewhere.
+- **Why:** A missing local checkpoint must not cause a search in another problem.
 
 ### CheckpointScopeTests.test_resume_loads_only_current_run_checkpoint
 
+This test aims to verify that resume selects the current run's checkpoint.
+
 - **Test ID:** RU42
-- **Given:** Both the selected run and another problem have checkpoints.
+- **Given:** Both the selected run and a different problem have checkpoints.
 - **When:** Resume the selected run.
-- **Expect:** Lightning receives the selected run's checkpoint.
-- **Why:** Checkpoints belong to their problem, model and fold.
+- **Expect:** Lightning receives the selected run's last.ckpt path.
+- **Why:** Checkpoint ownership follows the problem, model and fold directory.
 
 ### CheckpointScopeTests.test_resume_rejects_checkpoint_linked_to_another_run
 
+This test aims to verify that resume rejects a link to another run's checkpoint.
+
 - **Test ID:** RU43
-- **Given:** The selected run's last checkpoint links to another problem.
-- **When:** Resume joint training.
-- **Expect:** A ValueError stops the load.
-- **Why:** A local-looking link must not select another run's weights.
+- **Given:** The current last.ckpt links to a different problem's checkpoint.
+- **When:** Resume the current run.
+- **Expect:** ValueError identifies the checkpoint directory boundary.
+- **Why:** A local-looking link must not load another problem's weights.
 
 ### CheckpointScopeTests.test_resume_accepts_checkpoint_link_within_current_stage
 
+This test aims to verify that resume accepts a checkpoint link within its own stage.
+
 - **Test ID:** RU44
-- **Given:** The last checkpoint links to a file in the same checkpoint directory.
-- **When:** Resume joint training.
-- **Expect:** Lightning receives the local link.
-- **Why:** Local links can identify the selected run's own weights.
+- **Given:** last.ckpt links to another checkpoint in the same checkpoints directory.
+- **When:** Resume the current run.
+- **Expect:** Lightning receives the local last.ckpt path.
+- **Why:** Local checkpoint links may identify the same run's saved weights.
 
 ### CheckpointScopeTests.test_best_checkpoint_rejects_link_to_another_run
 
+This test aims to verify that evaluation rejects a best-checkpoint link to another run.
+
 - **Test ID:** RU45
-- **Given:** A best checkpoint links to a different problem's checkpoint.
-- **When:** Select it for evaluation.
-- **Expect:** A ValueError stops the load.
-- **Why:** Evaluation must use the selected run's weights.
+- **Given:** The current best-epoch file links to a different problem's checkpoint.
+- **When:** Select the best checkpoint for evaluation.
+- **Expect:** ValueError identifies the checkpoint directory boundary.
+- **Why:** Test plots and metrics must not use another run's weights.
 
 ### CheckpointScopeTests.test_pretraining_rejects_link_to_another_run
 
+This test aims to verify that joint training rejects a pretraining link to another run.
+
 - **Test ID:** RU46
-- **Given:** A transport checkpoint links to a different problem.
-- **When:** Load it for joint training.
-- **Expect:** A ValueError occurs before reading weights.
-- **Why:** Pretraining weights must come from the same run.
-
-### CheckpointScopeTests.test_saved_run_directory_must_match_configuration
-
-- **Test ID:** RU47
-- **Given:** A problem A configuration and a problem B run directory.
-- **When:** Check the saved run directory.
-- **Expect:** A ValueError identifies the configured directory.
-- **Why:** A copied configuration must not redirect a worker to another run.
+- **Given:** The current transport checkpoint links to another problem's checkpoint.
+- **When:** Load the pretrained transport for joint training.
+- **Expect:** ValueError occurs before any checkpoint is read.
+- **Why:** Pretraining weights must come from the selected run's own stage.
 
 ### CheckpointScopeTests.test_pretraining_resume_does_not_load_joint_checkpoint
 
+This test aims to verify that pretraining resume ignores the joint checkpoint.
+
 - **Test ID:** RU48
-- **Given:** A joint checkpoint exists but a pretraining checkpoint does not.
+- **Given:** The same run has a joint checkpoint but no pretraining checkpoint.
 - **When:** Resume transport pretraining.
 - **Expect:** Lightning receives no checkpoint path.
-- **Why:** The two stages have different weights and optimizer states.
-
-### CheckpointScopeTests.test_prediction_rejects_checkpoint_from_another_run
-
-- **Test ID:** RU49
-- **Given:** A problem A run and a checkpoint path from problem B.
-- **When:** Load a prediction model.
-- **Expect:** A ValueError occurs before reading weights.
-- **Why:** Prediction plots must use the selected model's checkpoint.
+- **Why:** Transport pretraining and joint training have separate optimizer states.
 
 ### CheckpointScopeTests.test_pretraining_rejects_linked_stage_from_another_run
 
+This test aims to verify that pretraining cannot follow an unrelated stage directory.
+
 - **Test ID:** RU50
-- **Given:** The pretraining directory links to another problem's stage.
-- **When:** Load the pretrained transport.
-- **Expect:** A ValueError occurs before reading weights.
-- **Why:** The stage itself must stay in the selected run directory.
+- **Given:** The selected run's pretraining directory links to another problem's stage.
+- **When:** Load the pretrained transport for joint training.
+- **Expect:** ValueError occurs before any checkpoint is read.
+- **Why:** The pretraining directory itself must stay inside the selected run.
+
+### CheckpointScopeTests.test_prediction_rejects_checkpoint_from_another_run
+
+This test aims to verify that prediction rejects an explicitly unrelated checkpoint.
+
+- **Test ID:** RU49
+- **Given:** A selected problem A run and a checkpoint from problem B.
+- **When:** Load a prediction model with problem B's checkpoint path.
+- **Expect:** ValueError occurs before reading checkpoint weights.
+- **Why:** Inspection and comparison figures must use the selected model's weights.
+
+### CheckpointScopeTests.test_saved_run_directory_must_match_configuration
+
+This test aims to verify that a saved run is read from its configured directory.
+
+- **Test ID:** RU47
+- **Given:** A configuration for problem A and an unrelated problem B directory.
+- **When:** Check the directory used to load that saved run.
+- **Expect:** ValueError identifies the expected problem A run directory.
+- **Why:** A copied run configuration must not redirect workers to a different problem.
+
+### CheckpointScopeTests.test_saved_run_alias_must_match_configured_run_name
+
+This test aims to verify that a linked run cannot masquerade as another fold.
+
+- **Test ID:** RU51
+- **Given:** A fold-zero directory links to a fold-one run in the same problem.
+- **When:** Check the linked path against the fold-one run's configuration.
+- **Expect:** ValueError reports that the directory does not match.
+- **Why:** A link to another fold must not hide the checkpoint's run identity.
 
 ### RunnerTests.test_index_selects_case_in_configuration_order
 
@@ -1496,6 +4327,16 @@ This test aims to verify that a failed evaluation can resume from the saved chec
 - **Expect:** The run completes with its saved checkpoint and test result.
 - **Why:** An interrupted long run should not have to repeat completed training.
 
+### RunnerTests.test_normalized_resume_reuses_saved_statistics
+
+This test aims to verify that normalized resume reuses its saved statistics.
+
+- **Test ID:** RU53
+- **Given:** A normalized run interrupted after its training checkpoint was saved.
+- **When:** Resume the run with fitting replaced by an error if called.
+- **Expect:** The run completes and normalization.json is unchanged.
+- **Why:** Resuming must use the original training units instead of refitting them.
+
 ### RunnerTests.test_best_checkpoint_is_selected_for_testing
 
 This test aims to verify that the best-validation checkpoint can be selected.
@@ -1515,6 +4356,16 @@ This test aims to verify that distributed LSNO training includes pretraining.
 - **When:** Train one pretraining epoch, one joint epoch and test the saved model.
 - **Expect:** Both stages complete with their own checkpoints and the test result.
 - **Why:** Each local rank must receive the pretrained warp before joint training.
+
+### RunnerTests.test_two_cpu_workers_use_saved_normalization_in_both_stages
+
+This test aims to verify that distributed stages use the saved training scale.
+
+- **Test ID:** RU52
+- **Given:** LSNO with max-absolute scaling and two CPU workers.
+- **When:** Run transport pretraining, joint training and test evaluation.
+- **Expect:** Both checkpoints contain the scale saved in normalization.json.
+- **Why:** All distributed workers and stages must use the same fitted units.
 
 ### RunnerTests.test_revisions_cannot_change_on_resume
 
@@ -2260,15 +5111,15 @@ This test aims to verify that resolved model settings build an LSNO.
 - **Expect:** The resulting LSNO has the configured history and grid.
 - **Why:** The future runner must be able to pass these settings to the model API.
 
-### ExperimentConfigTests.test_resolved_data_loads_through_existing_loader
+### ExperimentConfigTests.test_resolved_data_loads_generated_preparation
 
-This test aims to verify that resolved data settings load a saved fold.
+This test aims to verify that a resolved generated case loads its saved fold.
 
 - **Test ID:** EC25
-- **Given:** Six small generated trajectories and three disjoint folds.
-- **When:** Write the resolved data and rollout sections and load diffusion.
-- **Expect:** The training role contains two trajectories with 50 frames.
-- **Why:** The future runner must be able to pass these settings to the data API.
+- **Given:** Six small generated trajectories, three folds and fifty selected frames.
+- **When:** Resolve the experiment and load its selected CaseConfig.
+- **Expect:** The training role contains two trajectories with fifty 8-by-8 frames.
+- **Why:** The runner must pass the resolved declaration through the source loader.
 
 ### ExperimentConfigTests.test_model_defaults_keep_original_initialization
 
@@ -2359,6 +5210,176 @@ This test aims to verify that final weights are selected for evaluation by defau
 - **When:** Load the configuration.
 - **Expect:** test_checkpoint is last.
 - **Why:** The full training protocol evaluates its final weights by default.
+
+### ExperimentConfigTests.test_well_paths_resolve_without_reading_data
+
+This test aims to verify that external source paths resolve without HDF5 access.
+
+- **Test ID:** EC36
+- **Given:** A Well case whose raw and artifact directories do not exist.
+- **When:** Load it with pretraining disabled.
+- **Expect:** Both paths are absolute and both directories remain absent.
+- **Why:** Configuration inspection must not read, download or create source data.
+
+### ExperimentConfigTests.test_well_pretraining_is_rejected
+
+This test aims to verify that a Well case cannot enable transport-window pretraining.
+
+- **Test ID:** EC37
+- **Given:** A generated case and a Well case with global pretraining enabled.
+- **When:** Load the experiment.
+- **Expect:** A ValueError requires pretraining.enabled=False.
+- **Why:** Random temporal windows must not reread complete HDF5 trajectories.
+
+### ExperimentConfigTests.test_default_selection_uses_first_case_and_its_first_fold
+
+This test aims to verify that omitted run selection follows explicit case ordering.
+
+- **Test ID:** EC38
+- **Given:** A first case with folds seven and two and no run case or fold.
+- **When:** Load the experiment.
+- **Expect:** The run selects diffusion and fold seven.
+- **Why:** Saved worker settings must record the exact default membership.
+
+### ExperimentConfigTests.test_case_index_selection_precedes_history_validation
+
+This test aims to verify that CLI case selection precedes model history checks.
+
+- **Test ID:** EC39
+- **Given:** Cases with histories ten and two and a model expecting history two.
+- **When:** Load with case_index one.
+- **Expect:** The second case and its fold three are selected successfully.
+- **Why:** A valid selected case must not be checked against the first case's task.
+
+### ExperimentConfigTests.test_case_index_does_not_replace_explicit_incompatible_fold
+
+This test aims to verify that CLI case selection preserves explicit fold intent.
+
+- **Test ID:** EC40
+- **Given:** An explicit run fold one and a selected case declaring only fold zero.
+- **When:** Load with case_index zero.
+- **Expect:** A ValueError reports that run.fold is not selected by the case.
+- **Why:** Case selection must not silently choose a different membership.
+
+### ExperimentConfigTests.test_selected_case_revalidates_mutated_fold
+
+This test aims to verify that selected_case rejects an incompatible changed fold.
+
+- **Test ID:** EC41
+- **Given:** Resolved settings changed to select fold four outside case.folds.
+- **When:** Obtain the selected case for execution.
+- **Expect:** A ValueError identifies the incompatible run.fold.
+- **Why:** Programmatic orchestration must obey the same membership declaration.
+
+### ExperimentConfigTests.test_case_index_requires_valid_integer
+
+This test aims to verify that case_index denotes one declared case.
+
+- **Test ID:** EC42
+- **Given:** Negative, boolean, noninteger and out-of-range case indices.
+- **When:** Load the experiment with each index.
+- **Expect:** Each raises an error naming case_index.
+- **Why:** Invalid selections must not index a different problem implicitly.
+
+### ExperimentConfigTests.test_execution_loader_controls_are_retained
+
+This test aims to verify that resolved execution settings retain batching controls.
+
+- **Test ID:** EC43
+- **Given:** Pinned memory, persistent workers, prefetch three and a supported context.
+- **When:** Load the experiment.
+- **Expect:** All four controls retain their explicit values.
+- **Why:** The runner must receive the user's memory and worker choices.
+
+### ExperimentConfigTests.test_pin_memory_requires_boolean
+
+This test aims to verify that pin_memory is an explicit boolean.
+
+- **Test ID:** EC44
+- **Given:** Numeric, string and null pin_memory values.
+- **When:** Load each experiment.
+- **Expect:** Each raises a TypeError naming pin_memory.
+- **Why:** Truthy values must not silently enable host-memory pinning.
+
+### ExperimentConfigTests.test_persistent_workers_require_boolean_or_none
+
+This test aims to verify that persistent_workers distinguishes a boolean from its default.
+
+- **Test ID:** EC45
+- **Given:** Numeric and string persistent_workers values.
+- **When:** Load each experiment.
+- **Expect:** Each raises a TypeError naming persistent_workers.
+- **Why:** Persistence controls worker lifetime and needs an unambiguous choice.
+
+### ExperimentConfigTests.test_persistent_workers_require_processes
+
+This test aims to verify that persistent workers require a positive worker count.
+
+- **Test ID:** EC46
+- **Given:** workers zero and persistent_workers true.
+- **When:** Load the experiment.
+- **Expect:** A ValueError identifies the unsupported worker combination.
+- **Why:** A synchronous loader has no worker processes to retain.
+
+### ExperimentConfigTests.test_prefetch_factor_requires_positive_integer
+
+This test aims to verify that prefetch_factor is a positive batch count.
+
+- **Test ID:** EC47
+- **Given:** Zero, negative, boolean and noninteger prefetch values.
+- **When:** Load each experiment.
+- **Expect:** Each raises an error naming prefetch_factor.
+- **Why:** Worker read-ahead memory must have a valid explicit bound.
+
+### ExperimentConfigTests.test_context_requires_available_method
+
+This test aims to verify that execution context names an available start method.
+
+- **Test ID:** EC48
+- **Given:** An unsupported multiprocessing context name.
+- **When:** Load the experiment.
+- **Expect:** A ValueError names multiprocessing_context.
+- **Why:** Unsupported process methods must fail before workers are launched.
+
+### ExperimentConfigTests.test_context_requires_workers
+
+This test aims to verify that an explicit process context requires worker processes.
+
+- **Test ID:** EC49
+- **Given:** workers zero with an available multiprocessing context.
+- **When:** Load the experiment.
+- **Expect:** A ValueError names the context and worker requirement.
+- **Why:** A synchronous loader must not silently ignore process settings.
+
+### ExperimentConfigTests.test_context_requires_string_or_none
+
+This test aims to verify that the process context uses a string name or default None.
+
+- **Test ID:** EC50
+- **Given:** Boolean and integer multiprocessing context values.
+- **When:** Load each experiment.
+- **Expect:** Each raises a TypeError naming multiprocessing_context.
+- **Why:** A truthy value cannot identify a reproducible worker start method.
+
+### ExperimentConfigTests.test_artifacts_cannot_overlap_another_cases_raw_well_data
+
+This test aims to verify that each output path is separated from every raw Well source.
+
+- **Test ID:** EC51
+- **Given:** Generated output paths equal to, inside or containing a different case's raw Well root.
+- **When:** Load each mixed-source experiment.
+- **Expect:** Each configuration is rejected with both case names before files are written.
+- **Why:** Generating another problem must never modify a declared external source tree.
+
+### ExperimentConfigTests.test_artifact_symlink_cannot_alias_another_raw_well_root
+
+This test aims to verify that cross-case raw-path protection resolves symlink aliases.
+
+- **Test ID:** EC52
+- **Given:** A generated artifact directory through a symlink into another case's raw Well root.
+- **When:** Load the mixed-source experiment.
+- **Expect:** A ValueError identifies the cross-case overlap and the output child remains absent.
+- **Why:** Different path spellings must not bypass raw source isolation.
 
 ## test_pretraining.py
 
@@ -3191,7 +6212,7 @@ This test aims to verify that workers do not change the ordered validation sampl
 This test aims to verify that the example split yields the requested trajectory counts.
 
 - **Test ID:** BT17
-- **Given:** 1,280 independent groups and the example's group-fold configuration.
+- **Given:** 1,280 independent groups and the single-experiment fixture's group-fold configuration.
 - **When:** Build the seeded split without generating numerical trajectories.
 - **Expect:** Each fold has 1,024 train, 128 validation and 128 test records.
 - **Why:** The configuration must express the requested split before expensive generation.
@@ -6880,3 +9901,725 @@ This test aims to verify that a model comparison records each model's scales.
 - **When:** Regenerate the multi-model comparison.
 - **Expect:** Input and prediction messages identify each model and its saved scales.
 - **Why:** Each model's predictions must use its own recorded scale.
+
+## test_case_data.py
+
+### CaseDataTests.test_generated_prepares_and_preserves_saved_membership
+
+This test aims to verify that load_source_case preserves generated saved roles.
+
+- **Test ID:** SCD01
+- **Given:** Six diffusion records and three requested generated folds.
+- **When:** Load the missing preparation's second fold.
+- **Expect:** Role references exactly equal Datum's saved fold and tensors stay eager.
+- **Why:** Existing generated experiments need reproducible complete trajectories.
+
+### CaseDataTests.test_generated_replay_never_regenerates
+
+This test aims to verify that load_source_case reuses generated preparation on replay.
+
+- **Test ID:** SCD02
+- **Given:** A complete generated case and its JSON-round-tripped snapshot.
+- **When:** Replay with generation replaced by a deliberately failing dependency.
+- **Expect:** The same snapshot and tensors return without generation.
+- **Why:** Resuming must reuse authoritative saved data and membership.
+
+### CaseDataTests.test_missing_preparation_is_not_recreated_on_resume
+
+This test aims to verify that load_source_case refuses missing resumed preparations.
+
+- **Test ID:** SCD03
+- **Given:** A generated snapshot and a different empty output directory.
+- **When:** Replay using that snapshot while generation would fail if called.
+- **Expect:** FileNotFoundError occurs and the new output directory remains absent.
+- **Why:** Missing saved numerical data must not be silently regenerated.
+
+### CaseDataTests.test_require_prepared_prevents_fresh_generation
+
+This test aims to verify that require_prepared prevents initial generation.
+
+- **Test ID:** SCD04
+- **Given:** A missing generated preparation with no expected snapshot.
+- **When:** Load with require_prepared=True.
+- **Expect:** FileNotFoundError occurs without creating its output directory.
+- **Why:** Worker stages must only consume coordinator-prepared data.
+
+### CaseDataTests.test_existing_generated_source_mismatch_precedes_array_loading
+
+This test aims to verify that source mismatch fails before generated array loading.
+
+- **Test ID:** SCD05
+- **Given:** A saved diffusion preparation and a changed generation seed.
+- **When:** Load while numerical loading is deliberately forbidden.
+- **Expect:** A source mismatch is reported without calling load_prepared.
+- **Why:** Contradictory scientific declarations must fail before costly array I/O.
+
+### CaseDataTests.test_existing_generated_split_mismatch_precedes_array_loading
+
+This test aims to verify that split mismatch fails before generated array loading.
+
+- **Test ID:** SCD06
+- **Given:** A saved generated preparation and a different requested split seed.
+- **When:** Load while numerical loading is deliberately forbidden.
+- **Expect:** A split mismatch is reported before load_prepared.
+- **Why:** Loading must not silently change fold construction settings.
+
+### CaseDataTests.test_generated_membership_mismatch_precedes_array_loading
+
+This test aims to verify that saved role changes fail before generated array loading.
+
+- **Test ID:** SCD07
+- **Given:** A valid generated snapshot whose training order was reversed.
+- **When:** Replay while numerical loading is deliberately forbidden.
+- **Expect:** An exact membership mismatch is reported.
+- **Why:** Ordered saved identities are authoritative, even with unchanged sets.
+
+### CaseDataTests.test_generated_repeated_holdout_remains_supported
+
+This test aims to verify that generated repeated holdout remains loadable.
+
+- **Test ID:** SCD08
+- **Given:** Six generated records with two fixed-test holdout repeats.
+- **When:** Load both repeats through the source-neutral loader.
+- **Expect:** Four training records and the same single test identity in each.
+- **Why:** New external data support must preserve existing experimental policies.
+
+### CaseDataTests.test_well_probes_only_one_training_trajectory
+
+This test aims to verify that a fresh Well case probes one training record.
+
+- **Test ID:** SCD09
+- **Given:** Native train/valid/test HDF5 files with two trajectories per role.
+- **When:** Assemble the case while observing actual collection reads.
+- **Expect:** Exactly the first training identity is read and all roles stay lazy.
+- **Why:** Setup must not load a large external collection into memory.
+
+### CaseDataTests.test_well_replay_reads_no_trajectory_arrays
+
+This test aims to verify that Well replay restores layout without probing values.
+
+- **Test ID:** SCD10
+- **Given:** An indexed Well collection and a saved case snapshot.
+- **When:** Replay while all trajectory reads deliberately fail.
+- **Expect:** The same snapshot and layout return without any trajectory read.
+- **Why:** Every training worker should not repeat layout discovery or normalization.
+
+### CaseDataTests.test_well_extra_native_file_rejects_saved_membership
+
+This test aims to verify that Well replay rejects newly added official members.
+
+- **Test ID:** SCD11
+- **Given:** A snapshot followed by an additional validation HDF5 file.
+- **When:** Replay while trajectory reads deliberately fail.
+- **Expect:** Membership mismatch is reported before reading values.
+- **Why:** Changed directory contents must not silently alter an existing experiment.
+
+### CaseDataTests.test_well_trajectory_access_reads_one_and_preserves_values
+
+This test aims to verify that SourceCase.trajectory reads one selected Well sample.
+
+- **Test ID:** SCD12
+- **Given:** A validation fixture with values arange(36)+100 across two samples.
+- **When:** Request validation sample one while observing actual reads.
+- **Expect:** One read returns CPU float32 values 118 through 135 in native order.
+- **Why:** On-demand inspection and batching must preserve sample/frame alignment.
+
+### CaseDataTests.test_identity_and_count_require_no_value_reads
+
+This test aims to verify that SourceCase identity and counts use membership only.
+
+- **Test ID:** SCD13
+- **Given:** A replayed Well case whose reader deliberately rejects array access.
+- **When:** Query test count and identity index one.
+- **Expect:** Two records and the declared RecordRef/source alias are returned.
+- **Why:** Progress and provenance should not cause unnecessary source reads.
+
+### CaseDataTests.test_later_well_layout_mismatch_is_rejected_at_access
+
+This test aims to verify that lazy access enforces the saved layout.
+
+- **Test ID:** SCD14
+- **Given:** A valid Well source and a snapshot declaring a different scalar unit.
+- **When:** Replay without probing values and read a validation record.
+- **Expect:** Access reports a trajectory layout mismatch.
+- **Why:** Deferred loading still must enforce saved channel meaning.
+
+### CaseDataTests.test_snapshot_task_change_rejected_before_source_index
+
+This test aims to verify that snapshot task changes fail before source discovery.
+
+- **Test ID:** SCD15
+- **Given:** A valid Well snapshot and a changed requested history.
+- **When:** Replay with index_well deliberately forbidden.
+- **Expect:** A saved task mismatch occurs before indexing files.
+- **Why:** Resuming a different forecasting task must not reuse fitted statistics.
+
+### CaseDataTests.test_snapshot_source_change_rejected_before_source_index
+
+This test aims to verify that snapshot source revision changes fail before indexing.
+
+- **Test ID:** SCD16
+- **Given:** A valid Well snapshot and a changed declared source revision.
+- **When:** Replay with source indexing deliberately forbidden.
+- **Expect:** A saved source mismatch occurs before indexing files.
+- **Why:** Source provenance must remain explicit across resumed stages.
+
+### CaseDataTests.test_snapshot_is_json_ready_without_mappingproxy_copy
+
+This test aims to verify that generated source metadata serializes without deepcopy.
+
+- **Test ID:** SCD17
+- **Given:** A GeneratedSourceConfig whose parameters are immutable mappings.
+- **When:** Build and JSON-round-trip the case snapshot.
+- **Expect:** Plain JSON metadata retains all requested parameters and channel names.
+- **Why:** Frozen source declarations must persist without copying unsupported proxies.
+
+### CaseDataTests.test_snapshot_rejects_cross_role_group_overlap
+
+This test aims to verify that validate_snapshot rejects overlapping scientific groups.
+
+- **Test ID:** SCD18
+- **Given:** A valid snapshot with one validation group replaced by a training group.
+- **When:** Validate the supplied snapshot without reading source arrays.
+- **Expect:** FoldMembership rejects the group overlap.
+- **Why:** Persisted role declarations must obey the same scientific separation contract.
+
+### CaseDataTests.test_snapshot_rejects_layout_field_task_mismatch
+
+This test aims to verify that validate_snapshot checks selected field meaning.
+
+- **Test ID:** SCD19
+- **Given:** A state task whose saved channel describes another field.
+- **When:** Validate the snapshot.
+- **Expect:** A saved layout/task mismatch is reported.
+- **Why:** Matching channel counts alone cannot establish physical channel identity.
+
+### CaseDataTests.test_snapshot_rejects_boolean_schema
+
+This test aims to verify that validate_snapshot distinguishes bool from schema two.
+
+- **Test ID:** SCD20
+- **Given:** An otherwise valid snapshot with schema=True.
+- **When:** Validate the snapshot.
+- **Expect:** A schema mismatch is reported.
+- **Why:** Python bool/integer equality must not weaken the persisted format contract.
+
+### CaseDataTests.test_output_below_raw_is_rejected_before_writes
+
+This test aims to verify that raw Well descendants cannot receive artifacts.
+
+- **Test ID:** SCD21
+- **Given:** An output path below the raw collection that does not yet exist.
+- **When:** Load the case with source indexing deliberately forbidden.
+- **Expect:** Path overlap is rejected and no output folder is created.
+- **Why:** Experiment setup must never write into downloaded raw data.
+
+### CaseDataTests.test_output_ancestor_of_raw_is_rejected
+
+This test aims to verify that output ancestors of raw Well data are rejected.
+
+- **Test ID:** SCD22
+- **Given:** The artifact location is the parent of the raw collection.
+- **When:** Check actual case paths.
+- **Expect:** Path overlap is reported.
+- **Why:** Experiment directories and raw inputs must remain separate in both directions.
+
+### CaseDataTests.test_output_symlink_into_raw_is_rejected
+
+This test aims to verify that symlink aliases cannot bypass raw path separation.
+
+- **Test ID:** SCD23
+- **Given:** An output parent symlink points to the raw Well directory.
+- **When:** Check an uncreated artifact child below that symlink.
+- **Expect:** Actual path overlap is rejected without creating the child.
+- **Why:** Lexically different paths can still refer to the same raw input tree.
+
+### CaseDataTests.test_disjoint_paths_resolve_without_creating_artifacts
+
+This test aims to verify that valid path checks resolve output without writes.
+
+- **Test ID:** SCD24
+- **Given:** Disjoint raw and output paths containing a lexical parent segment.
+- **When:** Check the case paths.
+- **Expect:** The canonical output Path returns and remains absent.
+- **Why:** Coordinators need a safe lock/output location before preparation.
+
+### CaseDataTests.test_unselected_fold_rejected_before_io
+
+This test aims to verify that loading requires an explicitly selected fold.
+
+- **Test ID:** SCD25
+- **Given:** A Well case selecting only official assignment zero.
+- **When:** Request fold one.
+- **Expect:** A selected-fold error occurs before source files are accessed.
+- **Why:** Runtime selection must respect the declared experiment campaign.
+
+### CaseDataTests.test_trajectory_index_validation_precedes_reads
+
+This test aims to verify that SourceCase rejects invalid trajectory index types.
+
+- **Test ID:** SCD26
+- **Given:** A Well case and boolean, slice and NumPy-integer indices.
+- **When:** Request trajectories with these indices.
+- **Expect:** A Python integer TypeError occurs before any source read.
+- **Why:** Inspection must not interpret booleans or slices as sample identities.
+
+### CaseDataTests.test_generated_trajectory_returns_eager_storage_view
+
+This test aims to verify that generated trajectory access avoids a tensor copy.
+
+- **Test ID:** SCD27
+- **Given:** An eager generated SourceCase.
+- **When:** Request its first training trajectory.
+- **Expect:** Its storage pointer matches the backing role tensor.
+- **Why:** Plotting or inspection should not duplicate complete eager trajectories.
+
+### CaseDataTests.test_generated_multiple_fields_preserve_components
+
+This test aims to verify that generated assembly uses selected field/component order.
+
+- **Test ID:** SCD28
+- **Given:** Saved generated identities whose records contain scalar state and vector fields.
+- **When:** Load the task selecting vector first and state second.
+- **Expect:** Three channels contain vector second=7, vector first=9, then native state.
+- **Why:** Generated and external cases must share the same complete-field adapter contract.
+
+### CaseDataTests.test_snapshot_rejects_unknown_top_level_keys
+
+This test aims to verify that validate_snapshot rejects unknown format keys.
+
+- **Test ID:** SCD29
+- **Given:** A valid Well snapshot with an extra undeclared top-level key.
+- **When:** Validate the snapshot.
+- **Expect:** A case snapshot key error occurs.
+- **Why:** Resume must not silently discard unsupported provenance declarations.
+
+### CaseDataTests.test_worker_count_validation_precedes_preparation
+
+This test aims to verify that load_source_case requires a positive worker count.
+
+- **Test ID:** SCD30
+- **Given:** A missing generated preparation and invalid boolean, zero, float or negative workers.
+- **When:** Attempt loading each request.
+- **Expect:** A worker-count error occurs and preparation remains absent.
+- **Why:** Invalid execution settings must fail before generating or writing data.
+
+### CaseDataTests.test_saved_layout_frame_count_matches_task
+
+This test aims to verify that validate_snapshot checks selected frame count.
+
+- **Test ID:** SCD31
+- **Given:** A three-frame task whose saved layout claims four time frames.
+- **When:** Validate the snapshot.
+- **Expect:** A saved layout/task mismatch is reported.
+- **Why:** Shape metadata must not change the saved forecasting horizon.
+
+## test_experiment_source_files.py
+
+### ExperimentSourceFilesTests.test_generated_snapshot_is_saved_and_hashed_exactly
+
+This test aims to verify that create_run saves the exact generated data snapshot.
+
+- **Test ID:** ESF01
+- **Given:** A real prepared generated case with explicit role identities and layout.
+- **When:** Create its experiment run and read data.json and run.json.
+- **Expect:** The snapshot equals the supplied object and its saved bytes match data_sha256.
+- **Why:** Resume requires the exact source, task and membership used for training.
+
+### ExperimentSourceFilesTests.test_generated_snapshot_retains_preparation_hashes
+
+This test aims to verify that create_run retains generated preparation checksums.
+
+- **Test ID:** ESF02
+- **Given:** A generated preparation with its four saved manifest and split files.
+- **When:** Create a run and inspect preparation_sha256.
+- **Expect:** Every saved checksum matches its corresponding real preparation file.
+- **Why:** The new shared snapshot must retain existing generated replay protection.
+
+### ExperimentSourceFilesTests.test_well_run_uses_outputs_without_touching_raw_files
+
+This test aims to verify that create_run separates Well outputs from its raw collection.
+
+- **Test ID:** ESF03
+- **Given:** Real official Well files and an independent artifact directory.
+- **When:** Create and verify the Well experiment run.
+- **Expect:** The run is under artifacts/runs, has no generated hashes, and raw bytes are unchanged.
+- **Why:** External collections must remain usable without fabricated generated preparations.
+
+### ExperimentSourceFilesTests.test_changed_snapshot_is_rejected_on_resume
+
+This test aims to verify that verify_run rejects changed data.json bytes.
+
+- **Test ID:** ESF04
+- **Given:** A run whose data.json is modified after its checksum was saved.
+- **When:** Verify the run for resume.
+- **Expect:** A ValueError identifies changed data.json.
+- **Why:** Training must not silently resume with different declared membership.
+
+### ExperimentSourceFilesTests.test_snapshot_symlink_is_rejected_on_resume
+
+This test aims to verify that verify_run rejects a symbolic-link data.json.
+
+- **Test ID:** ESF05
+- **Given:** An unchanged snapshot moved outside the run and replaced with a symlink.
+- **When:** Verify the run for resume.
+- **Expect:** A ValueError requires data.json to be a local file.
+- **Why:** Matching bytes do not authorize redirecting a run's metadata through a link.
+
+### ExperimentSourceFilesTests.test_snapshot_task_must_match_selected_case
+
+This test aims to verify that create_run rejects a mismatched snapshot task.
+
+- **Test ID:** ESF06
+- **Given:** A valid case and a snapshot declaring a different context length.
+- **When:** Attempt to create the run.
+- **Expect:** A ValueError occurs before its runs directory is created.
+- **Why:** Saved forecasting semantics must describe the selected experiment.
+
+### ExperimentSourceFilesTests.test_snapshot_source_must_match_selected_case
+
+This test aims to verify that create_run rejects a mismatched snapshot source.
+
+- **Test ID:** ESF07
+- **Given:** A generated case and a snapshot declaring another generation seed.
+- **When:** Attempt to create the run.
+- **Expect:** A ValueError occurs before its runs directory is created.
+- **Why:** Source identity must not be changed while retaining the current settings.
+
+### ExperimentSourceFilesTests.test_snapshot_fold_must_match_run_selection
+
+This test aims to verify that create_run rejects a mismatched snapshot fold.
+
+- **Test ID:** ESF08
+- **Given:** Run fold zero and a snapshot declaring fold one.
+- **When:** Attempt to create the run.
+- **Expect:** A ValueError occurs before publication.
+- **Why:** The saved membership must belong to the assignment selected by the run.
+
+### ExperimentSourceFilesTests.test_external_run_can_own_a_pretraining_stage
+
+This test aims to verify that create_pretraining recognizes any snapshot-backed run.
+
+- **Test ID:** ESF09
+- **Given:** A running Well experiment with data_sha256 and no generated preparation hashes.
+- **When:** Create its pretraining stage metadata.
+- **Expect:** A separate pretraining/run.json is created in status created.
+- **Why:** Run-stage identity must not depend on which source provider supplied records.
+
+### ExperimentSourceFilesTests.test_output_symlink_cannot_redirect_writes_into_raw_collection
+
+This test aims to verify that create_run rejects aliased raw/output overlap.
+
+- **Test ID:** ESF10
+- **Given:** An artifact child path under a symlink pointing into the raw Well directory.
+- **When:** Create a run directly with that output declaration and a valid source snapshot.
+- **Expect:** A ValueError reports overlap and no child directory is created in raw data.
+- **Why:** Direct callers must not be able to write experiment artifacts into the collection.
+
+## test_training_sources.py
+
+### TrainingSourceTests.test_direct_eager_case_keeps_validation_values
+
+This test aims to verify that TrajectoryData still accepts eager CaseData.
+
+- **Test ID:** TS01
+- **Given:** Six real generated diffusion trajectories in three fixed roles.
+- **When:** Set up Lightning data using the eager CaseData directly.
+- **Expect:** Validation context and targets equal the original ordered tensors.
+- **Why:** Generated experiments must retain their existing eager batching path.
+
+### TrainingSourceTests.test_generated_source_case_uses_eager_roles
+
+This test aims to verify that TrajectoryData unwraps generated SourceCase data.
+
+- **Test ID:** TS02
+- **Given:** A generated SourceCase containing saved diffusion trajectories.
+- **When:** Set up and iterate its test loader.
+- **Expect:** Test tensors equal the SourceCase eager test role in order.
+- **Why:** Source-independent orchestration must preserve generated values and membership.
+
+### TrainingSourceTests.test_well_source_case_preserves_native_validation_values
+
+This test aims to verify that TrajectoryData batches official Well validation data.
+
+- **Test ID:** TS03
+- **Given:** Two rectangular native valid trajectories with sample and time offsets.
+- **When:** Iterate the validation loader for a Well SourceCase.
+- **Expect:** Shape is batch,time,x,y,channel and values retain sample and time order.
+- **Why:** Lazy integration must not transpose spatial axes or resplit native validation.
+
+### TrainingSourceTests.test_lazy_setup_does_not_read_trajectories
+
+This test aims to verify that TrajectoryData setup does not read lazy records.
+
+- **Test ID:** TS04
+- **Given:** A Well SourceCase whose layout and membership are already declared.
+- **When:** Set up loaders while trajectory access deliberately raises AssertionError.
+- **Expect:** Setup succeeds and creates loaders without invoking trajectory access.
+- **Why:** Loader construction must not scan or eagerly materialize the collection.
+
+### TrainingSourceTests.test_execution_controls_reach_eager_batch_builder
+
+This test aims to verify that TrajectoryData forwards eager loader controls.
+
+- **Test ID:** TS05
+- **Given:** Explicit pinned memory, persistence, prefetch and worker-context settings.
+- **When:** Set up a generated SourceCase with a captured batch-builder call.
+- **Expect:** Every supplied control and Lightning rank reaches make_loaders unchanged.
+- **Why:** Data-module defaults must not override requested execution or sharding settings.
+
+### TrainingSourceTests.test_execution_controls_reach_lazy_batch_builder
+
+This test aims to verify that TrajectoryData forwards lazy loader controls.
+
+- **Test ID:** TS06
+- **Given:** A Well SourceCase and explicit loader execution controls.
+- **When:** Set up the data module with a captured lazy batch-builder call.
+- **Expect:** Its exact role objects, layout and controls reach make_trajectory_loaders.
+- **Why:** Lazy loading must preserve both declared membership and execution choices.
+
+## test_well_runner.py
+
+### WellCompletedRunnerTests.test_actual_fit_and_test_save_checkpoint_and_finite_result
+
+This test aims to verify that run_experiment completes real Well FNO training.
+
+- **Test ID:** WR01
+- **Given:** Two trajectories per official role on a rectangular 2-by-3 grid.
+- **When:** Run one CPU FNO epoch and its separate checkpoint test worker.
+- **Expect:** A checkpoint, finite test relative error and completed status are saved.
+- **Why:** Reader integration must reach real optimization and evaluation beyond mocked orchestration.
+
+### WellCompletedRunnerTests.test_maxabs_uses_only_selected_training_frames
+
+This test aims to verify that the Well runner fits max-absolute scales on training only.
+
+- **Test ID:** WR02
+- **Given:** Training prefix maximum 1212 and validation/test values above 10000.
+- **When:** Inspect the statistics from the completed run.
+- **Expect:** Scale is exactly 1212 and provenance contains the exact saved train membership.
+- **Why:** Held-out values and unselected later frames must not influence normalization.
+
+### WellCompletedRunnerTests.test_complete_pipeline_does_not_write_raw_collection
+
+This test aims to verify that Well training leaves its raw collection untouched.
+
+- **Test ID:** WR03
+- **Given:** Exact raw file names and bytes captured before launching the run.
+- **When:** Compare the collection after real fit and test workers complete.
+- **Expect:** Every raw file and byte is unchanged and output is under the separate artifact root.
+- **Why:** Normalization, checkpoints and experiment metadata must not alter external data.
+
+### WellResumeRunnerTests.test_resume_uses_saved_normalization_without_refitting
+
+This test aims to verify that Well resume reuses saved normalization and membership.
+
+- **Test ID:** WR04
+- **Given:** A real FNO checkpoint from a run deliberately interrupted before test evaluation.
+- **When:** Resume while normalization fitting deliberately raises if invoked.
+- **Expect:** Evaluation completes and data.json and normalization.json remain byte-identical.
+- **Why:** Resumed workers must use the original training scale and official assignment.
+
+### WellResumeRunnerTests.test_changed_official_membership_fails_before_worker_launch
+
+This test aims to verify that Well resume rejects a changed official collection.
+
+- **Test ID:** WR05
+- **Given:** A saved run followed by an additional train HDF5 shard.
+- **When:** Resume with worker launch replaced by a captured mock.
+- **Expect:** A membership mismatch raises and no training or evaluation worker launches.
+- **Why:** Resuming must not silently incorporate newly downloaded trajectories.
+
+### WellResumeRunnerTests.test_plot_prediction_rejects_another_forecast_task_without_normalization
+
+This test aims to verify that plotting rejects data from another forecast task.
+
+- **Test ID:** WR06
+- **Given:** A saved Well run without normalization and a case using a different history length.
+- **When:** Request its plotting model while model construction and weight loading deliberately fail if called.
+- **Expect:** The saved-data mismatch is reported before either model or checkpoint access.
+- **Why:** Comparisons must enforce the complete saved declaration even when no scale provenance exists.
+
+### WellComparisonRunnerTests.test_lazy_campaign_plots_preserve_official_record_identities
+
+This test aims to verify that a real Well comparison plots its official role records.
+
+- **Test ID:** WR07
+- **Given:** A tiny rectangular Well collection and a one-epoch CPU FNO campaign.
+- **When:** Complete training, lazy train/validation inspection and test comparison plotting.
+- **Expect:** Fold zero stays official and every saved image identifies the expected native record.
+- **Why:** Campaign orchestration must connect lazy source access to images without changing membership.
+
+### WellComparisonRunnerTests.test_completed_lazy_campaign_resume_reuses_model_and_scales
+
+This test aims to verify that completed Well comparisons resume without fitting.
+
+- **Test ID:** WR08
+- **Given:** A completed Well FNO campaign with saved scales, membership and model checkpoint.
+- **When:** Resume while worker launch and normalization fitting deliberately raise if invoked.
+- **Expect:** Saved model plots are reused or regenerated and snapshot/statistic bytes stay unchanged.
+- **Why:** Completed campaigns must retain their original normalization and official assignment.
+
+## test_normalization_workflow.py
+
+### NormalizationWorkflowTests.test_saved_scale_is_fitted_on_training_trajectories
+
+This test aims to verify that the saved scale uses the training fold.
+
+- **Test ID:** NW01
+- **Given:** A completed normalized experiment and its saved training trajectories.
+- **When:** Read its normalization statistics.
+- **Expect:** Each saved scale is the maximum absolute training value for its channel.
+- **Why:** Normalization must use the actual training data without refitting held-out roles.
+
+### NormalizationWorkflowTests.test_saved_statistics_identify_training_records
+
+This test aims to verify that normalization records its training membership.
+
+- **Test ID:** NW02
+- **Given:** A completed normalized experiment.
+- **When:** Read normalization.json.
+- **Expect:** The recorded fold and record IDs match its saved training role.
+- **Why:** The source of the fitted statistics must be auditable.
+
+### NormalizationWorkflowTests.test_held_out_values_do_not_change_fitted_scale
+
+This test aims to verify that held-out values cannot affect the fitted scale.
+
+- **Test ID:** NW03
+- **Given:** The same training role and validation fields increased by one thousand.
+- **When:** Fit statistics for both cases.
+- **Expect:** The fitted scales are equal.
+- **Why:** Validation must not influence preprocessing statistics.
+
+### NormalizationWorkflowTests.test_pretraining_checkpoint_contains_saved_scale
+
+This test aims to verify that transport pretraining saves its input scale.
+
+- **Test ID:** NW04
+- **Given:** A completed transport pretraining stage with normalized inputs.
+- **When:** Read its last checkpoint.
+- **Expect:** Its scale matches normalization.json.
+- **Why:** Joint training must restore transport weights fitted in the same units.
+
+### NormalizationWorkflowTests.test_test_values_do_not_change_fitted_scale
+
+This test aims to verify that test values cannot affect the fitted scale.
+
+- **Test ID:** NW12
+- **Given:** The same training role and test fields increased by one thousand.
+- **When:** Fit statistics for both cases.
+- **Expect:** The fitted scales are equal.
+- **Why:** Test data must not influence preprocessing statistics.
+
+### NormalizationWorkflowTests.test_joint_checkpoint_contains_saved_scale
+
+This test aims to verify that joint training saves its input scale.
+
+- **Test ID:** NW05
+- **Given:** A completed normalized joint-training stage.
+- **When:** Read the validation-selected checkpoint.
+- **Expect:** Its scale matches normalization.json.
+- **Why:** Resume and later evaluation must recover the training units.
+
+### NormalizationWorkflowTests.test_changed_statistics_are_rejected
+
+This test aims to verify that a run rejects modified normalization statistics.
+
+- **Test ID:** NW06
+- **Given:** A copy of a completed run whose saved scale has been changed.
+- **When:** Verify the run.
+- **Expect:** A ValueError reports the changed normalization file.
+- **Why:** Resume and plotting must not silently use different units.
+
+### NormalizationWorkflowTests.test_checkpoint_with_different_scale_is_rejected
+
+This test aims to verify that checkpoints cannot use another normalization scale.
+
+- **Test ID:** NW07
+- **Given:** A checkpoint with scale two and a run with scale four.
+- **When:** Verify the checkpoint against the run's scale.
+- **Expect:** A ValueError reports the mismatch.
+- **Why:** Model weights and their input units must stay together.
+
+### NormalizationWorkflowTests.test_scale_for_different_training_membership_is_rejected
+
+This test aims to verify that saved scales belong to the selected training records.
+
+- **Test ID:** NW10
+- **Given:** A saved scale and a case whose first training record ID differs.
+- **When:** Load the saved normalization for that case.
+- **Expect:** A ValueError reports that the training fold does not match.
+- **Why:** Statistics must not be reused for a different training population.
+
+### NormalizationWorkflowTests.test_unknown_normalization_method_is_rejected
+
+This test aims to verify that the experiment rejects unknown normalization methods.
+
+- **Test ID:** NW11
+- **Given:** An experiment configured with a normalization method named mystery.
+- **When:** Read the experiment settings.
+- **Expect:** A ValueError names the allowed normalization methods.
+- **Why:** An unrecognized setting must never silently disable normalization.
+
+### NormalizationWorkflowTests.test_forecast_is_returned_in_physical_units
+
+This test aims to verify that saved-run forecasts are restored to physical units.
+
+- **Test ID:** NW08
+- **Given:** A model adding one normalized unit to each channel, scales two and four, and a physical initial frame (two, four).
+- **When:** Predict one frame using the saved scales.
+- **Expect:** The physical prediction is (four, eight).
+- **Why:** Inspection and comparison figures must use the original field units.
+
+### NormalizationWorkflowTests.test_pretraining_loss_uses_normalized_fields
+
+This test aims to verify that transport pretraining uses normalized inputs and targets.
+
+- **Test ID:** NW09
+- **Given:** An identity-initialized LSNO, history two, target four and scale two.
+- **When:** Compute one pretraining MSE.
+- **Expect:** The loss is one in normalized units.
+- **Why:** Transport pretraining and joint training must use the same field scale.
+
+## test_runner_source_paths.py
+
+### RunnerSourcePathTests.test_missing_resume_campaign_fails_before_loading_or_creating_artifacts
+
+This test aims to verify that comparison resume cannot create a missing campaign.
+
+- **Test ID:** RP01
+- **Given:** A valid generated campaign whose artifact and comparison directories do not exist.
+- **When:** Resume with source loading deliberately raising if reached.
+- **Expect:** FileNotFoundError identifies the missing comparison and no artifact directory appears.
+- **Why:** A resume command must not generate data or create lock files before discovering there is no saved campaign.
+
+### RunnerSourcePathTests.test_fresh_campaign_rejects_linked_comparisons_before_source_loading
+
+This test aims to verify that a fresh comparison rejects an aliased output parent.
+
+- **Test ID:** RP02
+- **Given:** artifact/comparisons links to a raw-data directory containing one marker file.
+- **When:** Start the campaign with source loading deliberately raising if reached.
+- **Expect:** A symbolic-link error occurs before loading and the raw directory gains no files.
+- **Why:** Comparison setup must not create plans or locks inside an external collection.
+
+### RunnerSourcePathTests.test_saved_plot_comparisons_reject_output_parent_symlink_before_writes
+
+This test aims to verify that saved comparison plotting rejects an aliased output parent.
+
+- **Test ID:** RP03
+- **Given:** A completed run and a comparisons directory linked to a raw-data directory.
+- **When:** Request saved comparison plots with rendering captured by a mock.
+- **Expect:** A symbolic-link error occurs, rendering is not called and raw data remain unchanged.
+- **Why:** Plot-only commands must honor the same output boundary as training campaigns.
+
+### RunnerSourcePathTests.test_named_comparison_symlink_is_rejected
+
+This test aims to verify that the comparison path guard rejects a linked named output.
+
+- **Test ID:** RP04
+- **Given:** A normal comparisons parent whose campaign child links to another directory.
+- **When:** Resolve the campaign output path.
+- **Expect:** A symbolic-link error occurs and the linked target stays empty.
+- **Why:** Checking only the parent would still allow a campaign name to redirect writes.

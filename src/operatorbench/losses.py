@@ -140,12 +140,33 @@ def _check_predictions(predictions, history):
     )
 
 
-def rollout(model, context, steps, *, checkpoint_steps=False):
+def _static_inputs(static_fields, context):
+    """Validate spatial conditioning once and put its channels before space."""
+    if static_fields is None:
+        return None
+    _tensor(static_fields, "static_fields", 4, finite=False)
+    batch, _, height, width, _ = context.shape
+    if static_fields.shape[:3] != (batch, height, width):
+        raise ValueError(
+            "static_fields must have the context batch, height and width"
+        )
+    if static_fields.dtype != context.dtype or static_fields.device != context.device:
+        raise ValueError("static_fields must have the context dtype and device")
+    if not torch.isfinite(static_fields).all():
+        raise ValueError("static_fields must contain finite values")
+    return static_fields.permute(0, 3, 1, 2)
+
+
+def rollout(model, context, steps, *, checkpoint_steps=False, static_fields=None):
     """Forecast consecutive frames autoregressively without detaching feedback.
 
     context is (batch, history, height, width, channel). A model receives
-    (batch, history * channel, height, width), ordered by time then channel,
-    and returns either a prediction or (prediction, auxiliary). LSNO supplies
+    (batch, history * channel + static_channels, height, width), with dynamic
+    channels ordered by time then channel followed by optional static channels.
+    It returns either a prediction or (prediction, auxiliary). ``static_fields``
+    is (batch, height, width, static_channels) with the context dtype and device.
+    Static channels are appended once per model input, remain unchanged across
+    steps, and are never predicted. LSNO supplies
     auxiliary['z_last'] and its already-weighted auxiliary['reg'] penalty.
     Set checkpoint_steps=True to recompute model steps during backpropagation.
     This function does not change the model's train/eval mode or gradient mode.
@@ -157,6 +178,7 @@ def rollout(model, context, steps, *, checkpoint_steps=False):
         raise ValueError("steps must be positive")
     if not isinstance(checkpoint_steps, bool):
         raise TypeError("checkpoint_steps must be a bool")
+    static_inputs = _static_inputs(static_fields, context)
     predictions, alignments, penalties = [], [], []
     window = context
     has_alignment = None
@@ -165,6 +187,8 @@ def rollout(model, context, steps, *, checkpoint_steps=False):
         inputs = window.permute(0, 1, 4, 2, 3).reshape(
             batch, history * channels, height, width
         )
+        if static_inputs is not None:
+            inputs = torch.cat((inputs, static_inputs), dim=1)
         prediction, aligned, velocity = _model_output(model, inputs, checkpoint_steps)
         frame = _frame(prediction, context, "prediction")
         if has_alignment is None:

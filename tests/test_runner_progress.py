@@ -3,6 +3,7 @@
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 import json
 import tempfile
 import unittest
@@ -19,25 +20,25 @@ class RunnerProgressTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.settings = {
-            "run": {"case": "diffusion", "seed": 17},
+            "run": {"case": "diffusion", "seed": 17, "fold": 2},
             "data": {
-                "fold": 2,
                 "workers": 4,
                 "cases": [{"name": "diffusion", "path": str(self.root / "data")}],
             },
             "model": {"model": "lsno"},
-            "rollout": {},
-            "pretraining": {"enabled": False},
+                        "pretraining": {"enabled": False},
             "training": {"loss": "mse", "normalization": "none"},
         }
 
     def fit_log(self, *, resume):
         output = StringIO()
-        with patch.object(runner, "_joint_model", return_value=object()), patch.object(
-            runner, "_trainer", return_value=MagicMock()
-        ), patch.object(runner, "_joint_module"), patch.object(
-            runner, "_data_module"
-        ), redirect_stdout(output):
+        with (
+            patch.object(runner, "_joint_model", return_value=object()),
+            patch.object(runner, "_trainer", return_value=MagicMock()),
+            patch.object(runner, "_joint_module"),
+            patch.object(runner, "_data_module"),
+            redirect_stdout(output),
+        ):
             runner._fit_worker(self.settings, object(), object(), self.root, resume)
         return output.getvalue()
 
@@ -46,26 +47,38 @@ class RunnerProgressTests(unittest.TestCase):
         self.settings["training"]["epochs"] = 1
         self.settings["pretraining"]["epochs"] = 1
         output = StringIO()
-        with patch.object(runner, "make_pretrainer", return_value=MagicMock()), patch.object(
-            runner, "_strategy", return_value="auto"
-        ), patch.object(runner, "_logger"), patch.object(
-            runner, "_pretraining_module"
-        ), patch.object(runner, "_data_module"), redirect_stdout(output):
-            runner._pretrain_worker(self.settings, object(), object(), self.root, resume)
+        with (
+            patch.object(runner, "make_pretrainer", return_value=MagicMock()),
+            patch.object(runner, "_strategy", return_value="auto"),
+            patch.object(runner, "_logger"),
+            patch.object(runner, "_pretraining_module"),
+            patch.object(runner, "_data_module"),
+            redirect_stdout(output),
+        ):
+            runner._pretrain_worker(
+                self.settings, object(), object(), self.root, resume
+            )
         return output.getvalue()
 
     def worker_log(self, stage, scale):
         output = StringIO()
-        worker = {"pretrain": "_pretrain_worker", "fit": "_fit_worker", "test": "_test_worker"}[stage]
-        with patch.dict("os.environ", {"LOCAL_RANK": "0"}), patch.object(
-            runner, "load_experiment", return_value=self.settings
-        ), patch.object(runner, "_check_run_directory"), patch.object(
-            runner, "verify_run"
-        ), patch.object(runner, "_load_case"), patch.object(
-            runner, "_normalization_scale", return_value=scale
-        ), patch.object(runner.pl, "seed_everything"), patch.object(
-            runner, "_model"
-        ), patch.object(runner, worker), redirect_stdout(output):
+        worker = {
+            "pretrain": "_pretrain_worker",
+            "fit": "_fit_worker",
+            "test": "_test_worker",
+        }[stage]
+        with (
+            patch.dict("os.environ", {"LOCAL_RANK": "0"}),
+            patch.object(runner, "load_experiment", return_value=self.settings),
+            patch.object(runner, "_check_run_directory"),
+            patch.object(runner, "verify_run"),
+            patch.object(runner, "_load_case"),
+            patch.object(runner, "_normalization_scale", return_value=scale),
+            patch.object(runner.pl, "seed_everything"),
+            patch.object(runner, "_model"),
+            patch.object(runner, worker),
+            redirect_stdout(output),
+        ):
             runner._worker(stage, self.root, output=self.root / "test.json")
         return output.getvalue()
 
@@ -87,7 +100,9 @@ class RunnerProgressTests(unittest.TestCase):
             with self.subTest(stage=stage):
                 output = self.worker_log(stage, torch.tensor([2.0, 4.0]))
                 self.assertIn("[problem=diffusion fold=2 model=lsno]", output)
-                self.assertIn(f"Normalizing {label} using per-channel scales [2.0, 4.0]", output)
+                self.assertIn(
+                    f"Normalizing {label} using per-channel scales [2.0, 4.0]", output
+                )
 
     def test_evaluation_workers_report_prediction_denormalization(self):
         """This test aims to verify that evaluation workers report prediction restoration.
@@ -103,7 +118,8 @@ class RunnerProgressTests(unittest.TestCase):
                 output = self.worker_log(stage, torch.tensor([2.0, 4.0]))
                 self.assertIn(
                     f"Denormalizing {role} predictions for physical-unit relative L2 "
-                    "using per-channel scales [2.0, 4.0]", output,
+                    "using per-channel scales [2.0, 4.0]",
+                    output,
                 )
 
     def test_disabled_normalization_does_not_report_scaling(self):
@@ -131,7 +147,9 @@ class RunnerProgressTests(unittest.TestCase):
         Why: A new run's initialization should be clear even if unrelated checkpoints exist.
         """
         output = self.fit_log(resume=False)
-        self.assertIn("no joint-training checkpoint will be loaded; starting from scratch", output)
+        self.assertIn(
+            "no joint-training checkpoint will be loaded; starting from scratch", output
+        )
 
     def test_resume_without_joint_checkpoint_reports_starting_from_scratch(self):
         """This test aims to verify that a resume without a checkpoint reports a scratch start.
@@ -143,7 +161,9 @@ class RunnerProgressTests(unittest.TestCase):
         Why: Users must know whether an interrupted run actually restored model weights.
         """
         output = self.fit_log(resume=True)
-        self.assertIn("No joint-training checkpoint in this run; starting from scratch", output)
+        self.assertIn(
+            "No joint-training checkpoint in this run; starting from scratch", output
+        )
 
     def test_fresh_joint_training_reports_pretrained_initialization(self):
         """This test aims to verify that fresh joint training reports pretrained initialization.
@@ -156,7 +176,10 @@ class RunnerProgressTests(unittest.TestCase):
         """
         self.settings["pretraining"]["enabled"] = True
         output = self.fit_log(resume=False)
-        self.assertIn("no joint-training checkpoint will be loaded; starting with pretrained transport weights", output)
+        self.assertIn(
+            "no joint-training checkpoint will be loaded; starting with pretrained transport weights",
+            output,
+        )
 
     def test_fresh_pretraining_reports_starting_from_scratch(self):
         """This test aims to verify that fresh transport pretraining reports a scratch start.
@@ -168,7 +191,10 @@ class RunnerProgressTests(unittest.TestCase):
         Why: The user should know that pretraining starts with new weights.
         """
         output = self.pretraining_log(resume=False)
-        self.assertIn("Fresh pretraining: no checkpoint will be loaded; starting from scratch", output)
+        self.assertIn(
+            "Fresh pretraining: no checkpoint will be loaded; starting from scratch",
+            output,
+        )
 
     def test_resume_without_joint_checkpoint_reports_pretrained_initialization(self):
         """This test aims to verify that a resume without a joint checkpoint reports pretrained weights.
@@ -181,7 +207,10 @@ class RunnerProgressTests(unittest.TestCase):
         """
         self.settings["pretraining"]["enabled"] = True
         output = self.fit_log(resume=True)
-        self.assertIn("No joint-training checkpoint in this run; starting with pretrained transport weights", output)
+        self.assertIn(
+            "No joint-training checkpoint in this run; starting with pretrained transport weights",
+            output,
+        )
 
     def test_resume_without_pretraining_checkpoint_reports_starting_from_scratch(self):
         """This test aims to verify that missing pretraining checkpoints are reported.
@@ -193,7 +222,10 @@ class RunnerProgressTests(unittest.TestCase):
         Why: A resumed experiment may still need to begin pretraining again.
         """
         output = self.pretraining_log(resume=True)
-        self.assertIn("No pretraining checkpoint in this run; starting pretraining from scratch", output)
+        self.assertIn(
+            "No pretraining checkpoint in this run; starting pretraining from scratch",
+            output,
+        )
 
     def test_joint_resume_reports_checkpoint_overrides_pretraining(self):
         """This test aims to verify that joint resume explains which weights take precedence.
@@ -209,7 +241,10 @@ class RunnerProgressTests(unittest.TestCase):
         checkpoint.parent.mkdir()
         checkpoint.touch()
         output = self.fit_log(resume=True)
-        self.assertIn("joint checkpoint restores the model and replaces its pretrained initialization", output)
+        self.assertIn(
+            "joint checkpoint restores the model and replaces its pretrained initialization",
+            output,
+        )
 
     def test_missing_preparation_reports_generation(self):
         """This test aims to verify that missing data is reported as generation.
@@ -221,7 +256,8 @@ class RunnerProgressTests(unittest.TestCase):
         Why: Users need to recognize the potentially long data generation stage.
         """
         output = StringIO()
-        with patch.object(runner, "load_case"), redirect_stdout(output):
+        spec = SimpleNamespace(name="diffusion", artifact_path=self.root / "data", source=SimpleNamespace(kind="generated"))
+        with patch.object(runner, "selected_case", return_value=spec), patch.object(runner, "load_source_case"), redirect_stdout(output):
             runner._load_case(self.settings)
         self.assertIn("[problem=diffusion fold=2] Generating data", output.getvalue())
         self.assertIn(f"{self.root / 'data'} with 4 workers", output.getvalue())
@@ -237,9 +273,12 @@ class RunnerProgressTests(unittest.TestCase):
         """
         (self.root / "data").mkdir()
         output = StringIO()
-        with patch.object(runner, "load_case"), redirect_stdout(output):
+        spec = SimpleNamespace(name="diffusion", artifact_path=self.root / "data", source=SimpleNamespace(kind="generated"))
+        with patch.object(runner, "selected_case", return_value=spec), patch.object(runner, "load_source_case"), redirect_stdout(output):
             runner._load_case(self.settings)
-        self.assertIn(f"Loading saved data from {self.root / 'data'}", output.getvalue())
+        self.assertIn(
+            f"Loading saved data from {self.root / 'data'}", output.getvalue()
+        )
 
     def test_nonzero_distributed_rank_does_not_repeat_message(self):
         """This test aims to verify that nonzero ranks do not print progress messages.
@@ -268,14 +307,18 @@ class RunnerProgressTests(unittest.TestCase):
         checkpoint.parent.mkdir()
         checkpoint.touch()
         output = StringIO()
-        with patch.object(runner, "_joint_model", return_value=object()), patch.object(
-            runner, "_trainer", return_value=MagicMock()
-        ), patch.object(runner, "_joint_module"), patch.object(
-            runner, "_data_module"
-        ), redirect_stdout(output):
+        with (
+            patch.object(runner, "_joint_model", return_value=object()),
+            patch.object(runner, "_trainer", return_value=MagicMock()),
+            patch.object(runner, "_joint_module"),
+            patch.object(runner, "_data_module"),
+            redirect_stdout(output),
+        ):
             runner._fit_worker(self.settings, object(), object(), self.root, True)
         self.assertIn("[problem=diffusion fold=2 model=lsno]", output.getvalue())
-        self.assertIn(f"Resuming training from checkpoint: {checkpoint}", output.getvalue())
+        self.assertIn(
+            f"Resuming training from checkpoint: {checkpoint}", output.getvalue()
+        )
 
     def test_loss_plot_reports_output_path(self):
         """This test aims to verify that loss plotting reports its destination.
@@ -287,9 +330,12 @@ class RunnerProgressTests(unittest.TestCase):
         Why: Users need to know when and where the training curves are saved.
         """
         output = StringIO()
-        with patch.object(runner, "_loss_series"), patch.object(
-            runner, "plot_loss_curves", return_value=(object(), object())
-        ), patch.object(runner, "save_figure"), redirect_stdout(output):
+        with (
+            patch.object(runner, "_loss_series"),
+            patch.object(runner, "plot_loss_curves", return_value=(object(), object())),
+            patch.object(runner, "save_figure"),
+            redirect_stdout(output),
+        ):
             runner._loss_plot(self.settings, self.root)
         self.assertIn("[problem=diffusion fold=2 model=lsno]", output.getvalue())
         self.assertIn(str(self.root / "plots" / "loss.png"), output.getvalue())
@@ -306,12 +352,17 @@ class RunnerProgressTests(unittest.TestCase):
         self.settings["pretraining"]["enabled"] = True
         checkpoint = self.root / "pretraining" / "checkpoints" / "last.ckpt"
         output = StringIO()
-        with patch.object(runner, "_pretraining_module", return_value=MagicMock()), patch.object(
-            runner, "_local_checkpoint", return_value=checkpoint
-        ), patch.object(runner.torch, "load", return_value={"state_dict": {}}), redirect_stdout(output):
+        with (
+            patch.object(runner, "_pretraining_module", return_value=MagicMock()),
+            patch.object(runner, "_local_checkpoint", return_value=checkpoint),
+            patch.object(runner.torch, "load", return_value={"state_dict": {}}),
+            redirect_stdout(output),
+        ):
             runner._joint_model(self.settings, object(), self.root)
         self.assertIn("[problem=diffusion fold=2 model=lsno]", output.getvalue())
-        self.assertIn(f"Loading transport pretraining checkpoint: {checkpoint}", output.getvalue())
+        self.assertIn(
+            f"Loading transport pretraining checkpoint: {checkpoint}", output.getvalue()
+        )
 
     def test_plotting_reports_the_loaded_model_checkpoint(self):
         """This test aims to verify that plotting reports its model checkpoint.
@@ -323,17 +374,26 @@ class RunnerProgressTests(unittest.TestCase):
         Why: A plotted prediction must be traceable to the model weights it used.
         """
         checkpoint = self.root / "checkpoints" / "best-epoch=001.ckpt"
+        (self.root / "data.json").write_text("{}")
         output = StringIO()
-        with patch.object(runner, "_model"), patch.object(
-            runner, "_joint_module", return_value=MagicMock()
-        ), patch.object(runner, "_local_checkpoint", return_value=checkpoint), patch.object(
-            runner.torch, "load", return_value={"state_dict": {}}
-        ), redirect_stdout(output):
+        with (
+            patch.object(runner, "_model"),
+            patch.object(runner, "_joint_module", return_value=MagicMock()),
+            patch.object(runner, "_local_checkpoint", return_value=checkpoint),
+            patch.object(runner.torch, "load", return_value={"state_dict": {}}),
+            redirect_stdout(output),
+        ):
             runner._prediction_model(
-                self.settings, object(), self.root, device="cpu", checkpoint_path=checkpoint
+                self.settings,
+                SimpleNamespace(snapshot={}),
+                self.root,
+                device="cpu",
+                checkpoint_path=checkpoint,
             )
         self.assertIn("[problem=diffusion fold=2 model=lsno]", output.getvalue())
-        self.assertIn(f"Loading model checkpoint for plots: {checkpoint}", output.getvalue())
+        self.assertIn(
+            f"Loading model checkpoint for plots: {checkpoint}", output.getvalue()
+        )
 
     def test_training_and_test_stages_are_announced(self):
         """This test aims to verify that joint training and testing are announced.
@@ -351,11 +411,17 @@ class RunnerProgressTests(unittest.TestCase):
                 output.write_text(json.dumps({"metrics": {}}))
 
         output = StringIO()
-        with patch.object(runner, "_launch", side_effect=launch), patch.object(
-            runner, "_loss_plot"
-        ), patch.object(runner, "_checkpoint", return_value=checkpoint), redirect_stdout(output):
+        with (
+            patch.object(runner, "_launch", side_effect=launch),
+            patch.object(runner, "_loss_plot"),
+            patch.object(runner, "_checkpoint", return_value=checkpoint),
+            redirect_stdout(output),
+        ):
             runner._execute(self.settings, self.root, resume=False)
         text = output.getvalue()
-        self.assertLess(text.index("Starting joint training"), text.index("Starting test evaluation"))
+        self.assertLess(
+            text.index("Starting joint training"),
+            text.index("Starting test evaluation"),
+        )
         self.assertIn(str(checkpoint), text)
         self.assertIn("[problem=diffusion fold=2 model=lsno]", text)

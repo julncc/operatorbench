@@ -1,17 +1,9 @@
 {
   "data": {
-    "root": "../runs/turbulence_stride_1_rollout_50_no_pre",
     "workers": 52,
-    "folds": [0, 1, 2, 3, 4],
-    "split": {
-      "policy": "group_kfold",
-      "n_splits": 5,
-      "seed": 43
-    },
     "cases": [
       {
         "name": "turbulence",
-        "field": "state",
         "source": {
           "source_id": "turbulence",
           "provider": "datum",
@@ -33,14 +25,31 @@
             "spinup": 0.0,
             "max_step": 0.0005,
             "max_steps": 100000
-          }
-        }
+          },
+          "kind": "generated"
+        },
+        "artifact_path": "../runs/turbulence_stride_1_rollout_50_no_pre/turbulence",
+        "task": {
+          "fields": [
+            "state"
+          ],
+          "history": 10,
+          "frames": 50
+        },
+        "split": {
+          "policy": "group_kfold",
+          "n_splits": 5,
+          "seed": 43
+        },
+        "folds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
       }
     ]
-  },
-  "rollout": {
-    "history": 10,
-    "frames": 50
   },
   "models": {
     "lsno": {
@@ -64,7 +73,10 @@
     },
     "fno": {
       "hidden_channels": 20,
-      "n_modes": [32, 30],
+      "n_modes": [
+        32,
+        30
+      ],
       "n_layers": 4
     }
   },

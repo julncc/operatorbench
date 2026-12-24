@@ -29,7 +29,9 @@ class LatestFrame(nn.Module):
 class TrainingNormalizationTests(unittest.TestCase):
     def make_module(self, scale=None):
         return RolloutTraining(
-            LatestFrame(), loss="mse", checkpoint_steps=False,
+            LatestFrame(),
+            loss="mse",
+            checkpoint_steps=False,
             normalization_scale=scale,
         )
 
@@ -46,7 +48,9 @@ class TrainingNormalizationTests(unittest.TestCase):
         context = torch.tensor([[[[[2.0, 4.0]]]]])
         with patch.object(module, "log"):
             module.training_step((context, context), 0)
-        torch.testing.assert_close(module.model.last_input.flatten(), torch.tensor([1.0, 1.0]))
+        torch.testing.assert_close(
+            module.model.last_input.flatten(), torch.tensor([1.0, 1.0])
+        )
 
     def test_training_loss_uses_normalized_targets(self):
         """This test aims to verify that the training loss uses normalized targets.
@@ -94,8 +98,12 @@ class TrainingNormalizationTests(unittest.TestCase):
         target = torch.tensor([[[[[4.0, 8.0]]]]])
         loader = DataLoader(TensorDataset(context, target), batch_size=1)
         trainer = pl.Trainer(
-            accelerator="cpu", devices=1, max_epochs=1, logger=False,
-            enable_checkpointing=False, enable_progress_bar=False,
+            accelerator="cpu",
+            devices=1,
+            max_epochs=1,
+            logger=False,
+            enable_checkpointing=False,
+            enable_progress_bar=False,
             enable_model_summary=False,
         )
         trainer.fit(module, train_dataloaders=loader)
@@ -116,7 +124,9 @@ class TrainingNormalizationTests(unittest.TestCase):
         with patch.object(module, "log") as log:
             module.validation_step((context, target), 0)
         metrics = {call.args[0]: call.args[1] for call in log.call_args_list}
-        torch.testing.assert_close(metrics["val/relative_l2_full"], torch.tensor(math.sqrt(68) / 8))
+        torch.testing.assert_close(
+            metrics["val/relative_l2_full"], torch.tensor(math.sqrt(68) / 8)
+        )
 
     def test_test_relative_error_uses_physical_units(self):
         """This test aims to verify that test relative L2 uses physical fields.
@@ -133,7 +143,9 @@ class TrainingNormalizationTests(unittest.TestCase):
         with patch.object(module, "log") as log:
             module.test_step((context, target), 0)
         metrics = {call.args[0]: call.args[1] for call in log.call_args_list}
-        torch.testing.assert_close(metrics["test/relative_l2_full"], torch.tensor(math.sqrt(68) / 8))
+        torch.testing.assert_close(
+            metrics["test/relative_l2_full"], torch.tensor(math.sqrt(68) / 8)
+        )
 
     def test_scale_is_saved_in_checkpoint_state(self):
         """This test aims to verify that the scale is saved in Lightning module state.
@@ -150,7 +162,9 @@ class TrainingNormalizationTests(unittest.TestCase):
         file.seek(0)
         restored = self.make_module(torch.ones(2))
         restored.load_state_dict(torch.load(file, weights_only=True))
-        torch.testing.assert_close(restored.normalization_scale, torch.tensor([2.0, 4.0]))
+        torch.testing.assert_close(
+            restored.normalization_scale, torch.tensor([2.0, 4.0])
+        )
 
     def test_constructor_owns_scale(self):
         """This test aims to verify that the training module owns its supplied scale.

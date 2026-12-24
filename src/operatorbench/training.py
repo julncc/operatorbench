@@ -10,7 +10,8 @@ from lightning.pytorch.loggers import CSVLogger
 import torch
 from torch import nn
 
-from .batches import make_loaders
+from .batches import make_loaders, make_trajectory_loaders
+from .case_data import SourceCase
 from .losses import rollout, rollout_loss
 from .metrics import relative_l2_full
 from .normalization import copy_scale, denormalize, normalize
@@ -39,25 +40,52 @@ def _check_gradients(model):
 
 
 class TrajectoryData(pl.LightningDataModule):
-    """Create one disjoint trajectory shard per Lightning process."""
+    """Batch eager or on-demand source roles for each Lightning process.
 
-    def __init__(self, case, *, batch_size, workers, seed):
+    A SourceCase supplies either an eager CaseData or three lazy trajectory
+    datasets with an explicit layout. Existing eager CaseData inputs remain
+    supported. Execution controls are forwarded to the common batch builders;
+    setup does not read lazy records or choose membership.
+    """
+
+    def __init__(
+        self, case, *, batch_size, workers, seed, pin_memory=False,
+        persistent_workers=None, prefetch_factor=1, multiprocessing_context=None,
+    ):
         super().__init__()
         self.case = case
         self.batch_size = batch_size
         self.workers = workers
         self.seed = seed
+        self.pin_memory = pin_memory
+        self.persistent_workers = persistent_workers
+        self.prefetch_factor = prefetch_factor
+        self.multiprocessing_context = multiprocessing_context
         self.loaders = None
 
     def setup(self, stage):
-        self.loaders = make_loaders(
-            self.case,
-            batch_size=self.batch_size,
-            workers=self.workers,
-            seed=self.seed,
-            world_size=self.trainer.world_size,
-            rank=self.trainer.global_rank,
-        )
+        options = {
+            "batch_size": self.batch_size,
+            "workers": self.workers,
+            "seed": self.seed,
+            "world_size": self.trainer.world_size,
+            "rank": self.trainer.global_rank,
+            "pin_memory": self.pin_memory,
+            "persistent_workers": self.persistent_workers,
+            "prefetch_factor": self.prefetch_factor,
+            "multiprocessing_context": self.multiprocessing_context,
+        }
+        if isinstance(self.case, SourceCase):
+            if self.case.eager is None:
+                self.loaders = make_trajectory_loaders(
+                    train=self.case.train, val=self.case.val, test=self.case.test,
+                    layout=self.case.layout, **options,
+                )
+                return
+            case = self.case.eager
+        else:
+            case = self.case
+        self.loaders = make_loaders(case, **options)
 
     def train_dataloader(self):
         return self.loaders.train
@@ -81,6 +109,8 @@ class RolloutTraining(pl.LightningModule):
     per-channel training scales for rollout and loss. Validation and test
     relative L2 are computed after restoring predictions to physical units.
     The supplied scale is stored in the Lightning checkpoint.
+    Batches contain history and targets, optionally followed by static spatial
+    fields. Static fields condition every forecast step without normalization.
     """
 
     def __init__(
@@ -138,22 +168,29 @@ class RolloutTraining(pl.LightningModule):
         _check_gradients(self.model)
 
     def _normalize_batch(self, batch):
-        """Scale both the history and targets with the same saved statistics."""
-        context, targets = batch
+        """Scale dynamic histories and targets while preserving conditioning."""
+        if not isinstance(batch, (tuple, list)) or len(batch) not in (2, 3):
+            raise ValueError(
+                "batch must contain context, targets and optional static_fields"
+            )
+        context, targets = batch[:2]
+        static_fields = batch[2] if len(batch) == 3 else None
         if self.normalization_scale is None:
-            return context, targets
+            return context, targets, static_fields
         return (
             normalize(context, self.normalization_scale),
             normalize(targets, self.normalization_scale),
+            static_fields,
         )
 
     def training_step(self, batch, batch_idx):
-        context, targets = self._normalize_batch(batch)
+        context, targets, static_fields = self._normalize_batch(batch)
         result = rollout(
             self.model,
             context,
             targets.shape[1],
             checkpoint_steps=self.checkpoint_steps,
+            static_fields=static_fields,
         )
         losses = rollout_loss(
             result, targets, self.loss, alignment_weight=self.alignment_weight
@@ -195,9 +232,11 @@ class RolloutTraining(pl.LightningModule):
         return total
 
     def _evaluate(self, batch, role):
+        context, targets, static_fields = self._normalize_batch(batch)
         physical_targets = batch[1]
-        context, targets = self._normalize_batch(batch)
-        result = rollout(self.model, context, targets.shape[1])
+        result = rollout(
+            self.model, context, targets.shape[1], static_fields=static_fields
+        )
         losses = rollout_loss(result, targets, self.loss)
         predictions = result.predictions
         if self.normalization_scale is not None:

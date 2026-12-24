@@ -11,7 +11,9 @@ import torch
 
 from datum.splits import RecordRef, make_split_plan
 from operatorbench.batches import make_loaders
-from operatorbench.data import CaseData, RoleData, load_case
+from operatorbench.data import CaseData, RoleData
+from operatorbench.data_config import parse_case_config
+from operatorbench.case_data import load_source_case
 
 
 def make_case(train=8, val=4, test=4):
@@ -55,18 +57,16 @@ class BatchTests(unittest.TestCase):
         Expect: Context and targets match the saved validation trajectories in order.
         Why: The batch API must consume actual Datum data without changing its roles or frames.
         """
-        example = Path(__file__).resolve().parents[1] / "examples" / "experiment.json"
-        config = json.loads(example.read_text(encoding="utf-8"))
-        config["data"]["workers"] = 1
-        config["data"]["split"]["n_splits"] = 3
-        source = config["data"]["cases"][0]["source"]
-        source["n_records"] = 6
-        source["parameters"]["N"] = 8
+        example = Path(__file__).resolve().parent / "fixtures" / "single_experiment.json"
+        settings = json.loads(example.read_text(encoding="utf-8"))
+        config = settings["data"]["cases"][0]
+        config["split"]["n_splits"] = 3
+        config["source"]["n_records"] = 6
+        config["source"]["parameters"]["N"] = 8
         with tempfile.TemporaryDirectory() as directory:
-            config["data"]["cases"][0]["path"] = "data"
-            path = Path(directory) / "experiment.json"
-            path.write_text(json.dumps(config), encoding="utf-8")
-            case = load_case(path, "diffusion")
+            config["artifact_path"] = "data"
+            spec = parse_case_config(config, base_dir=directory)
+            case = load_source_case(spec, 0).eager
             context, targets = next(iter(loaders(case).val))
         torch.testing.assert_close(context, case.val.trajectories[:, : case.history])
         torch.testing.assert_close(targets, case.val.trajectories[:, case.history :])
@@ -157,8 +157,9 @@ class BatchTests(unittest.TestCase):
         Why: The training permutation needs an explicit reproducible seed.
         """
         for value in (-1, True, 1.5):
-            with self.subTest(value=value), self.assertRaisesRegex(
-                (TypeError, ValueError), "seed"
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex((TypeError, ValueError), "seed"),
             ):
                 loaders(make_case(), seed=value)
 
@@ -408,16 +409,16 @@ class BatchTests(unittest.TestCase):
         """This test aims to verify that the example split yields the requested trajectory counts.
 
         Test ID: BT17
-        Given: 1,280 independent groups and the example's group-fold configuration.
+        Given: 1,280 independent groups and the single-experiment fixture's group-fold configuration.
         When: Build the seeded split without generating numerical trajectories.
         Expect: Each fold has 1,024 train, 128 validation and 128 test records.
         Why: The configuration must express the requested split before expensive generation.
         """
-        path = Path(__file__).resolve().parents[1] / "examples" / "experiment.json"
+        path = Path(__file__).resolve().parent / "fixtures" / "single_experiment.json"
         config = json.loads(path.read_text(encoding="utf-8"))["data"]
         count = config["cases"][0]["source"]["n_records"]
         records = [RecordRef(str(i), str(i)) for i in range(count)]
-        split = config["split"]
+        split = config["cases"][0]["split"]
         plan = make_split_plan(records, n_splits=split["n_splits"], seed=split["seed"])
         for fold in plan.folds:
             self.assertEqual(
@@ -434,8 +435,9 @@ class BatchTests(unittest.TestCase):
         Why: Batch sizes must not be empty or silently coerced.
         """
         for value in (0, -1, True, 1.5):
-            with self.subTest(value=value), self.assertRaisesRegex(
-                (TypeError, ValueError), "batch_size"
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex((TypeError, ValueError), "batch_size"),
             ):
                 loaders(make_case(), batch_size=value)
 
@@ -449,8 +451,9 @@ class BatchTests(unittest.TestCase):
         Why: The number of loading processes must be explicit and valid.
         """
         for value in (-1, True, 1.5):
-            with self.subTest(value=value), self.assertRaisesRegex(
-                (TypeError, ValueError), "workers"
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex((TypeError, ValueError), "workers"),
             ):
                 loaders(make_case(), workers=value)
 
@@ -477,7 +480,8 @@ class BatchTests(unittest.TestCase):
         """
         result = loaders(make_case())
         for value in (-1, True, 1.5):
-            with self.subTest(value=value), self.assertRaisesRegex(
-                (TypeError, ValueError), "epoch"
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex((TypeError, ValueError), "epoch"),
             ):
                 result.set_epoch(value)

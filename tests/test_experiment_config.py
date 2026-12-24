@@ -2,14 +2,15 @@
 
 from copy import deepcopy
 import json
+import multiprocessing
 from pathlib import Path
 import tempfile
 import unittest
 
 import torch
 
-from operatorbench.data import load_case
-from operatorbench.experiment_config import load_experiment
+from operatorbench.experiment_config import load_experiment, selected_case
+from operatorbench.case_data import load_source_case
 from operatorbench.model_config import load_model
 from operatorbench.models import LSNO
 
@@ -38,7 +39,7 @@ class ExperimentConfigTests(unittest.TestCase):
         """
         result = self.load()
         expected = (self.path.parent / "../runs/diffusion-data").resolve()
-        self.assertEqual(Path(result["data"]["cases"][0]["path"]), expected)
+        self.assertEqual(Path(result["data"]["cases"][0]["artifact_path"]), expected)
 
     def test_loading_does_not_create_preparation(self):
         """This test aims to verify that configuration loading does not generate data.
@@ -49,7 +50,7 @@ class ExperimentConfigTests(unittest.TestCase):
         Expect: The preparation directory remains absent.
         Why: Inspecting settings must not start expensive simulations.
         """
-        self.config["data"]["cases"][0]["path"] = "missing"
+        self.config["data"]["cases"][0]["artifact_path"] = "missing"
         self.load()
         self.assertFalse((self.path.parent / "missing").exists())
 
@@ -248,7 +249,7 @@ class ExperimentConfigTests(unittest.TestCase):
         Expect: A ValueError identifies the history and frame relationship.
         Why: A rollout needs at least one frame after the context.
         """
-        self.config["rollout"]["frames"] = 10
+        self.config["data"]["cases"][0]["task"]["frames"] = 10
         with self.assertRaisesRegex(ValueError, "history must be less"):
             self.load()
 
@@ -277,7 +278,7 @@ class ExperimentConfigTests(unittest.TestCase):
         other = deepcopy(self.config["data"]["cases"][0])
         other["name"] = "other"
         self.config["data"]["cases"].append(other)
-        with self.assertRaisesRegex(ValueError, "case paths must be distinct"):
+        with self.assertRaisesRegex(ValueError, "case artifact paths must be distinct"):
             self.load()
 
     def test_run_name_cannot_escape_directory(self):
@@ -342,8 +343,8 @@ class ExperimentConfigTests(unittest.TestCase):
         Expect: A ValueError identifies the out-of-range fold.
         Why: A run must use a defined saved membership.
         """
-        self.config["data"]["fold"] = 10
-        with self.assertRaisesRegex(ValueError, "fold exceeds"):
+        self.config["run"]["fold"] = 10
+        with self.assertRaisesRegex(ValueError, "run.fold.*not selected"):
             self.load()
 
     def test_generation_and_loading_workers_are_separate(self):
@@ -391,28 +392,22 @@ class ExperimentConfigTests(unittest.TestCase):
         self.assertEqual(model.history, 10)
         self.assertEqual(model.grid_size, 8)
 
-    def test_resolved_data_loads_through_existing_loader(self):
-        """This test aims to verify that resolved data settings load a saved fold.
+    def test_resolved_data_loads_generated_preparation(self):
+        """This test aims to verify that a resolved generated case loads its saved fold.
 
         Test ID: EC25
-        Given: Six small generated trajectories and three disjoint folds.
-        When: Write the resolved data and rollout sections and load diffusion.
-        Expect: The training role contains two trajectories with 50 frames.
-        Why: The future runner must be able to pass these settings to the data API.
+        Given: Six small generated trajectories, three folds and fifty selected frames.
+        When: Resolve the experiment and load its selected CaseConfig.
+        Expect: The training role contains two trajectories with fifty 8-by-8 frames.
+        Why: The runner must pass the resolved declaration through the source loader.
         """
-        data = self.config["data"]
-        data["workers"] = 1
-        data["split"]["n_splits"] = 3
-        case = data["cases"][0]
-        case["path"] = "generated"
+        case = self.config["data"]["cases"][0]
+        case["split"]["n_splits"] = 3
+        case["artifact_path"] = "generated"
         case["source"]["n_records"] = 6
         case["source"]["parameters"]["N"] = 8
-        resolved = self.load()
-        data_path = self.path.parent / "data.json"
-        data_path.write_text(
-            json.dumps({"data": resolved["data"], "rollout": resolved["rollout"]})
-        )
-        loaded = load_case(data_path, "diffusion")
+        settings = self.load()
+        loaded = load_source_case(selected_case(settings), settings["run"]["fold"], workers=1)
         self.assertEqual(tuple(loaded.train.trajectories.shape), (2, 50, 8, 8, 1))
 
     def test_model_defaults_keep_original_initialization(self):
@@ -545,6 +540,279 @@ class ExperimentConfigTests(unittest.TestCase):
         del self.config["run"]["test_checkpoint"]
         self.assertEqual(self.load()["run"]["test_checkpoint"], "last")
 
+    def well_case(self):
+        """Use an unread local Well declaration with two selected fields."""
+        return {
+            "name": "well", "artifact_path": "runs/well",
+            "source": {
+                "kind": "external", "provider": "the_well", "source_id": "well",
+                "dataset_id": "release-a", "dataset_name": "helmholtz_staircase",
+                "data_path": "raw/well",
+            },
+            "split": {"policy": "official"},
+            "task": {"fields": ["pressure", "velocity"], "history": 10, "frames": 50},
+            "folds": [0],
+        }
 
-if __name__ == "____main__":
+    def test_well_paths_resolve_without_reading_data(self):
+        """This test aims to verify that external source paths resolve without HDF5 access.
+
+        Test ID: EC36
+        Given: A Well case whose raw and artifact directories do not exist.
+        When: Load it with pretraining disabled.
+        Expect: Both paths are absolute and both directories remain absent.
+        Why: Configuration inspection must not read, download or create source data.
+        """
+        self.config["data"]["cases"] = [self.well_case()]
+        self.config["run"]["case"] = "well"
+        self.config["pretraining"]["enabled"] = False
+        case = selected_case(self.load())
+        self.assertEqual(case.source.data_path, self.path.parent / "raw/well")
+        self.assertEqual(case.artifact_path, self.path.parent / "runs/well")
+        self.assertFalse(case.source.data_path.exists())
+        self.assertFalse(case.artifact_path.exists())
+
+    def test_well_pretraining_is_rejected(self):
+        """This test aims to verify that a Well case cannot enable transport-window pretraining.
+
+        Test ID: EC37
+        Given: A generated case and a Well case with global pretraining enabled.
+        When: Load the experiment.
+        Expect: A ValueError requires pretraining.enabled=False.
+        Why: Random temporal windows must not reread complete HDF5 trajectories.
+        """
+        self.config["data"]["cases"].append(self.well_case())
+        with self.assertRaisesRegex(ValueError, "Well cases require pretraining.enabled=False"):
+            self.load()
+
+    def test_default_selection_uses_first_case_and_its_first_fold(self):
+        """This test aims to verify that omitted run selection follows explicit case ordering.
+
+        Test ID: EC38
+        Given: A first case with folds seven and two and no run case or fold.
+        When: Load the experiment.
+        Expect: The run selects diffusion and fold seven.
+        Why: Saved worker settings must record the exact default membership.
+        """
+        del self.config["run"]["case"]
+        self.config["data"]["cases"][0]["folds"] = [7, 2]
+        run = self.load()["run"]
+        self.assertEqual((run["case"], run["fold"]), ("diffusion", 7))
+
+    def test_case_index_selection_precedes_history_validation(self):
+        """This test aims to verify that CLI case selection precedes model history checks.
+
+        Test ID: EC39
+        Given: Cases with histories ten and two and a model expecting history two.
+        When: Load with case_index one.
+        Expect: The second case and its fold three are selected successfully.
+        Why: A valid selected case must not be checked against the first case's task.
+        """
+        other = deepcopy(self.config["data"]["cases"][0])
+        other.update(name="other", artifact_path="runs/other", folds=[3])
+        other["task"]["history"] = 2
+        self.config["data"]["cases"].append(other)
+        self.config["model"]["parameters"]["history"] = 2
+        self.path.write_text(json.dumps(self.config))
+        resolved = load_experiment(self.path, case_index=1)
+        self.assertEqual((resolved["run"]["case"], resolved["run"]["fold"]), ("other", 3))
+
+    def test_case_index_does_not_replace_explicit_incompatible_fold(self):
+        """This test aims to verify that CLI case selection preserves explicit fold intent.
+
+        Test ID: EC40
+        Given: An explicit run fold one and a selected case declaring only fold zero.
+        When: Load with case_index zero.
+        Expect: A ValueError reports that run.fold is not selected by the case.
+        Why: Case selection must not silently choose a different membership.
+        """
+        self.config["run"]["fold"] = 1
+        self.path.write_text(json.dumps(self.config))
+        with self.assertRaisesRegex(ValueError, "run.fold.*not selected"):
+            load_experiment(self.path, case_index=0)
+
+    def test_selected_case_revalidates_mutated_fold(self):
+        """This test aims to verify that selected_case rejects an incompatible changed fold.
+
+        Test ID: EC41
+        Given: Resolved settings changed to select fold four outside case.folds.
+        When: Obtain the selected case for execution.
+        Expect: A ValueError identifies the incompatible run.fold.
+        Why: Programmatic orchestration must obey the same membership declaration.
+        """
+        settings = self.load()
+        settings["run"]["fold"] = 4
+        with self.assertRaisesRegex(ValueError, "run.fold.*not selected"):
+            selected_case(settings)
+
+    def test_case_index_requires_valid_integer(self):
+        """This test aims to verify that case_index denotes one declared case.
+
+        Test ID: EC42
+        Given: Negative, boolean, noninteger and out-of-range case indices.
+        When: Load the experiment with each index.
+        Expect: Each raises an error naming case_index.
+        Why: Invalid selections must not index a different problem implicitly.
+        """
+        self.path.write_text(json.dumps(self.config))
+        for value in (-1, True, 0.5, 1):
+            with self.subTest(case_index=value):
+                with self.assertRaisesRegex((TypeError, ValueError), "case_index"):
+                    load_experiment(self.path, case_index=value)
+
+    def test_execution_loader_controls_are_retained(self):
+        """This test aims to verify that resolved execution settings retain batching controls.
+
+        Test ID: EC43
+        Given: Pinned memory, persistent workers, prefetch three and a supported context.
+        When: Load the experiment.
+        Expect: All four controls retain their explicit values.
+        Why: The runner must receive the user's memory and worker choices.
+        """
+        controls = dict(pin_memory=True, persistent_workers=True, prefetch_factor=3,
+                        multiprocessing_context=multiprocessing.get_all_start_methods()[0])
+        self.config["execution"].update(controls)
+        execution = self.load()["execution"]
+        self.assertEqual({key: execution[key] for key in controls}, controls)
+
+    def test_pin_memory_requires_boolean(self):
+        """This test aims to verify that pin_memory is an explicit boolean.
+
+        Test ID: EC44
+        Given: Numeric, string and null pin_memory values.
+        When: Load each experiment.
+        Expect: Each raises a TypeError naming pin_memory.
+        Why: Truthy values must not silently enable host-memory pinning.
+        """
+        for value in (1, "true", None):
+            with self.subTest(pin_memory=value):
+                self.config["execution"]["pin_memory"] = value
+                with self.assertRaisesRegex(TypeError, "pin_memory"):
+                    self.load()
+
+    def test_persistent_workers_require_boolean_or_none(self):
+        """This test aims to verify that persistent_workers distinguishes a boolean from its default.
+
+        Test ID: EC45
+        Given: Numeric and string persistent_workers values.
+        When: Load each experiment.
+        Expect: Each raises a TypeError naming persistent_workers.
+        Why: Persistence controls worker lifetime and needs an unambiguous choice.
+        """
+        for value in (1, "true"):
+            with self.subTest(persistent_workers=value):
+                self.config["execution"]["persistent_workers"] = value
+                with self.assertRaisesRegex(TypeError, "persistent_workers"):
+                    self.load()
+
+    def test_persistent_workers_require_processes(self):
+        """This test aims to verify that persistent workers require a positive worker count.
+
+        Test ID: EC46
+        Given: workers zero and persistent_workers true.
+        When: Load the experiment.
+        Expect: A ValueError identifies the unsupported worker combination.
+        Why: A synchronous loader has no worker processes to retain.
+        """
+        self.config["execution"].update(workers=0, persistent_workers=True)
+        with self.assertRaisesRegex(ValueError, "persistent_workers requires"):
+            self.load()
+
+    def test_prefetch_factor_requires_positive_integer(self):
+        """This test aims to verify that prefetch_factor is a positive batch count.
+
+        Test ID: EC47
+        Given: Zero, negative, boolean and noninteger prefetch values.
+        When: Load each experiment.
+        Expect: Each raises an error naming prefetch_factor.
+        Why: Worker read-ahead memory must have a valid explicit bound.
+        """
+        for value in (0, -1, True, 1.5):
+            with self.subTest(prefetch_factor=value):
+                self.config["execution"]["prefetch_factor"] = value
+                with self.assertRaisesRegex((TypeError, ValueError), "prefetch_factor"):
+                    self.load()
+
+    def test_context_requires_available_method(self):
+        """This test aims to verify that execution context names an available start method.
+
+        Test ID: EC48
+        Given: An unsupported multiprocessing context name.
+        When: Load the experiment.
+        Expect: A ValueError names multiprocessing_context.
+        Why: Unsupported process methods must fail before workers are launched.
+        """
+        self.config["execution"]["multiprocessing_context"] = "missing-context"
+        with self.assertRaisesRegex(ValueError, "multiprocessing_context is not available"):
+            self.load()
+
+    def test_context_requires_workers(self):
+        """This test aims to verify that an explicit process context requires worker processes.
+
+        Test ID: EC49
+        Given: workers zero with an available multiprocessing context.
+        When: Load the experiment.
+        Expect: A ValueError names the context and worker requirement.
+        Why: A synchronous loader must not silently ignore process settings.
+        """
+        self.config["execution"].update(workers=0,
+            multiprocessing_context=multiprocessing.get_all_start_methods()[0])
+        with self.assertRaisesRegex(ValueError, "multiprocessing_context requires"):
+            self.load()
+
+    def test_context_requires_string_or_none(self):
+        """This test aims to verify that the process context uses a string name or default None.
+
+        Test ID: EC50
+        Given: Boolean and integer multiprocessing context values.
+        When: Load each experiment.
+        Expect: Each raises a TypeError naming multiprocessing_context.
+        Why: A truthy value cannot identify a reproducible worker start method.
+        """
+        for value in (True, 1):
+            with self.subTest(multiprocessing_context=value):
+                self.config["execution"]["multiprocessing_context"] = value
+                with self.assertRaisesRegex(TypeError, "multiprocessing_context"):
+                    self.load()
+
+    def test_artifacts_cannot_overlap_another_cases_raw_well_data(self):
+        """This test aims to verify that each output path is separated from every raw Well source.
+
+        Test ID: EC51
+        Given: Generated output paths equal to, inside or containing a different case's raw Well root.
+        When: Load each mixed-source experiment.
+        Expect: Each configuration is rejected with both case names before files are written.
+        Why: Generating another problem must never modify a declared external source tree.
+        """
+        self.config["data"]["cases"].append(self.well_case())
+        self.config["pretraining"]["enabled"] = False
+        for path in ("raw/well", "raw/well/generated", "raw"):
+            with self.subTest(artifact_path=path):
+                self.config["data"]["cases"][0]["artifact_path"] = path
+                with self.assertRaisesRegex(ValueError, "diffusion.*overlap.*well"):
+                    self.load()
+        self.assertFalse((self.path.parent / "raw").exists())
+
+    def test_artifact_symlink_cannot_alias_another_raw_well_root(self):
+        """This test aims to verify that cross-case raw-path protection resolves symlink aliases.
+
+        Test ID: EC52
+        Given: A generated artifact directory through a symlink into another case's raw Well root.
+        When: Load the mixed-source experiment.
+        Expect: A ValueError identifies the cross-case overlap and the output child remains absent.
+        Why: Different path spellings must not bypass raw source isolation.
+        """
+        raw = self.path.parent / "raw/well"
+        raw.mkdir(parents=True)
+        alias = self.path.parent / "alias"
+        alias.symlink_to(raw, target_is_directory=True)
+        self.config["data"]["cases"].append(self.well_case())
+        self.config["pretraining"]["enabled"] = False
+        self.config["data"]["cases"][0]["artifact_path"] = "alias/generated"
+        with self.assertRaisesRegex(ValueError, "diffusion.*overlap.*well"):
+            self.load()
+        self.assertFalse((raw / "generated").exists())
+
+
+if __name__ == "__main__":
     unittest.main()

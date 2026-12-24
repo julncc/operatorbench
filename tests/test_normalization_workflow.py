@@ -1,6 +1,7 @@
 """Check training-only scaling through saved experiments and predictions."""
 
 from dataclasses import replace
+from copy import deepcopy
 import json
 from pathlib import Path
 import shutil
@@ -32,24 +33,40 @@ class NormalizationWorkflowTests(unittest.TestCase):
         fixture = Path(__file__).parent / "fixtures" / "single_experiment.json"
         config = json.loads(fixture.read_text())
         config["data"]["workers"] = 1
-        config["data"]["split"]["n_splits"] = 3
+        config["data"]["cases"][0]["split"]["n_splits"] = 3
         source = config["data"]["cases"][0]
-        source["path"] = str(cls.root / "diffusion")
+        source["artifact_path"] = str(cls.root / "diffusion")
         source["source"]["n_records"] = 6
         source["source"]["parameters"].update({"N": 8, "T": 4, "dt": 0.01})
-        config["rollout"] = {"history": 2, "frames": 4}
+        source["task"].update({"history": 2, "frames": 4})
         config["model"]["parameters"] = {
-            "history": 2, "channels_per_frame": 1, "grid_size": 8,
-            "shears": [], "core_width": 2, "core_layers": 1,
-            "warp_flows": 1, "warp_width": 2, "warp_modes": 2,
-            "warp_layers": 1, "warp_sigma": 0.5, "warp_steps": 1,
+            "history": 2,
+            "channels_per_frame": 1,
+            "grid_size": 8,
+            "shears": [],
+            "core_width": 2,
+            "core_layers": 1,
+            "warp_flows": 1,
+            "warp_width": 2,
+            "warp_modes": 2,
+            "warp_layers": 1,
+            "warp_sigma": 0.5,
+            "warp_steps": 1,
         }
         config["training"] = {
-            "loss": "mse", "normalization": "max_abs", "epochs": 1,
-            "batch_size": 1, "scheduler_step": 1,
+            "loss": "mse",
+            "normalization": "max_abs",
+            "epochs": 1,
+            "batch_size": 1,
+            "scheduler_step": 1,
         }
         config["pretraining"] = {"enabled": True, "epochs": 1, "learning_rate": 0.001}
-        config["execution"] = {"accelerator": "cpu", "devices": 1, "strategy": "auto", "workers": 0}
+        config["execution"] = {
+            "accelerator": "cpu",
+            "devices": 1,
+            "strategy": "auto",
+            "workers": 0,
+        }
         config["run"]["name"] = "normalized"
         cls.config = cls.root / "config.json"
         cls.config.write_text(json.dumps(config))
@@ -80,7 +97,9 @@ class NormalizationWorkflowTests(unittest.TestCase):
         Why: The source of the fitted statistics must be auditable.
         """
         self.assertEqual(self.statistics["fold"], self.case.fold)
-        self.assertEqual(self.statistics["training_record_ids"], list(self.case.train.record_ids))
+        self.assertEqual(
+            [item["record_id"] for item in self.statistics["training"]], list(self.case.train.record_ids)
+        )
 
     def test_held_out_values_do_not_change_fitted_scale(self):
         """This test aims to verify that held-out values cannot affect the fitted scale.
@@ -91,9 +110,10 @@ class NormalizationWorkflowTests(unittest.TestCase):
         Expect: The fitted scales are equal.
         Why: Validation must not influence preprocessing statistics.
         """
-        altered = replace(self.case, val=replace(
-            self.case.val, trajectories=self.case.val.trajectories + 1000
-        ))
+        altered = replace(
+            self.case,
+            val=replace(self.case.val, trajectories=self.case.val.trajectories + 1000),
+        )
         self.assertEqual(
             runner._fit_normalization(self.settings, self.case)["scale"],
             runner._fit_normalization(self.settings, altered)["scale"],
@@ -110,10 +130,12 @@ class NormalizationWorkflowTests(unittest.TestCase):
         """
         checkpoint = torch.load(
             self.run_dir / "pretraining" / "checkpoints" / "last.ckpt",
-            map_location="cpu", weights_only=True,
+            map_location="cpu",
+            weights_only=True,
         )
         torch.testing.assert_close(
-            checkpoint["state_dict"]["normalization_scale"], torch.tensor(self.statistics["scale"])
+            checkpoint["state_dict"]["normalization_scale"],
+            torch.tensor(self.statistics["scale"]),
         )
 
     def test_test_values_do_not_change_fitted_scale(self):
@@ -125,9 +147,12 @@ class NormalizationWorkflowTests(unittest.TestCase):
         Expect: The fitted scales are equal.
         Why: Test data must not influence preprocessing statistics.
         """
-        altered = replace(self.case, test=replace(
-            self.case.test, trajectories=self.case.test.trajectories + 1000
-        ))
+        altered = replace(
+            self.case,
+            test=replace(
+                self.case.test, trajectories=self.case.test.trajectories + 1000
+            ),
+        )
         self.assertEqual(
             runner._fit_normalization(self.settings, self.case)["scale"],
             runner._fit_normalization(self.settings, altered)["scale"],
@@ -142,9 +167,14 @@ class NormalizationWorkflowTests(unittest.TestCase):
         Expect: Its scale matches normalization.json.
         Why: Resume and later evaluation must recover the training units.
         """
-        checkpoint = torch.load(runner._checkpoint(self.settings, self.run_dir), map_location="cpu", weights_only=True)
+        checkpoint = torch.load(
+            runner._checkpoint(self.settings, self.run_dir),
+            map_location="cpu",
+            weights_only=True,
+        )
         torch.testing.assert_close(
-            checkpoint["state_dict"]["normalization_scale"], torch.tensor(self.statistics["scale"])
+            checkpoint["state_dict"]["normalization_scale"],
+            torch.tensor(self.statistics["scale"]),
         )
 
     def test_changed_statistics_are_rejected(self):
@@ -177,7 +207,9 @@ class NormalizationWorkflowTests(unittest.TestCase):
         """
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "model.ckpt"
-            torch.save({"state_dict": {"normalization_scale": torch.tensor([2.0])}}, path)
+            torch.save(
+                {"state_dict": {"normalization_scale": torch.tensor([2.0])}}, path
+            )
             with self.assertRaisesRegex(ValueError, "checkpoint normalization"):
                 runner._check_checkpoint_normalization(path, torch.tensor([4.0]))
 
@@ -190,9 +222,10 @@ class NormalizationWorkflowTests(unittest.TestCase):
         Expect: A ValueError reports that the training fold does not match.
         Why: Statistics must not be reused for a different training population.
         """
-        ids = ("other", *self.case.train.record_ids[1:])
-        altered = replace(self.case, train=replace(self.case.train, record_ids=ids))
-        with self.assertRaisesRegex(ValueError, "selected training fold"):
+        snapshot = deepcopy(self.case.snapshot)
+        snapshot["membership"]["train"][0]["record_id"] = "other"
+        altered = replace(self.case, snapshot=snapshot)
+        with self.assertRaisesRegex(ValueError, "selected training data"):
             runner._normalization_scale(self.settings, self.run_dir, altered)
 
     def test_unknown_normalization_method_is_rejected(self):
@@ -224,10 +257,15 @@ class NormalizationWorkflowTests(unittest.TestCase):
         """
         trajectory = torch.tensor([[[[2.0, 4.0]]], [[[0.0, 0.0]]]])
         result = runner._predict_trajectory(
-            AddOne(), torch.device("cpu"), trajectory, 1,
+            AddOne(),
+            torch.device("cpu"),
+            trajectory,
+            1,
             normalization_scale=torch.tensor([2.0, 4.0]),
         )
-        torch.testing.assert_close(torch.from_numpy(result).flatten(), torch.tensor([4.0, 8.0]))
+        torch.testing.assert_close(
+            torch.from_numpy(result).flatten(), torch.tensor([4.0, 8.0])
+        )
 
     def test_pretraining_loss_uses_normalized_fields(self):
         """This test aims to verify that transport pretraining uses normalized inputs and targets.
@@ -239,11 +277,22 @@ class NormalizationWorkflowTests(unittest.TestCase):
         Why: Transport pretraining and joint training must use the same field scale.
         """
         model = LSNO(
-            1, 1, 8, shears=[], core_width=2, core_layers=1,
-            warp_flows=1, warp_width=2, warp_modes=2, warp_layers=1,
-            warp_sigma=0.5, warp_steps=1,
+            1,
+            1,
+            8,
+            shears=[],
+            core_width=2,
+            core_layers=1,
+            warp_flows=1,
+            warp_width=2,
+            warp_modes=2,
+            warp_layers=1,
+            warp_sigma=0.5,
+            warp_steps=1,
         )
-        module = TransportPretraining(model, loss="mse", normalization_scale=torch.tensor([2.0]))
+        module = TransportPretraining(
+            model, loss="mse", normalization_scale=torch.tensor([2.0])
+        )
         context = torch.full((1, 1, 8, 8, 1), 2.0)
         target = torch.full((1, 1, 8, 8, 1), 4.0)
         with patch.object(module, "log"):

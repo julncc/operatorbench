@@ -20,9 +20,9 @@ from lightning.pytorch.loggers import CSVLogger
 from lightning.pytorch.strategies import DDPStrategy
 import torch
 
-from .batches import make_loaders
-from .data import load_case
-from .experiment_config import _MODELS, load_comparison, load_experiment
+from .batches import make_loaders, make_trajectory_loaders
+from .case_data import check_case_paths, load_source_case
+from .experiment_config import _MODELS, load_comparison, load_experiment, selected_case
 from .experiment_files import (
     _write_json,
     create_pretraining,
@@ -33,31 +33,29 @@ from .experiment_files import (
 )
 from .pretraining import PretrainingData, TransportPretraining, make_pretrainer
 from .losses import rollout
-from .normalization import copy_scale, denormalize, fit_max_abs, normalize
+from .normalization import (
+    copy_scale, denormalize, fit_max_abs, fit_trajectory_max_abs, normalize,
+)
 from .training import RolloutTraining, TrajectoryData, make_trainer
 from .visualization.experiment_plots import plot_loss_curves, save_figure
 from .visualization.rollout_plots import plot_rollout_comparison, save_rollout_gif
 
 
-def _select_case(settings, case_index):
-    """Record the selected zero-based case in resolved settings."""
-    if not isinstance(case_index, int) or isinstance(case_index, bool):
-        raise TypeError("case_index must be an integer")
-    cases = settings["data"]["cases"]
-    if case_index < 0 or case_index >= len(cases):
-        raise ValueError(f"case_index must be between 0 and {len(cases) - 1}")
-    settings["run"]["case"] = cases[case_index]["name"]
-    return settings
-
-
 def _settings(path, case_index):
-    return _select_case(load_experiment(path), case_index)
+    return load_experiment(path, case_index=case_index)
 
 
 def _run_dir(settings):
-    name = settings["run"]["case"]
-    case = next(case for case in settings["data"]["cases"] if case["name"] == name)
-    return Path(case["path"]) / "runs" / settings["run"]["name"]
+    return check_case_paths(selected_case(settings)) / "runs" / settings["run"]["name"]
+
+
+def _comparison_directory(preparation, name):
+    """Keep comparison artifacts below their declared output root."""
+    root = Path(preparation).resolve() / "comparisons"
+    output = root / name
+    if root.is_symlink() or output.is_symlink():
+        raise ValueError("comparison directories must not be symbolic links")
+    return output
 
 
 def _progress(settings, message, *, include_model=True):
@@ -67,7 +65,7 @@ def _progress(settings, message, *, include_model=True):
         return
     context = []
     problem = settings.get("run", {}).get("case")
-    fold = settings.get("data", {}).get("fold")
+    fold = settings.get("run", {}).get("fold")
     model = settings.get("model", {}).get("model") if include_model else None
     if problem is not None:
         context.append(f"problem={problem}")
@@ -90,7 +88,9 @@ def _check_run_directory(settings, directory):
     expected = Path(os.path.abspath(_run_dir(settings)))
     actual = Path(os.path.abspath(directory))
     if actual != expected:
-        raise ValueError(f"run directory must match the saved configuration: {expected}")
+        raise ValueError(
+            f"run directory must match the saved configuration: {expected}"
+        )
 
 
 def _local_checkpoint(directory, name, *, required, pretraining=False):
@@ -113,77 +113,81 @@ def _local_checkpoint(directory, name, *, required, pretraining=False):
     return path
 
 
-def _load_case(settings):
-    """Pass only the data sections to the existing Datum adapter."""
-    name = settings["run"]["case"]
-    case = next(case for case in settings["data"]["cases"] if case["name"] == name)
-    preparation = Path(case["path"])
-    if preparation.exists() or preparation.is_symlink():
-        _progress(settings, f"Loading saved data from {preparation}", include_model=False)
+def _load_case(settings, directory=None, *, expected=None):
+    """Assemble a source case, replaying saved membership before worker reads."""
+    spec = selected_case(settings)
+    if directory is not None:
+        with (Path(directory) / "data.json").open(encoding="utf-8") as file:
+            saved = json.load(file)
+        if expected is not None and saved != expected:
+            raise ValueError("saved run data does not match the comparison membership")
+        expected = saved
+    if spec.source.kind == "generated":
+        message = (
+            f"Loading saved data from {spec.artifact_path}"
+            if spec.artifact_path.exists() else
+            f"Generating data at {spec.artifact_path} with {settings['data']['workers']} workers"
+        )
     else:
-        workers = settings["data"]["workers"]
-        _progress(
-            settings, f"Generating data in {preparation} with {workers} workers",
-            include_model=False,
-        )
-    with tempfile.TemporaryDirectory(prefix="operatorbench-data-") as directory:
-        path = Path(directory) / "data.json"
-        path.write_text(
-            json.dumps({"data": settings["data"], "rollout": settings["rollout"]})
-        )
-        loaded = load_case(path, settings["run"]["case"])
+        message = f"Indexing official Well membership at {spec.source.data_path}"
+    _progress(settings, message, include_model=False)
+    loaded = load_source_case(
+        spec, settings["run"]["fold"], workers=settings["data"]["workers"],
+        expected=expected, require_prepared=expected is not None,
+    )
     _progress(
         settings,
-        f"Data ready: train={len(loaded.train.trajectories)}, "
-        f"validation={len(loaded.val.trajectories)}, "
-        f"test={len(loaded.test.trajectories)} trajectories",
+        f"Data ready: train={loaded.role_count('train')}, "
+        f"validation={loaded.role_count('val')}, test={loaded.role_count('test')} trajectories",
         include_model=False,
     )
     return loaded
 
 
-def _fit_normalization(settings, case):
-    """Fit per-channel statistics using only the selected fold's training role."""
-    if settings["training"].get("normalization", "none") == "none":
-        _progress(settings, "Normalization is disabled; using physical field values")
-        return None
-    scale = fit_max_abs(case.train.trajectories)
-    _progress(settings, f"Fitted training-only max-absolute scales: {scale.tolist()}")
+def _normalization_provenance(case):
+    """Bind scales to physical channel meaning and the full training declaration."""
+    snapshot = case.snapshot
     return {
-        "method": "max_abs",
-        "case": case.name,
-        "fold": case.fold,
-        "training_record_ids": list(case.train.record_ids),
-        "frames": settings["rollout"]["frames"],
-        "scale": scale.tolist(),
+        "method": "max_abs", "case": case.name, "fold": case.fold,
+        "source": snapshot["source"], "task": snapshot["task"],
+        "layout": snapshot["layout"],
+        "training": snapshot["membership"]["train"],
     }
 
 
+def _fit_normalization(settings, case):
+    """Fit once in the coordinator, using only the selected training role."""
+    if settings["training"].get("normalization", "none") == "none":
+        _progress(settings, "Normalization is disabled; using physical field values")
+        return None
+    if case.eager is not None:
+        scale = fit_max_abs(case.eager.train.trajectories)
+    else:
+        scale = fit_trajectory_max_abs(
+            case.train, membership=case.membership, layout=case.layout,
+        )
+    _progress(settings, f"Fitted training-only max-absolute scales: {scale.tolist()}")
+    return {**_normalization_provenance(case), "scale": scale.tolist()}
+
+
 def _normalization_scale(settings, directory, case):
-    """Read saved training scales and verify their fold and training identities."""
+    """Read saved scales without scanning or refitting source trajectories."""
     if settings["training"].get("normalization", "none") == "none":
         return None
-    path = directory / "normalization.json"
-    with path.open(encoding="utf-8") as file:
+    with (directory / "normalization.json").open(encoding="utf-8") as file:
         saved = json.load(file)
-    if not isinstance(saved, dict) or set(saved) != {
-        "method", "case", "fold", "training_record_ids", "frames", "scale"
-    }:
+    expected = _normalization_provenance(case)
+    if not isinstance(saved, dict) or set(saved) != set(expected) | {"scale"}:
         raise ValueError("invalid saved normalization statistics")
-    if (
-        saved["method"] != "max_abs" or saved["case"] != case.name
-        or saved["fold"] != case.fold
-        or saved["training_record_ids"] != list(case.train.record_ids)
-        or saved["frames"] != settings["rollout"]["frames"]
-    ):
-        raise ValueError("saved normalization does not match the selected training fold")
+    if any(saved[key] != value for key, value in expected.items()):
+        raise ValueError("saved normalization does not match the selected training data")
     if not isinstance(saved["scale"], list) or any(
         isinstance(value, bool) or not isinstance(value, (int, float))
         for value in saved["scale"]
     ):
         raise ValueError("saved normalization scales must be numeric")
-    scale = copy_scale(torch.tensor(saved["scale"], dtype=case.train.trajectories.dtype))
-    if scale.numel() != case.train.trajectories.shape[-1]:
+    scale = copy_scale(torch.tensor(saved["scale"], dtype=torch.float32, device="cpu"))
+    if scale.numel() != case.layout.shape[-1]:
         raise ValueError("saved normalization scales must match the data channels")
     return scale
 
@@ -195,21 +199,28 @@ def _check_checkpoint_normalization(checkpoint, scale):
     state = torch.load(checkpoint, map_location="cpu", weights_only=True)["state_dict"]
     saved = state.get("normalization_scale")
     if not isinstance(saved, torch.Tensor) or not torch.equal(saved.cpu(), scale.cpu()):
-        raise ValueError(f"checkpoint normalization does not match this run: {checkpoint}")
+        raise ValueError(
+            f"checkpoint normalization does not match this run: {checkpoint}"
+        )
 
 
 def _model(settings, case):
     """Build the configured model and check it fits the selected data."""
     spec = settings["model"]
     params = spec["parameters"]
-    channels = case.train.trajectories.shape[-1]
-    height, width = case.train.trajectories.shape[2:4]
+    channels = case.layout.shape[-1]
+    height, width = case.layout.shape[1:3]
     if spec["model"] == "fno":
         if params["out_channels"] != channels:
             raise ValueError("FNO output channels must match the data channels")
+        inputs = case.history * channels + len(case.layout.static_channels)
+        if params["in_channels"] != inputs:
+            raise ValueError("FNO input channels must match dynamic history plus static channels")
         if height % 2:
             raise ValueError("FNO requires an even data height")
     else:
+        if case.layout.static_channels:
+            raise ValueError("static input fields currently require the FNO model")
         if params["channels_per_frame"] != channels:
             raise ValueError("model channels_per_frame must match the data channels")
         if (height, width) != (params["grid_size"], params["grid_size"]):
@@ -225,6 +236,12 @@ def _architecture(settings, model):
         "parameters": settings["model"]["parameters"],
         "parameter_count": sum(parameter.numel() for parameter in model.parameters()),
         "modules": str(model),
+        "boundary_handling": {
+            "policy": "model_default",
+            "spectral_extension": "periodic",
+            "physical_boundary_enforcement": False,
+            "loss_domain": "full_grid",
+        },
     }
 
 
@@ -379,27 +396,39 @@ def _trainer(settings, directory):
     return trainer
 
 
+def _batch_options(settings):
+    """Pass configured loading controls consistently to preflight and workers."""
+    execution = settings["execution"]
+    options = {
+        "batch_size": settings["training"]["batch_size"],
+        "workers": execution["workers"],
+        "seed": settings["run"]["seed"],
+    }
+    for name in ("pin_memory", "persistent_workers", "prefetch_factor", "multiprocessing_context"):
+        options[name] = execution[name]
+    return options
+
+
 def _data_module(settings, case, *, pretraining):
-    train, execution = settings["training"], settings["execution"]
-    kind = PretrainingData if pretraining else TrajectoryData
-    return kind(
-        case,
-        batch_size=train["batch_size"],
-        workers=execution["workers"],
-        seed=settings["run"]["seed"],
-    )
+    options = _batch_options(settings)
+    if pretraining:
+        if case.eager is None:
+            raise ValueError("Well pretraining requires a window reader and is not supported")
+        return PretrainingData(
+            case.eager, **{name: options[name] for name in ("batch_size", "workers", "seed")}
+        )
+    return TrajectoryData(case, **options)
 
 
 def _check_batches(settings, case):
-    """Validate role separation and per-rank coverage before starting workers."""
-    make_loaders(
-        case,
-        batch_size=settings["training"]["batch_size"],
-        workers=settings["execution"]["workers"],
-        seed=settings["run"]["seed"],
-        world_size=settings["execution"]["devices"],
-        rank=0,
-    )
+    """Validate role separation and per-rank coverage without reading lazy data."""
+    options = {**_batch_options(settings), "world_size": settings["execution"]["devices"], "rank": 0}
+    if case.eager is not None:
+        make_loaders(case.eager, **options)
+    else:
+        make_trajectory_loaders(
+            train=case.train, val=case.val, test=case.test, layout=case.layout, **options,
+        )
 
 
 def _pretraining_module(settings, model, normalization_scale=None):
@@ -443,7 +472,9 @@ def _joint_module(settings, model, normalization_scale=None):
     )
 
 
-def _pretrain_worker(settings, case, model, directory, resume, normalization_scale=None):
+def _pretrain_worker(
+    settings, case, model, directory, resume, normalization_scale=None
+):
     stage = directory / "pretraining"
     execution = settings["execution"]
     trainer = make_pretrainer(
@@ -458,7 +489,8 @@ def _pretrain_worker(settings, case, model, directory, resume, normalization_sca
     module = _pretraining_module(settings, model, normalization_scale)
     checkpoint = (
         _local_checkpoint(directory, "last.ckpt", required=False, pretraining=True)
-        if resume else None
+        if resume
+        else None
     )
     checkpoint_path = str(checkpoint) if checkpoint is not None else None
     if checkpoint is not None:
@@ -466,9 +498,15 @@ def _pretrain_worker(settings, case, model, directory, resume, normalization_sca
     if checkpoint_path is not None:
         _progress(settings, f"Resuming transport pretraining from {checkpoint_path}")
     elif resume:
-        _progress(settings, "No pretraining checkpoint in this run; starting pretraining from scratch")
+        _progress(
+            settings,
+            "No pretraining checkpoint in this run; starting pretraining from scratch",
+        )
     else:
-        _progress(settings, "Fresh pretraining: no checkpoint will be loaded; starting from scratch")
+        _progress(
+            settings,
+            "Fresh pretraining: no checkpoint will be loaded; starting from scratch",
+        )
     trainer.fit(
         module,
         datamodule=_data_module(settings, case, pretraining=True),
@@ -479,22 +517,29 @@ def _pretrain_worker(settings, case, model, directory, resume, normalization_sca
 def _fit_worker(settings, case, model, directory, resume, normalization_scale=None):
     model = _joint_model(settings, model, directory, normalization_scale)
     trainer = _trainer(settings, directory)
-    checkpoint = _local_checkpoint(directory, "last.ckpt", required=False) if resume else None
+    checkpoint = (
+        _local_checkpoint(directory, "last.ckpt", required=False) if resume else None
+    )
     checkpoint_path = str(checkpoint) if checkpoint is not None else None
     if checkpoint is not None:
         _check_checkpoint_normalization(checkpoint, normalization_scale)
     if checkpoint_path is not None:
         _progress(settings, f"Resuming training from checkpoint: {checkpoint_path}")
         if settings["pretraining"]["enabled"]:
-            _progress(settings, "The joint checkpoint restores the model and replaces its pretrained initialization")
+            _progress(
+                settings,
+                "The joint checkpoint restores the model and replaces its pretrained initialization",
+            )
     else:
         checkpoint_message = (
             "No joint-training checkpoint in this run"
-            if resume else "Fresh training: no joint-training checkpoint will be loaded"
+            if resume
+            else "Fresh training: no joint-training checkpoint will be loaded"
         )
         initialization = (
             "starting with pretrained transport weights"
-            if settings["pretraining"]["enabled"] else "starting from scratch"
+            if settings["pretraining"]["enabled"]
+            else "starting from scratch"
         )
         _progress(settings, f"{checkpoint_message}; {initialization}")
     trainer.fit(
@@ -533,22 +578,34 @@ def _worker(stage, directory, *, resume=False, output=None):
     settings = load_experiment(directory / "config.json")
     _check_run_directory(settings, directory)
     verify_run(directory, settings)
-    case = _load_case(settings)
+    case = _load_case(settings, directory)
     scale = _normalization_scale(settings, directory, case)
     pl.seed_everything(settings["run"]["seed"], workers=True)
     model = _model(settings, case)
     if stage == "pretrain":
-        _scale_progress(settings, "Normalizing pretraining histories and targets", scale)
+        _scale_progress(
+            settings, "Normalizing pretraining histories and targets", scale
+        )
         _pretrain_worker(settings, case, model, directory, resume, scale)
     elif stage == "fit":
-        _scale_progress(settings, "Normalizing training and validation histories and targets", scale)
-        _scale_progress(settings, "Denormalizing validation predictions for physical-unit relative L2", scale)
+        _scale_progress(
+            settings, "Normalizing training and validation histories and targets", scale
+        )
+        _scale_progress(
+            settings,
+            "Denormalizing validation predictions for physical-unit relative L2",
+            scale,
+        )
         _fit_worker(settings, case, model, directory, resume, scale)
     elif stage == "test":
         if output is None:
             raise ValueError("test worker requires an output path")
         _scale_progress(settings, "Normalizing test histories and targets", scale)
-        _scale_progress(settings, "Denormalizing test predictions for physical-unit relative L2", scale)
+        _scale_progress(
+            settings,
+            "Denormalizing test predictions for physical-unit relative L2",
+            scale,
+        )
         _test_worker(settings, case, model, directory, output, scale)
     else:
         raise ValueError(f"unknown worker stage: {stage}")
@@ -598,7 +655,7 @@ def _execute(settings, directory, *, resume, inspection_count=None):
     _progress(settings, "Joint training complete")
     _loss_plot(settings, directory)
     if inspection_count is not None:
-        case = _load_case(settings)
+        case = _load_case(settings, directory)
         _inspection_images(settings, case, directory, inspection_count)
         del case
     checkpoint = _checkpoint(settings, directory)
@@ -613,13 +670,14 @@ def _execute(settings, directory, *, resume, inspection_count=None):
 
 
 def run_experiment(
-    path, case_index, *, resume=False, source_revisions=None, inspection_count=None
+    path, case_index, *, resume=False, source_revisions=None, inspection_count=None,
+    data_snapshot=None,
 ):
     """Train and evaluate one zero-based case on a single node.
 
     Call once per case, for example from a SLURM job array. Lightning launches
     local workers for each stage. An existing run is rejected unless resume=True;
-    resume verifies saved settings and preparation files before continuing.
+    resume verifies saved settings, source membership and statistics before continuing.
     The caller must not resume while a different coordinator owns the run.
     """
     _check_coordinator_environment()
@@ -635,7 +693,7 @@ def run_experiment(
             verify_run(directory, settings)
         elif directory.exists() or directory.is_symlink():
             raise FileExistsError(f"run already exists: {directory}")
-        case = _load_case(settings)
+        case = _load_case(settings, directory if resume else None, expected=data_snapshot)
         _check_batches(settings, case)
         pl.seed_everything(settings["run"]["seed"], workers=True)
         model = _model(settings, case)
@@ -644,11 +702,15 @@ def run_experiment(
             directory = create_run(
                 settings,
                 architecture=_architecture(settings, model),
+                data_snapshot=case.snapshot,
                 normalization=statistics,
                 source_revisions=source_revisions,
             )
             if statistics is not None:
-                _progress(settings, f"Saved normalization statistics: {directory / 'normalization.json'}")
+                _progress(
+                    settings,
+                    f"Saved normalization statistics: {directory / 'normalization.json'}",
+                )
         else:
             _normalization_scale(settings, directory, case)
         del case, model
@@ -664,7 +726,10 @@ def run_experiment(
                     result = json.load(file)
             else:
                 result = _execute(
-                    settings, directory, resume=resume, inspection_count=inspection_count
+                    settings,
+                    directory,
+                    resume=resume,
+                    inspection_count=inspection_count,
                 )
                 save_result(directory, result)
             set_status(directory, "completed")
@@ -675,16 +740,16 @@ def run_experiment(
     return directory
 
 
-def _comparison_case(settings, fold, count):
+def _comparison_case(settings, fold, count, *, expected=None):
     """Load one saved fold and check that its roles can be trained and plotted."""
     settings = deepcopy(settings)
-    settings["data"]["fold"] = fold
+    settings["run"]["fold"] = fold
     preparation = _run_dir(settings).parent.parent
     with _preparation_lock(preparation):
-        case = _load_case(settings)
+        case = _load_case(settings, expected=expected)
         _check_batches(settings, case)
     for role in ("train", "val"):
-        available = len(getattr(case, role).trajectories)
+        available = case.role_count(role)
         if count > available:
             raise ValueError(
                 f"fold {fold} {role} has {available} trajectories; "
@@ -696,14 +761,17 @@ def _comparison_case(settings, fold, count):
 def _comparison_model_settings(experiment, comparison, case, name):
     """Build and validate one model's settings for the selected fold."""
     settings = deepcopy(experiment)
-    settings["data"]["fold"] = case.fold
+    settings["run"]["fold"] = case.fold
     settings["run"]["name"] = f"{experiment['run']['name']}-{name}-fold-{case.fold}"
     settings["run"]["test_checkpoint"] = "best"
-    channels = case.train.trajectories.shape[-1]
-    height = case.train.trajectories.shape[2]
+    channels = case.layout.shape[-1]
+    height = case.layout.shape[1]
     history = case.history
     if name == "fno":
-        parameters = {"in_channels": history * channels, "out_channels": channels}
+        parameters = {
+            "in_channels": history * channels + len(case.layout.static_channels),
+            "out_channels": channels,
+        }
     else:
         parameters = {
             "history": history,
@@ -727,44 +795,20 @@ def _comparison_model_settings(experiment, comparison, case, name):
     return resolved
 
 
-def _same_comparison_plan(saved, current, case):
-    """Check that a saved plan describes the same runs on this case."""
-    if saved == current:
-        return True
-    if not isinstance(saved, dict) or set(saved) != {"experiment", "comparison"}:
-        return False
-    if not isinstance(saved["experiment"], dict):
-        return False
-    saved_experiment = deepcopy(saved["experiment"])
-    current_experiment = deepcopy(current["experiment"])
-    saved_experiment.pop("model", None)
-    current_experiment.pop("model", None)
-    if saved_experiment != current_experiment:
-        return False
-    previous = saved["comparison"]
-    selected = current["comparison"]
-    if not isinstance(previous, dict) or set(previous) != {
-        "models", "folds", "trajectories_per_role", "model_parameters"
-    }:
-        return False
-    for key in ("models", "folds", "trajectories_per_role"):
-        if previous.get(key) != selected[key]:
-            return False
-    for name in selected["models"]:
-        old = _comparison_model_settings(saved["experiment"], previous, case, name)
-        new = _comparison_model_settings(current["experiment"], selected, case, name)
-        if old != new:
-            return False
-    return True
+def _same_comparison_plan(saved, current):
+    """Require the same canonical configuration when resuming a campaign."""
+    return saved == current
 
 
 def _comparison_run(
-    settings, case_index, *, resume, source_revisions, inspection_count=None
+    settings, case_index, *, resume, source_revisions, inspection_count=None,
+    data_snapshot=None,
 ):
     """Train one model or verify a completed run during an explicit resume."""
     directory = _run_dir(settings)
     if resume and directory.exists() and _status(directory) == "completed":
         verify_run(directory, settings)
+        _load_case(settings, directory, expected=data_snapshot)
         _checkpoint(settings, directory)
         if not (directory / "result.json").is_file():
             raise FileNotFoundError(
@@ -782,6 +826,7 @@ def _comparison_run(
             resume=resume and existing,
             source_revisions=None if existing else source_revisions,
             inspection_count=inspection_count,
+            data_snapshot=data_snapshot,
         )
 
 
@@ -792,8 +837,13 @@ def _prediction_model(settings, case, directory, *, device=None, checkpoint_path
     else:
         expected = Path(directory) / "checkpoints" / Path(checkpoint_path).name
         if Path(checkpoint_path).absolute() != expected.absolute():
-            raise ValueError(f"checkpoint must belong to the selected run: {checkpoint_path}")
+            raise ValueError(
+                f"checkpoint must belong to the selected run: {checkpoint_path}"
+            )
         checkpoint_path = _local_checkpoint(directory, expected.name, required=True)
+    with (Path(directory) / "data.json").open(encoding="utf-8") as file:
+        if json.load(file) != case.snapshot:
+            raise ValueError("prediction data does not match this run's saved membership")
     model = _model(settings, case)
     scale = _normalization_scale(settings, directory, case)
     module = _joint_module(settings, model, scale)
@@ -812,14 +862,19 @@ def _prediction_model(settings, case, directory, *, device=None, checkpoint_path
     return module.model.to(device).eval(), device
 
 
-def _predict_trajectory(model, device, trajectory, history, *, normalization_scale=None):
+def _predict_trajectory(
+    model, device, trajectory, history, *, normalization_scale=None, static_fields=None
+):
     """Forecast a trajectory using only its initial history."""
     context = trajectory[:history].unsqueeze(0).to(device)
+    static = None if static_fields is None else static_fields.unsqueeze(0).to(device)
     scale = None if normalization_scale is None else normalization_scale.to(device)
     with torch.inference_mode():
         if scale is not None:
             context = normalize(context, scale)
-        predictions = rollout(model, context, len(trajectory) - history).predictions
+        predictions = rollout(
+            model, context, len(trajectory) - history, static_fields=static,
+        ).predictions
         if scale is not None:
             predictions = denormalize(predictions, scale)
     return predictions[0].cpu().numpy()
@@ -837,7 +892,8 @@ def _loss_series(directory):
         with path.open(newline="", encoding="utf-8") as file:
             rows = list(csv.DictReader(file))
         training_epochs = [
-            int(row["epoch"]) for row in rows
+            int(row["epoch"])
+            for row in rows
             if row.get("epoch") and row.get("train/task_per_step")
         ]
         if not training_epochs:
@@ -870,19 +926,11 @@ def _loss_plot(settings, directory):
     save_figure(figure, directory / "plots" / "loss.png")
 
 
-def _identity(role, index):
-    return {
-        "index": index,
-        "record_id": role.record_ids[index],
-        "group_id": role.group_ids[index],
-        "source_id": role.source_ids[index],
-    }
-
-
 def _inspection_images(settings, case, directory, count, *, device=None):
     """Save best-checkpoint predictions for the first train and validation records."""
     _progress(
-        settings, f"Generating train and validation field plots and GIFs "
+        settings,
+        f"Generating train and validation field plots and GIFs "
         f"({count} trajectories per role) in {directory / 'plots' / 'predictions'}",
     )
     checkpoint_path = _checkpoint(settings, directory)
@@ -895,17 +943,18 @@ def _inspection_images(settings, case, directory, count, *, device=None):
     output = directory / "plots" / "predictions"
     records = {}
     for role_name in ("train", "val"):
-        role = getattr(case, role_name)
         records[role_name] = []
         for index in range(count):
-            trajectory = role.trajectories[index]
-            identity = _identity(role, index)
+            trajectory, static_fields = case.trajectory(role_name, index)
+            identity = case.identity(role_name, index)
             _progress(
-                settings, f"Plotting {role_name} trajectory {index + 1}/{count}: "
+                settings,
+                f"Plotting {role_name} trajectory {index + 1}/{count}: "
                 f"{identity['record_id']}",
             )
             prediction = _predict_trajectory(
-                model, device, trajectory, case.history, normalization_scale=scale
+                model, device, trajectory, case.history, normalization_scale=scale,
+                static_fields=static_fields,
             )
             reference = trajectory[case.history :].numpy()
             records[role_name].append(identity)
@@ -963,15 +1012,17 @@ def plot_saved_run(directory, *, trajectories_per_role=5, device="cpu"):
         _check_run_directory(settings, directory)
         verify_run(directory, settings)
         _checkpoint(settings, directory)
-        case = _load_case(settings)
+        case = _load_case(settings, directory)
         for role in ("train", "val"):
-            available = len(getattr(case, role).trajectories)
+            available = case.role_count(role)
             if trajectories_per_role > available:
                 raise ValueError(
                     f"{role} has {available} trajectories; cannot plot {trajectories_per_role}"
                 )
         _loss_plot(settings, directory)
-        _inspection_images(settings, case, directory, trajectories_per_role, device=device)
+        _inspection_images(
+            settings, case, directory, trajectories_per_role, device=device
+        )
     return directory / "plots"
 
 
@@ -979,12 +1030,12 @@ def _comparison_images(case, models, output, *, device=None):
     """Compare best checkpoints on one common test trajectory in a fold."""
     print(
         f"[problem={case.name} fold={case.fold}] Generating multi-model "
-        f"test comparison in {output}", flush=True,
+        f"test comparison in {output}",
+        flush=True,
     )
-    role = case.test
-    trajectory = role.trajectories[0]
+    trajectory, static_fields = case.trajectory("test", 0)
     reference = trajectory[case.history :].numpy()
-    identity = _identity(role, 0)
+    identity = case.identity("test", 0)
     predictions = {}
     checkpoints = {}
     normalizations = {}
@@ -995,15 +1046,22 @@ def _comparison_images(case, models, output, *, device=None):
         )
         scale = _normalization_scale(settings, directory, case)
         _scale_progress(settings, "Normalizing comparison histories", scale)
-        _scale_progress(settings, "Denormalizing comparison predictions to physical units", scale)
-        normalizations[name] = str(directory / "normalization.json") if scale is not None else None
+        _scale_progress(
+            settings, "Denormalizing comparison predictions to physical units", scale
+        )
+        normalizations[name] = (
+            str(directory / "normalization.json") if scale is not None else None
+        )
         predictions[name] = _predict_trajectory(
-            model, model_device, trajectory, case.history, normalization_scale=scale
+            model, model_device, trajectory, case.history, normalization_scale=scale,
+            static_fields=static_fields,
         )
         checkpoints[name] = str(checkpoint_path)
         del model
         if model_device.type == "cuda":
             torch.cuda.empty_cache()
+    if output.is_symlink():
+        raise ValueError("comparison directory must not be a symbolic link")
     output.mkdir(parents=True, exist_ok=True)
     for channel in range(reference.shape[-1]):
         fields = {name: value[..., channel] for name, value in predictions.items()}
@@ -1044,15 +1102,15 @@ def plot_saved_comparisons(preparation, *, device="cpu"):
             raise ValueError(f"run data path does not match {preparation}: {directory}")
         _check_run_directory(settings, directory)
         key = (
-            settings["data"]["fold"],
-            settings["rollout"]["history"],
-            settings["rollout"]["frames"],
+            settings["run"]["fold"],
+            selected_case(settings).task.history,
+            selected_case(settings).task.frames,
         )
         groups.setdefault(key, []).append((settings, directory))
     if not groups:
         raise ValueError(f"no completed model runs found in {preparation / 'runs'}")
 
-    output_root = preparation / "comparisons" / "saved-models"
+    output_root = _comparison_directory(preparation, "saved-models")
     output_root.mkdir(parents=True, exist_ok=True)
     outputs = []
     order = {"lsno": 0, "sno": 1, "fno": 2}
@@ -1063,9 +1121,11 @@ def plot_saved_comparisons(preparation, *, device="cpu"):
                 for settings, directory in runs:
                     locks.enter_context(_run_lock(directory))
                     if _status(directory) != "completed":
-                        raise ValueError(f"model run is no longer completed: {directory}")
+                        raise ValueError(
+                            f"model run is no longer completed: {directory}"
+                        )
                     verify_run(directory, settings)
-                case = _load_case(runs[0][0])
+                case = _load_case(runs[0][0], runs[0][1])
                 models = {}
                 for settings, directory in runs:
                     selected = deepcopy(settings)
@@ -1076,6 +1136,26 @@ def plot_saved_comparisons(preparation, *, device="cpu"):
                 _comparison_images(case, models, output, device=device)
                 outputs.append(output)
     return outputs
+
+
+def _saved_comparison_snapshot(experiment, comparison, fold):
+    """Recover one authoritative fold declaration from previously saved model runs."""
+    snapshot = None
+    for name in comparison["models"]:
+        settings = deepcopy(experiment)
+        settings["run"]["fold"] = fold
+        settings["run"]["name"] = f"{experiment['run']['name']}-{name}-fold-{fold}"
+        directory = _run_dir(settings)
+        if not directory.exists():
+            continue
+        saved_settings = load_experiment(directory / "config.json")
+        verify_run(directory, saved_settings)
+        with (directory / "data.json").open(encoding="utf-8") as file:
+            current = json.load(file)
+        if snapshot is not None and snapshot != current:
+            raise ValueError("comparison models have different saved source membership")
+        snapshot = current
+    return snapshot
 
 
 def run_comparison(path, case_index, *, resume=False, source_revisions=None):
@@ -1092,19 +1172,26 @@ def run_comparison(path, case_index, *, resume=False, source_revisions=None):
         raise TypeError("resume must be a boolean")
     if resume and source_revisions is not None:
         raise ValueError("source revisions cannot be changed when resuming")
-    plan = load_comparison(path)
-    experiment = _select_case(plan["experiment"], case_index)
+    plan = load_comparison(path, case_index=case_index)
+    experiment = plan["experiment"]
     comparison = plan["comparison"]
     print(f"[problem={experiment['run']['case']}] Starting problem", flush=True)
     _check_devices(experiment["execution"])
+    preparation = check_case_paths(selected_case(experiment))
+    output = _comparison_directory(preparation, experiment["run"]["name"])
+    if resume:
+        if not output.is_dir():
+            raise FileNotFoundError(f"comparison does not exist: {output}")
+        with (output / "plan.json").open(encoding="utf-8") as file:
+            saved = json.load(file)
+        if not _same_comparison_plan(saved["configuration"], plan):
+            raise ValueError("comparison settings do not match the saved plan")
     count = comparison["trajectories_per_role"]
-    first_case = _comparison_case(experiment, comparison["folds"][0], count)
+    folds = selected_case(experiment).folds
+    expected = _saved_comparison_snapshot(experiment, comparison, folds[0]) if resume else None
+    first_case = _comparison_case(experiment, folds[0], count, expected=expected)
     for name in comparison["models"]:
         _comparison_model_settings(experiment, comparison, first_case, name)
-    preparation = first_case.path
-    output = preparation / "comparisons" / experiment["run"]["name"]
-    if resume and not output.is_dir():
-        raise FileNotFoundError(f"comparison does not exist: {output}")
     if not resume:
         output.mkdir(parents=True)
     with _file_lock(output / ".comparison.lock", blocking=False):
@@ -1112,20 +1199,25 @@ def run_comparison(path, case_index, *, resume=False, source_revisions=None):
         if resume:
             with plan_path.open(encoding="utf-8") as file:
                 saved = json.load(file)
-            if not _same_comparison_plan(saved["configuration"], plan, first_case):
+            if not _same_comparison_plan(saved["configuration"], plan):
                 raise ValueError("comparison settings do not match the saved plan")
             source_revisions = saved["source_revisions"]
         else:
             _write_json(
                 plan_path, {"configuration": plan, "source_revisions": source_revisions}
             )
+        first_snapshot = first_case.snapshot
         del first_case
-        for fold in comparison["folds"]:
-            case = _comparison_case(experiment, fold, count)
+        for fold in folds:
+            expected = first_snapshot if fold == folds[0] else (
+                _saved_comparison_snapshot(experiment, comparison, fold) if resume else None
+            )
+            case = _comparison_case(experiment, fold, count, expected=expected)
             settings_by_model = {
                 name: _comparison_model_settings(experiment, comparison, case, name)
                 for name in comparison["models"]
             }
+            snapshot = case.snapshot
             del case
             models = {}
             for name, settings in settings_by_model.items():
@@ -1136,16 +1228,17 @@ def run_comparison(path, case_index, *, resume=False, source_revisions=None):
                     resume=resume,
                     source_revisions=source_revisions,
                     inspection_count=count,
+                    data_snapshot=snapshot,
                 )
                 if not (directory / "plots" / "loss.png").is_file():
                     _loss_plot(settings, directory)
-                case = _comparison_case(experiment, fold, count)
+                case = _comparison_case(experiment, fold, count, expected=snapshot)
                 inspection = directory / "plots" / "predictions" / "inspection.json"
                 if resume or not inspection.is_file():
                     _inspection_images(settings, case, directory, count)
                 del case
                 models[name] = (settings, directory)
-            case = _comparison_case(experiment, fold, count)
+            case = _comparison_case(experiment, fold, count, expected=snapshot)
             _comparison_images(case, models, output / f"fold-{fold}")
             del case
     return output
@@ -1156,7 +1249,7 @@ def _comparison_directories(plan):
     experiment = plan["experiment"]
     name = experiment["run"]["name"]
     return [
-        Path(case["path"]) / "comparisons" / name
+        _comparison_directory(case["artifact_path"], name)
         for case in experiment["data"]["cases"]
     ]
 
@@ -1205,7 +1298,9 @@ def run_all_comparisons(path, *, resume=False, source_revisions=None):
         print(f"Case {index}: {case['name']}", flush=True)
         outputs.append(
             run_comparison(
-                path, index, resume=existing,
+                path,
+                index,
+                resume=existing,
                 source_revisions=None if existing else source_revisions,
             )
         )

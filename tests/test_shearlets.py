@@ -155,8 +155,9 @@ class ShearletWindowsTests(unittest.TestCase):
         Why: The supported construction needs a nontrivial square frequency grid.
         """
         for size in (-1, 0, 1):
-            with self.subTest(size=size), self.assertRaisesRegex(
-                ValueError, "at least 2"
+            with (
+                self.subTest(size=size),
+                self.assertRaisesRegex(ValueError, "at least 2"),
             ):
                 shearlet_windows(size)
 
@@ -170,8 +171,9 @@ class ShearletWindowsTests(unittest.TestCase):
         Why: Scale order is part of the basis and weight layout.
         """
         for shears in (2, "2", {1, 2}):
-            with self.subTest(shears=shears), self.assertRaisesRegex(
-                TypeError, "shears"
+            with (
+                self.subTest(shears=shears),
+                self.assertRaisesRegex(TypeError, "shears"),
             ):
                 shearlet_windows(8, shears)
 
@@ -185,8 +187,9 @@ class ShearletWindowsTests(unittest.TestCase):
         Why: Each scale needs an explicit positive number of directions.
         """
         for count in (True, 1.5, 0, -1):
-            with self.subTest(count=count), self.assertRaisesRegex(
-                (TypeError, ValueError), "shears"
+            with (
+                self.subTest(count=count),
+                self.assertRaisesRegex((TypeError, ValueError), "shears"),
             ):
                 shearlet_windows(8, [1, count])
 
@@ -375,8 +378,9 @@ class ShearletBasisTests(unittest.TestCase):
         Why: Training-grid statistics require an explicit supported grid size.
         """
         for size in (True, 8.0, 0, 1):
-            with self.subTest(size=size), self.assertRaisesRegex(
-                (TypeError, ValueError), "reference_size"
+            with (
+                self.subTest(size=size),
+                self.assertRaisesRegex((TypeError, ValueError), "reference_size"),
             ):
                 shearlet_basis(8, reference_size=size)
 

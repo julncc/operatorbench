@@ -61,7 +61,9 @@ class NormalizationTests(unittest.TestCase):
         Why: Evaluation and plots must be expressible in physical units.
         """
         scale = fit_max_abs(self.training)
-        torch.testing.assert_close(denormalize(normalize(self.training, scale), scale), self.training)
+        torch.testing.assert_close(
+            denormalize(normalize(self.training, scale), scale), self.training
+        )
 
     def test_fit_rejects_zero_training_channel(self):
         """This test aims to verify that fit_max_abs rejects an all-zero training channel.
@@ -110,7 +112,10 @@ class NormalizationTests(unittest.TestCase):
         Why: A fitted maximum absolute value must be a positive divisor.
         """
         for value in (0.0, -1.0):
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "positive"):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, "positive"),
+            ):
                 normalize(self.training, torch.tensor([3.0, value]))
 
     def test_normalization_does_not_change_input(self):

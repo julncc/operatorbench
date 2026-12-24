@@ -343,8 +343,9 @@ class SNOTests(unittest.TestCase):
         Why: The current grid must have an explicit integer size.
         """
         for grid in (True, 8.0):
-            with self.subTest(grid=grid), self.assertRaisesRegex(
-                TypeError, "grid_size"
+            with (
+                self.subTest(grid=grid),
+                self.assertRaisesRegex(TypeError, "grid_size"),
             ):
                 SNO(1, 1, grid)
 
@@ -370,8 +371,9 @@ class SNOTests(unittest.TestCase):
         Why: The grid defining the shearlet basis must have an explicit integer size.
         """
         for grid in (True, 8.0):
-            with self.subTest(grid=grid), self.assertRaisesRegex(
-                TypeError, "train_grid_size"
+            with (
+                self.subTest(grid=grid),
+                self.assertRaisesRegex(TypeError, "train_grid_size"),
             ):
                 SNO(1, 1, 8, train_grid_size=grid)
 

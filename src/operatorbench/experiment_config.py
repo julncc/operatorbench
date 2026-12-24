@@ -4,12 +4,12 @@ from copy import deepcopy
 from inspect import signature
 import json
 import math
+import multiprocessing
 from pathlib import Path
 
-from datum.config import GeneratedSourceConfig
-from datum.preparation import GroupKFoldConfig
+from datum.config import WellSourceConfig
 
-from .data import _case, _keys, _split_config
+from .data_config import parse_case_config
 from .layers.shearlets import default_shears
 from .models import FNO2d, LSNO, SNO
 
@@ -43,6 +43,11 @@ def _section(value, required, defaults, label):
     return result
 
 
+def _keys(value, required, label):
+    """Check one exact configuration object without retaining a copy."""
+    _section(value, required, {}, label)
+
+
 def _integer(value, label, minimum):
     if not isinstance(value, int) or isinstance(value, bool):
         raise TypeError(f"{label} must be an integer")
@@ -67,83 +72,99 @@ def _name(value, label):
         raise ValueError(f"{label} must be a nonblank string")
 
 
-def _paths_from_root(data, base_dir):
-    """Derive each preparation directory from a shared root and case name."""
-    if "root" not in data:
-        return
-    root = data.pop("root")
-    _name(root, "data.root")
-    root = (base_dir / root).resolve()
-    cases = data.get("cases")
-    if not isinstance(cases, list):
-        raise TypeError("data.cases must be a list")
-    for case in cases:
-        if not isinstance(case, dict):
-            raise TypeError("each data case must be an object")
-        if "path" in case:
-            raise ValueError("case.path cannot be combined with data.root")
-        name = case.get("name")
-        _name(name, "case.name")
-        if name in (".", "..") or "/" in name or "\\" in name or "\x00" in name:
-            raise ValueError("case.name must be a single directory name with data.root")
-        path = (root / name).resolve()
-        if path.parent != root:
-            raise ValueError(f"case {name!r} must remain inside data.root")
-        case["path"] = str(path)
-
-
-def _data(value, base_dir, case_name):
-    """Check every case declaration and resolve its preparation path."""
-    if not isinstance(value, dict):
-        raise TypeError("data must be an object")
-    _paths_from_root(value, base_dir)
-    if case_name is None:
-        cases = value.get("cases")
-        if not isinstance(cases, list) or not cases:
-            raise ValueError("cases must be a nonempty list")
-        if not isinstance(cases[0], dict):
-            raise TypeError("each data case must be an object")
-        case_name = cases[0].get("name")
-    _case(value, case_name)
-    split = _split_config(value["split"])
-    fold_count = (
-        split.n_splits if isinstance(split, GroupKFoldConfig) else split.n_repeats
-    )
-    if value["fold"] >= fold_count:
-        raise ValueError("data.fold exceeds configured fold count")
-    paths = set()
-    for case in value["cases"]:
-        _keys(
-            case["source"],
-            (
-                "source_id",
-                "provider",
-                "problem",
-                "n_records",
-                "generation_seed",
-                "parameters",
-            ),
-            "case.source",
-        )
-        source = GeneratedSourceConfig(**case["source"])
-        if source.provider != "datum":
-            raise ValueError("case.source.provider must be datum")
-        path = str((base_dir / case["path"]).resolve())
+def _data(value, base_dir):
+    """Validate per-case declarations and make their paths JSON-ready."""
+    _keys(value, ("workers", "cases"), "data")
+    _integer(value["workers"], "data.workers", 1)
+    cases = value["cases"]
+    if not isinstance(cases, list) or not cases:
+        raise ValueError("data.cases must be a nonempty list")
+    names, paths = set(), set()
+    for specification in cases:
+        case = parse_case_config(specification, base_dir=base_dir)
+        if case.name in names:
+            raise ValueError("case names must be unique")
+        names.add(case.name)
+        path = str(case.artifact_path.resolve())
         if path in paths:
-            raise ValueError("case paths must be distinct")
+            raise ValueError("case artifact paths must be distinct")
         paths.add(path)
-        case["path"] = path
+        specification["artifact_path"] = path
+        specification["task"]["static_fields"] = list(case.task.static_fields)
+        if isinstance(case.source, WellSourceConfig):
+            specification["source"]["data_path"] = str(case.source.data_path.resolve())
+            specification["source"]["revision"] = case.source.revision
+            specification["source"]["nonfinite_policy"] = case.source.nonfinite_policy
+        elif specification["source"].get("parameters") is None:
+            specification["source"]["parameters"] = {}
+        # Recheck after resolving paths, including aliases to the same directory.
+        parse_case_config(specification)
+    _check_source_artifact_paths(cases)
 
 
-def _rollout(value):
-    _keys(value, ("history", "frames"), "rollout")
-    _integer(value["history"], "rollout.history", 1)
-    _integer(value["frames"], "rollout.frames", 2)
-    if value["history"] >= value["frames"]:
-        raise ValueError("rollout.history must be less than rollout.frames")
+def _check_source_artifact_paths(cases):
+    """Keep every case's artifacts outside every raw Well collection."""
+    raw_paths = [
+        (case["name"], Path(case["source"]["data_path"]))
+        for case in cases if case["source"]["provider"] == "the_well"
+    ]
+    for case in cases:
+        output = Path(case["artifact_path"])
+        for source_name, raw in raw_paths:
+            if output.is_relative_to(raw) or raw.is_relative_to(output):
+                raise ValueError(
+                    f"case {case['name']!r} artifact_path must not overlap "
+                    f"Well case {source_name!r} raw data_path"
+                )
 
 
-def _model(value, history):
+def selected_case(settings):
+    """Return the declared run case and verify its selected membership index."""
+    name = settings["run"]["case"]
+    cases = settings["data"]["cases"]
+    matches = [case for case in cases if case["name"] == name]
+    if len(matches) != 1:
+        raise ValueError(f"unknown case or duplicate case: {name!r}")
+    case = parse_case_config(matches[0])
+    fold = settings["run"]["fold"]
+    _integer(fold, "run.fold", 0)
+    if fold not in case.folds:
+        raise ValueError(f"run.fold {fold} is not selected by case {name!r} folds")
+    return case
+
+
+def _select_case(settings, case_index):
+    """Resolve defaults before checking model history for the selected case."""
+    cases = settings["data"]["cases"]
+    run = settings["run"]
+    if case_index is not None:
+        _integer(case_index, "case_index", 0)
+        if case_index >= len(cases):
+            raise ValueError("case_index exceeds configured case count")
+        run["case"] = cases[case_index]["name"]
+    elif run["case"] is None:
+        run["case"] = cases[0]["name"]
+    matches = [case for case in cases if case["name"] == run["case"]]
+    if not matches:
+        raise ValueError(f"unknown case: {run['case']!r}")
+    if run["fold"] is None:
+        run["fold"] = matches[0]["folds"][0]
+    return selected_case(settings)
+
+
+def _check_pretraining_sources(settings):
+    """Prevent repeated full-source reads from temporal-window pretraining."""
+    if not settings["pretraining"]["enabled"]:
+        return
+    for case in settings["data"]["cases"]:
+        if case["source"]["provider"] == "the_well":
+            raise ValueError(
+                "Well cases require pretraining.enabled=False; on-demand "
+                "transport-window pretraining is not supported"
+            )
+
+
+def _model(value, task):
     _keys(value, ("model", "parameters"), "model")
     name = value["model"]
     if not isinstance(name, str) or name not in _MODELS:
@@ -158,19 +179,25 @@ def _model(value, history):
     arguments.apply_defaults()
     parameters = dict(arguments.arguments)
     del parameters["self"]
+    history = task.history
     if name == "fno":
         _integer(parameters["in_channels"], "model.parameters.in_channels", 1)
         _integer(parameters["out_channels"], "model.parameters.out_channels", 1)
-        if parameters["in_channels"] != history * parameters["out_channels"]:
+        dynamic_inputs = history * parameters["out_channels"]
+        if not task.static_fields and parameters["in_channels"] != dynamic_inputs:
             raise ValueError(
                 "FNO input channels must equal history times output channels"
             )
+        if task.static_fields and parameters["in_channels"] < dynamic_inputs + len(task.static_fields):
+            raise ValueError("FNO input channels must include history and selected static fields")
         if isinstance(parameters["n_modes"], tuple):
             parameters["n_modes"] = list(parameters["n_modes"])
     else:
+        if task.static_fields:
+            raise ValueError("static input fields currently require the FNO model")
         _integer(parameters["history"], "model.parameters.history", 1)
         if parameters["history"] != history:
-            raise ValueError("model history must match rollout.history")
+            raise ValueError("model history must match the selected case task.history")
         _integer(
             parameters["channels_per_frame"], "model.parameters.channels_per_frame", 1
         )
@@ -249,6 +276,10 @@ def _execution(value):
             "devices": 1,
             "strategy": "auto",
             "workers": 0,
+            "pin_memory": False,
+            "persistent_workers": None,
+            "prefetch_factor": 1,
+            "multiprocessing_context": None,
         },
         "execution",
     )
@@ -258,6 +289,22 @@ def _execution(value):
         raise ValueError("execution.strategy must be auto, ddp or ddp_fork")
     _integer(settings["devices"], "execution.devices", 1)
     _integer(settings["workers"], "execution.workers", 0)
+    if not isinstance(settings["pin_memory"], bool):
+        raise TypeError("execution.pin_memory must be a boolean")
+    persistent = settings["persistent_workers"]
+    if persistent is not None and not isinstance(persistent, bool):
+        raise TypeError("execution.persistent_workers must be a boolean or None")
+    if persistent and settings["workers"] == 0:
+        raise ValueError("execution.persistent_workers requires workers greater than zero")
+    _integer(settings["prefetch_factor"], "execution.prefetch_factor", 1)
+    context = settings["multiprocessing_context"]
+    if context is not None:
+        if not isinstance(context, str):
+            raise TypeError("execution.multiprocessing_context must be a string or None")
+        if context not in multiprocessing.get_all_start_methods():
+            raise ValueError("execution.multiprocessing_context is not available")
+        if settings["workers"] == 0:
+            raise ValueError("execution.multiprocessing_context requires workers greater than zero")
     return settings
 
 
@@ -267,6 +314,7 @@ def _run(value):
         ("name", "seed"),
         {
             "case": None,
+            "fold": None,
             "test_checkpoint": "last",
         },
         "run",
@@ -274,6 +322,8 @@ def _run(value):
     _name(settings["name"], "run.name")
     if settings["case"] is not None:
         _name(settings["case"], "run.case")
+    if settings["fold"] is not None:
+        _integer(settings["fold"], "run.fold", 0)
     name = settings["name"]
     if name in (".", "..") or "/" in name or "\\" in name or "\x00" in name:
         raise ValueError("run.name must be a single directory name")
@@ -298,49 +348,50 @@ def _read_config(path):
     return config
 
 
-def _experiment(config, path):
+def _experiment(config, path, case_index):
     """Resolve a single-model experiment relative to its configuration file."""
     _keys(
         config,
-        ("data", "rollout", "model", "training", "pretraining", "execution", "run"),
+        ("data", "model", "training", "pretraining", "execution", "run"),
         "experiment",
     )
     config = deepcopy(config)
     config["run"] = _run(config["run"])
-    _data(config["data"], path.parent, config["run"]["case"])
-    _rollout(config["rollout"])
-    name = _model(config["model"], config["rollout"]["history"])
+    _data(config["data"], path.parent)
+    case = _select_case(config, case_index)
+    name = _model(config["model"], case.task)
     config["training"] = _training(config["training"])
     config["pretraining"] = _pretraining(
         config["pretraining"], name, config["training"]["epochs"]
     )
     config["execution"] = _execution(config["execution"])
+    _check_pretraining_sources(config)
     return config
 
 
-def load_experiment(path):
+def load_experiment(path, *, case_index=None):
     """Return resolved settings without generating data or constructing models.
 
-    Preparation paths are resolved relative to the configuration file. With
-    data.root, each case directory is named after the case beneath that root;
-    case.path and data.root cannot be used together. Resolved settings contain
-    explicit case paths for the data loader. Model constructor values and
-    numerical recipes are validated when those components are constructed.
+    Each case declares its artifact path, source, split, task and selected folds.
+    Paths are resolved relative to this JSON file. The run selects a case and
+    one of its folds, defaulting to the first declared case and its first fold.
+    An explicit case_index overrides run.case before model history validation;
+    an explicit incompatible run.fold is rejected. Saved resolved files contain
+    all selection and path information needed by workers. This function does
+    not generate data, inspect HDF5 fields or construct a model.
     """
     path = Path(path).resolve()
-    return _experiment(_read_config(path), path)
+    return _experiment(_read_config(path), path, case_index)
 
 
-def _comparison(value, experiment):
-    """Validate the requested models, folds and image count."""
-    data = experiment["data"]
+def _comparison(value):
+    """Validate the requested models and image count."""
     settings = _section(
         value,
         (),
         {
             "models": ["lsno", "sno", "fno"],
             "model_parameters": {},
-            "folds": [data["fold"]],
             "trajectories_per_role": 5,
         },
         "comparison",
@@ -373,34 +424,33 @@ def _comparison(value, experiment):
         except TypeError as error:
             raise TypeError(f"models.{name}: {error}") from error
 
-    folds = settings["folds"]
-    if not isinstance(folds, list) or not folds:
-        raise ValueError("data.folds must be a nonempty list")
-    split = _split_config(data["split"])
-    count = split.n_splits if isinstance(split, GroupKFoldConfig) else split.n_repeats
-    for fold in folds:
-        _integer(fold, "data.folds entry", 0)
-        if fold >= count:
-            raise ValueError("data.folds entry exceeds configured fold count")
-    if len(set(folds)) != len(folds):
-        raise ValueError("data.folds must not contain duplicates")
-    _integer(settings["trajectories_per_role"], "visualization.trajectories_per_role", 1)
+    _integer(
+        settings["trajectories_per_role"], "visualization.trajectories_per_role", 1
+    )
     return settings
 
 
-def load_comparison(path):
+def load_comparison(path, *, case_index=None):
     """Resolve an ordered model campaign and its selected data folds.
 
     Each key in models selects a model, in order; its value supplies constructor
-    settings. data.folds selects the folds. The runner derives channel counts and
-    grids from each case and saves resolved model settings with each run.
+    settings. Each case declares its own folds and forecast task. The runner
+    derives channel counts and grids per case and saves resolved model settings.
     visualization.trajectories_per_role controls the train and validation plots.
     """
     path = Path(path).resolve()
     config = _read_config(path)
     _keys(
         config,
-        ("data", "rollout", "models", "training", "pretraining", "execution", "run", "visualization"),
+        (
+            "data",
+            "models",
+            "training",
+            "pretraining",
+            "execution",
+            "run",
+            "visualization",
+        ),
         "experiment",
     )
     config = deepcopy(config)
@@ -409,34 +459,21 @@ def load_comparison(path):
         raise ValueError("models must be a nonempty object")
     visualization = config.pop("visualization")
     _keys(visualization, ("trajectories_per_role",), "visualization")
-    data = config["data"]
-    if not isinstance(data, dict):
-        raise TypeError("data must be an object")
-    folds = data.pop("folds", None)
-    if not isinstance(folds, list) or not folds:
-        raise ValueError("data.folds must be a nonempty list")
-    for fold in folds:
-        _integer(fold, "data.folds entry", 0)
-    if len(set(folds)) != len(folds):
-        raise ValueError("data.folds must not contain duplicates")
-    if "fold" in data:
-        raise ValueError("data.fold cannot be combined with data.folds")
-    data["fold"] = folds[0]
     config["run"] = _run(config["run"])
-    _data(data, path.parent, config["run"]["case"])
-    _rollout(config["rollout"])
+    _data(config["data"], path.parent)
+    _select_case(config, case_index)
     config["training"] = _training(config["training"])
     config["pretraining"] = _pretraining(
         config["pretraining"], "lsno", config["training"]["epochs"]
     )
     config["execution"] = _execution(config["execution"])
+    _check_pretraining_sources(config)
     comparison = {
         "models": list(models),
         "model_parameters": models,
-        "folds": folds,
         "trajectories_per_role": visualization["trajectories_per_role"],
     }
     return {
         "experiment": config,
-        "comparison": _comparison(comparison, config),
+        "comparison": _comparison(comparison),
     }

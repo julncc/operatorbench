@@ -1,0 +1,97 @@
+{
+  "data": {
+    "workers": 1,
+    "cases": [
+      {
+        "name": "turbulent_radiative_layer_2D",
+        "artifact_path": "../runs/well/turbulent_radiative_layer_2D",
+        "source": {
+          "kind": "external",
+          "provider": "the_well",
+          "source_id": "turbulent_radiative_layer_2D",
+          "dataset_id": "turbulent_radiative_layer_2D-local-collection",
+          "dataset_name": "turbulent_radiative_layer_2D",
+          "data_path": "../datasets/turbulent_radiative_layer_2D",
+          "nonfinite_policy": "nan_to_num"
+        },
+        "split": {
+          "policy": "official"
+        },
+        "folds": [
+          0
+        ],
+        "task": {
+          "fields": [
+            "density",
+            "pressure",
+            "velocity"
+          ],
+          "history": 2,
+          "frames": 6
+        }
+      },
+      {
+        "name": "helmholtz_staircase",
+        "artifact_path": "../runs/well/helmholtz_staircase",
+        "source": {
+          "kind": "external",
+          "provider": "the_well",
+          "source_id": "helmholtz_staircase",
+          "dataset_id": "helmholtz_staircase-local-collection",
+          "dataset_name": "helmholtz_staircase",
+          "data_path": "../datasets/helmholtz_staircase",
+          "nonfinite_policy": "nan_to_num"
+        },
+        "split": {
+          "policy": "official"
+        },
+        "folds": [
+          0
+        ],
+        "task": {
+          "fields": [
+            "pressure_re",
+            "pressure_im"
+          ],
+          "static_fields": ["mask"],
+          "history": 2,
+          "frames": 6
+        }
+      }
+    ]
+  },
+  "models": {
+    "fno": {
+      "hidden_channels": 32,
+      "n_modes": [
+        16,
+        16
+      ],
+      "n_layers": 4
+    }
+  },
+  "training": {
+    "loss": "mse",
+    "normalization": "max_abs",
+    "epochs": 100,
+    "batch_size": 1
+  },
+  "pretraining": {
+    "enabled": false
+  },
+  "execution": {
+    "accelerator": "gpu",
+    "devices": 1,
+    "strategy": "auto",
+    "workers": 0,
+    "pin_memory": true,
+    "prefetch_factor": 1
+  },
+  "run": {
+    "name": "well-fno-history-2",
+    "seed": 17
+  },
+  "visualization": {
+    "trajectories_per_role": 1
+  }
+}

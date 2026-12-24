@@ -2,14 +2,14 @@
 
 Operatorbench provides neural-operator models and training using Datum data.
 The standard FNO baseline, SNO,
-LSNO, metrics, generated-data loading, transport pretraining and Lightning
+LSNO, metrics, generated and Well data loading, transport pretraining and Lightning
 joint-rollout training, unified configuration and a single-node-per-case
 experiment runner are implemented.
 
 ## Run the experiments
 
 The [all-experiments configuration](examples/all_experiments.json) contains
-16 generated problem cases. Each case trains LSNO, SNO and FNO on all five
+15 generated problem cases. Each case trains LSNO, SNO and FNO on all five
 folds by default. Run every case, in configuration order, with:
 
 ```sh
@@ -17,7 +17,7 @@ MPLBACKEND=Agg python -m operatorbench.runner operatorbench/examples/all_experim
 ```
 
 The cases run sequentially on the allocated node. To distribute them across a
-SLURM array, use indices `0-15` and pass `"$SLURM_ARRAY_TASK_ID"` as the final
+SLURM array, use indices `0-14` and pass `"$SLURM_ARRAY_TASK_ID"` as the final
 argument. Each job then runs one case and all its selected folds. The case
 order is:
 
@@ -38,46 +38,43 @@ order is:
 | 12 | advection_fourier |
 | 13 | advection_bent_ridge |
 | 14 | advection_anisotropic_ridge |
-| 15 | forced_navier_stokes |
 
 Each case has 1,280 independent trajectories, 50 observations and five group
 folds. One fold has 768 training, 256 validation and 256 test trajectories.
-Observations are spaced by 0.01 except for forced Navier–Stokes, which saves
-times 1 through 50. Its output grid is 64×64; the solve grid is 256×256. The
-remaining grids are 128×128 except for the two ridge cases, which require
+Observations are spaced by 0.05: the configured 0.01 step is sampled every
+five steps. The grids are 128×128 except for the two ridge cases, which require
 256×256. The wave cases have two channels. Training, validation and testing
 currently use the same grid; this configuration does not perform resolution
-transfer. The raw trajectory collections occupy about 91 GiB in total;
+transfer. The float32 trajectory values occupy about 90 GiB in total;
 check available storage and host memory before launching the full array.
-The configuration includes the generated variants currently implemented;
-multi-orientation diffusion and external datasets are not included. Forced
-Navier–Stokes uses 500,000 numerical steps per trajectory, or 640 million steps
-for the configured population, so its generation can take substantial time.
+This campaign contains generated cases. The separate Well example declares
+external sources with their official splits.
 
 The campaign selects `"training": {"loss": "mse", ...}`. Set `loss` to
 `"relative_l2"` to use the relative objective instead. The choice applies to
-both transport pretraining and joint training. LSNO's configured alignment
+both transport pretraining and joint training. This campaign runs 150 joint
+epochs with transport pretraining disabled. LSNO's configured alignment
 and velocity terms remain active; validation and checkpoint selection still
 use full-rollout relative L2. The `history-10-mse-maxabs` run name separates this
 diagnostic from earlier runs while allowing the same saved data to be reused.
 
-`data.root` sets the common directory for all cases; a relative root is resolved
-against the configuration file. Each case's data and results live under a
-subdirectory named after the case. Set `data.root` to an absolute path to use a
-different filesystem. The full array trains 16 cases × 5 folds × 3 models, or
-240 model runs.
+Each case sets its own `artifact_path`, resolved relative to the configuration
+file. Generated preparations and run outputs live there. Well cases use a
+separate `source.data_path` for the downloaded collection. Set these paths to
+absolute locations to use another filesystem. The full array trains 15 cases × 5 folds × 3 models, or
+225 model runs.
 
 For a single-case example, run:
 
 ```sh
-MPLBACKEND=Agg python -m operatorbench.runner operatorbench/examples/all_experiments.json 15
+MPLBACKEND=Agg python -m operatorbench.runner operatorbench/examples/all_experiments.json 14
 ```
 
 The optional final argument is the **zero-based index** into `data.cases`;
 without it the runner processes every case. The selected case is recorded in
 each saved configuration. The runner generates the Datum preparation if needed, then
 trains the selected models for each selected fold. The default order is LSNO,
-SNO, FNO, on each fold in `data.folds`. After all configured models finish a
+SNO, FNO, on each fold in that case's `folds`. After all configured models finish a
 fold, the runner makes that fold's multi-model comparison before starting the
 next fold. LSNO uses transport pretraining when enabled.
 Progress messages identify the problem, fold and model, along with data
@@ -139,9 +136,10 @@ continue an interrupted comparison with the same settings and saved data.
 Completed models are verified and reused; an unfinished model resumes from its
 latest available checkpoint. Without a case index, resume also starts cases
 that the campaign had not reached, using its recorded source revisions. The
-runner accepts an earlier configuration layout when its resolved models, data,
-folds and training settings match the current request. It checks saved settings and preparation
-files before resuming; Datum checks trajectory arrays when loading them.
+runner requires the same canonical configuration on resume. It checks saved
+settings, source/task declarations, exact role membership and layout before
+reusing a run. Generated preparation metadata are also checked; each trajectory
+is validated when loaded.
 Optional `--datum-revision` and `--operatorbench-revision` arguments record
 explicit source revisions; omitted revisions remain unknown.
 
@@ -160,10 +158,84 @@ compares train and validation prediction losses per step, and another shows
 validation full-rollout relative L2. An expanded evaluation report is not yet
 generated. Eight-GPU and multi-node SLURM execution have not been tested here.
 
-Each local worker loads all three data roles into host memory. For 1,280
+For generated data, each local worker loads all three roles into host memory. For 1,280
 single-channel trajectories of 50 frames at 128×128, the field arrays alone
 take about 3.9 GiB per worker, or about 31 GiB for eight workers, before
 loading and model overhead. Make sure each job has sufficient host memory.
+
+## Run with The Well
+
+Install Datum's HDF5 extra and Operatorbench's training/visualization extras:
+
+```sh
+python -m pip install -e './datum[hdf5]' -e './operatorbench[training,visualization]'
+```
+
+[well.json](examples/well.json) contains the two requested datasets. Edit each
+`source.data_path` to the downloaded dataset directory containing `data/train`,
+`data/valid` and `data/test`, and choose separate output paths. Then run:
+
+```sh
+MPLBACKEND=Agg python -m operatorbench.runner operatorbench/examples/well.json 0
+# Use index 1 for helmholtz_staircase; omit the index to run both cases.
+```
+
+The example uses FNO, official membership (`folds: [0]`), two history frames
+and six total stored frames. Adjust the task for your experiment. Fields must
+have compatible stored evolution axes, timestamps and spatial coordinates.
+The Helmholtz task selects `"static_fields": ["mask"]`. Static fields are
+appended once after the flattened history channels at every prediction step;
+they are never forecast or included in the dynamic normalization scales. For
+two pressure channels and two history frames, FNO receives five input channels
+and predicts two output channels. Campaigns derive these counts automatically.
+Static conditioning currently requires FNO; SNO and LSNO retain their existing
+generated-data behavior and square-grid requirements.
+
+The example follows the Well baseline's architecture-default boundary approach:
+FNO retains periodic Fourier convolutions, with no Neumann, outflow or radiation
+constraint imposed on its predictions. `architecture.json` records this policy.
+The staircase mask supplies geometry information; it does not clamp predictions
+or exclude pixels from the full-grid losses and metrics. The physical radiative
+layer boundaries are periodic in x and zero-gradient in y; the staircase has
+a sound-hard Neumann surface and outgoing radiation conditions.
+
+Both example sources explicitly use `"nonfinite_policy": "nan_to_num"`.
+Datum converts spatial-field NaNs to zero and infinities to the source dtype's
+finite limits, recording the policy and replacement counts in record metadata.
+Raw files are never edited. The default remains `"error"`; coordinates, scalar
+parameters and boundary metadata remain strict under either policy. Conversion
+happens before train-only max-absolute fitting. This preserves the baseline's
+NaN-to-zero behavior with this scaling, but is not a reproduction of its
+normalization/training protocol: its formatter converts values after dataset
+normalization. Float64 values outside float32 range still fail adaptation.
+See the [paper's benchmark methodology](https://arxiv.org/pdf/2412.00568#page=45)
+and [official formatter](https://github.com/PolymathicAI/the_well/blob/master/the_well/data/data_formatter.py).
+
+Every model run saves `data.json` schema 2: its declared source and conversion
+policy, selected dynamic/static fields and frames,
+exact record and group IDs for each role, and channel/grid layout. Workers,
+resume and plots replay it. Adding, removing or moving a native shard changes
+membership and is rejected on replay. The snapshot is not a content checksum:
+replacing values without changing identities is not detected by membership.
+Keep the raw collection immutable and record its release/revision.
+Existing schema-1 runs must be rerun with the current configuration; no saved-run
+migration is provided.
+
+Well data stay on disk. A batch reads complete source trajectories and packs
+only the selected fields and frame prefix. There is no full-dataset tensor or
+per-window reread loop. `execution.workers`, `pin_memory`, `persistent_workers`,
+`prefetch_factor` and `multiprocessing_context` control loading. Prefetch defaults
+to one batch per worker, and workers persist by default when enabled. The
+example uses zero workers, which works with the current reader on every
+supported start method. Spawn/forkserver loading workers currently reject the
+reader's unpicklable metadata; supported fork workers need an application where
+fork is appropriate. Choose loading controls for your server and measure I/O.
+Each read still loads all stored fields/times before selection, so bounded
+prefetch does not make individual HDF5 reads smaller.
+
+Well transport pretraining is explicitly rejected until efficient random-window
+reads are implemented. Generated cases continue to support pretraining and
+cross-validation through their per-case split/fold settings.
 
 ## Data scaling
 
@@ -171,6 +243,11 @@ The standalone functions in `operatorbench.normalization` fit a per-channel
 maximum absolute value from training trajectories and apply or reverse that
 scale. They preserve zero and do not clip validation or test values. An all-zero
 training channel is rejected because its fitted scale would be zero.
+
+Use `fit_max_abs` for an eager trajectory tensor, or
+`fit_trajectory_max_abs` for a dataset loaded on demand. The latter checks its
+references against the supplied training membership before reading values;
+see the on-demand normalization example below.
 
 `RolloutTraining` accepts an explicit `normalization_scale` tensor. It uses
 that scale for training and loss calculations, restores validation and test
@@ -180,9 +257,10 @@ training trajectories.
 
 Set `training.normalization` to `"max_abs"` to enable scaling or `"none"` to
 use physical values directly. If omitted, it is `"none"`. The example enables
-max-absolute scaling. Each
-run fits scales using only its fold's training trajectories and saves them in
-`normalization.json` with the fold, frame count and training record IDs. The
+max-absolute scaling. The coordinator fits once per model run using only its
+selected training role. Well fitting reads trajectories sequentially, retaining
+only channel statistics between reads. `normalization.json` records the source,
+task, layout, fold, training record/group identities and scales. The
 saved statistics are checked on resume and must match each checkpoint's scales.
 Pretraining and joint training use the same scale. Validation and test relative
 L2 and prediction plots use physical units; the per-step training and validation
@@ -192,6 +270,71 @@ predictions are restored to physical units, including for saved plots and
 multi-model comparisons.
 
 ## Rollout images
+
+To evaluate the saved models in a fold on new independent trajectories at a
+different grid size or forecast horizon:
+
+```bash
+python -m operatorbench.evaluation /path/to/problem 0 \
+  --grid-size 128 --steps 100 --seed 2027 --count 16 \
+  --workers 4 --device cuda --gif-stride 5 --output /path/to/new-evaluation
+```
+
+`--steps` is the number of predicted frames. Datum generates the training
+history plus that many target frames, using the same observation spacing and
+physical parameters as the saved problem. The seed must differ from the
+original data seed; generated groups are also checked against the entire
+original population. All selected models use the same new test trajectories.
+
+The evaluation rebuilds SNO and LSNO for the requested grid while preserving
+the checkpoint's training-grid conventions. It restores each model's saved
+normalization scale. Outputs include `data/`, physical-unit `predictions/`,
+`evaluation.json`, `metrics.json`, `per_step.csv`, a comparison chart, and
+field and signed-error plots for the first five trajectories. A GIF in
+`plots/gifs/comparison/` shows the numerical solution and every model's
+prediction and signed error in separate rows. Individual model GIFs are also
+saved in `plots/gifs/`. `--plot-count` controls the number of trajectories shown in both
+plots and GIFs; set it to zero to disable both. `--gif-stride` defaults to 5:
+the animation shows every fifth forecast and always includes the final one.
+Each frame displays its actual forecast step and simulation time. This stride
+only changes the GIF; data, predictions and metrics retain every forecast step.
+GIF field colors use the numerical trajectory's overall minimum and maximum;
+predictions outside that range are displayed at the nearest color limit. Signed
+errors are calculated from the original predictions.
+The output folder must not
+already exist. The best checkpoint is selected when available; otherwise the
+last checkpoint is used.
+
+Solver stability is not inferred from grid size. Use `--max-step`,
+`--max-steps` or `--solver-dt` to adjust applicable numerical integration
+settings for a finer grid or longer trajectory. Check solver convergence for
+the selected problem. The current evaluation runs models on one device.
+
+Compare saved models on the held-out trajectories of one problem and fold:
+
+```bash
+python -m operatorbench.visualization.model_comparison /path/to/problem 0 --device cuda --steps 15
+```
+
+The command replays each run's `data.json` declaration and official or generated
+test membership, loading selected trajectories through the shared source adapter. It loads each run's best checkpoint, or
+its last checkpoint when no best checkpoint exists. Without `--steps`, it evaluates the entire saved forecast;
+`--count` can limit the number of test trajectories. By default it saves
+`comparisons/fold-0-metrics.png` under the problem directory. Use `--output`
+to select another path. All selected models must use the same history length.
+Selected runs must have matching source/task/membership snapshots. Model
+normalization scales come from the checkpoints. These identity checks do not
+prove that raw numerical bytes are unchanged.
+
+The curve averages each trajectory's relative L2 at each forecast step. Its
+error bars are placed at the curve markers and show one population standard deviation across test trajectories;
+their lower ends stop at zero. The table shows means and standard deviations
+across trajectories for one-step and final-step relative L2, final mean square,
+and the per-trajectory peak ratio averaged over channels. For vorticity cases,
+the mean-square entry is enstrophy, defined as half the mean squared vorticity.
+Statistics and plots use physical units. With one test trajectory, all reported
+standard deviations are zero. Mean square and enstrophy values, including their
+reference values, are shown in scientific notation.
 
 `plot_rollout_comparison` accepts a numerical forecast and named predictions as
 arrays shaped `(forecast_steps, height, width)`. Select a channel first. The
@@ -259,6 +402,7 @@ For the example's first fold, the relevant output is organized as:
 diffusion-data/
   runs/
     history-10-mse-maxabs-lsno-fold-0/
+      data.json
       normalization.json
       checkpoints/
       metrics/
@@ -275,10 +419,288 @@ diffusion-data/
     fold-0/comparison.json
 ```
 
+## Data source declarations
+
+`operatorbench.data_config` defines a per-case source, membership policy and
+forecast task. It supports generated Datum sources and the two supported Well
+datasets. The experiment runner consumes these declarations through
+`load_source_case`. Generated experiments retain eager loading and transport
+pretraining; Well rollout training loads complete trajectories on demand.
+
+```python
+from operatorbench.data_config import parse_case_config
+
+generated = parse_case_config({
+    "name": "diffusion",
+    "artifact_path": "runs/diffusion",
+    "source": {
+        "kind": "generated",
+        "provider": "datum",
+        "source_id": "diffusion",
+        "problem": "controlled_diffusion",
+        "n_records": 12,
+        "generation_seed": 31,
+        "parameters": {"N": 16, "T": 6, "dt": 0.01},
+    },
+    "split": {"policy": "group_kfold", "n_splits": 3, "seed": 43},
+    "folds": [0, 1, 2],
+    "task": {"fields": ["state"], "history": 2, "frames": 6},
+}, base_dir="/project")
+
+well = parse_case_config({
+    "name": "radiative-layer",
+    "artifact_path": "runs/radiative-layer",
+    "source": {
+        "kind": "external",
+        "provider": "the_well",
+        "source_id": "radiative-layer",
+        "dataset_id": "radiative-layer-release-1",
+        "dataset_name": "turbulent_radiative_layer_2D",
+        "data_path": "datasets/turbulent_radiative_layer_2D",
+    },
+    "split": {"policy": "official"},
+    "folds": [0],
+    "task": {
+        "fields": ["density", "pressure", "velocity"],
+        "history": 2,
+        "frames": 6,
+    },
+}, base_dir="/project")
+```
+
+Generated sources retain their recipe parameters and generation seed. Splits
+may use `group_kfold` or `repeated_holdout`; the latter declares `n_repeats`,
+`n_val_groups`, `n_test_groups`, `test_policy` and `seed`. The ordered `folds`
+list selects folds or repeats. Actual scientific groups are checked during
+preparation. Worker counts remain execution settings.
+
+Well cases require `split={"policy": "official"}` and `folds=[0]`. Zero
+addresses the single native assignment; it does not request cross-validation.
+Seeds, resampling counts and additional folds are rejected. The source supports
+an optional `revision` and `nonfinite_policy` (`"error"` by default, or
+`"nan_to_num"` for explicit spatial-field conversion); omitted revisions remain
+unknown. A Well `data_path`
+names the raw directory containing `data/train`, `data/valid` and `data/test`.
+`artifact_path` separately declares where experiment outputs will be stored.
+
+The task selects complete fields in the stated order, including all components
+of a vector field in their declared order. It selects the first `frames` stored
+observations, with the first `history` as context. Field existence, static versus
+evolving fields, shapes, available frames and physical times are checked when
+the record adapter runs. Optional `task.static_fields` selects ordered, distinct
+static input fields, disjoint from the forecast fields. It defaults to an empty
+list. Masks are never implicitly forecast channels.
+
+Parsing returns immutable `CaseConfig`, `ForecastConfig` and Datum source/split
+objects without opening datasets, generating records or importing training
+libraries. Relative paths require an absolute `base_dir` and are joined without
+resolving symlinks, expanding variables or removing `..`. Identical Well input
+and output paths are rejected; actual filesystem aliases and output placement
+must be checked before writing. Direct typed construction is also available;
+`CaseConfig.artifact_path` must then already be absolute.
+
+## Record adaptation and on-demand trajectories
+
+`operatorbench.trajectories.adapt_record(record, task)` packs a Datum record into
+an owned, contiguous NumPy float32 array with shape `(time, x, y, channel)`.
+The x axis is the model's height axis and y its width axis. The adapter supports
+rectangular grids, generated channel-bearing fields, and Well scalar/vector
+fields. It uses declared axes, preserving requested field order and each field's
+native component order. It does not interpolate, broadcast missing dimensions,
+apply normalization or interpret boundary conditions.
+
+The result retains the record/group reference, source ID, provenance, selected
+field metadata, coordinates and units. `trajectory.channels` identifies each
+output channel by separate field and component names; a scalar has component
+`None`. Unknown units remain `None`. `trajectory.context` and `trajectory.targets`
+are views of the first `history` frames and remaining selected frames. Modifying
+these owned arrays cannot change the original Datum record.
+
+Selected static fields are packed separately into `trajectory.static_values`,
+shape `(x, y, static_channel)`, with descriptions in `trajectory.static_channels`.
+They are not repeated across time. Static fields must have no evolution axis,
+contain both spatial axes, and match the forecast grid and coordinate units.
+The static array has zero channels when none are selected. `SourceCase.trajectory`
+returns `(values, static_fields)` as CPU tensors, with `None` for absent static
+inputs, reading both arrays in one source access.
+
+All selected forecast fields must be evolving, contain time/x/y coordinates, and agree
+on their grid, selected timestamps and coordinate units. Missing dimensions,
+extra axes, insufficient frames and values that overflow float32 are rejected.
+Spatial coordinate order is preserved, including descending coordinates.
+Different records retain their own physical timelines and grids; equal sampling
+intervals or one shared time vector are not required. Cross-trajectory shape and
+channel compatibility must be checked when constructing batches.
+
+`TrajectoryDataset` takes explicit membership references, a record-reading
+callback and a forecast task. Construction and `len()` read no records. Each
+integer access reads exactly one record, checks its record/group identity, then
+adapts it. It preserves membership order and caches no trajectories. For the
+`well` declaration above:
+
+```python
+from datum.sources.well import index_well
+from operatorbench.trajectories import TrajectoryDataset
+
+collection = index_well(well.source)  # Reads file headers to establish membership.
+roles = {
+    role: TrajectoryDataset(
+        references=getattr(collection.membership, role),
+        read_record=collection.read,
+        task=well.task,
+    )
+    for role in ("train", "val", "test")
+}
+
+trajectory = roles["train"][0]  # Reads one complete source trajectory.
+context, targets = trajectory.context, trajectory.targets
+times = trajectory.times
+```
+
+Official Well roles are used directly; the experiment's `val` references still
+read records with native `official_split="valid"` provenance. A Well read loads
+all fields and stored times of one trajectory before the adapter selects the
+requested prefix. This is trajectory-level loading, not frame/chunk streaming.
+The adapter retains source boundary metadata without applying boundary rules.
+
+Generated data uses the same interface. For an already prepared generated case:
+
+```python
+from datum.preparation import load_prepared
+
+records, plan = load_prepared(generated.artifact_path)
+by_id = {record.record_id: record for record in records}
+membership = plan.folds[generated.folds[0]]
+training = TrajectoryDataset(membership.train, by_id.__getitem__, generated.task)
+trajectory = training[0]
+```
+
+Generated preparation remains eager on disk; only its adaptation is deferred
+until access. Dataset memory and process serialization also depend on its
+callback. The rollout loaders and train-only fitting below can consume these
+datasets. The runner uses this on-demand path for Well sources and eager
+tensors for generated sources. Random-window Well pretraining is not supported.
+
+### Batching on-demand trajectories
+
+`make_trajectory_loaders` consumes the explicit train/val/test datasets and a
+shared `TrajectoryLayout`. The layout contains the selected tensor shape,
+channel descriptions and coordinate units. It can come from known metadata or
+one explicitly read training example. Loader construction reads no records;
+each requested sample is checked against the layout, including samples in
+later batches and other roles. Different timestamps and physical coordinate
+values are allowed when tensor shape, channel meaning and units match.
+
+```python
+from operatorbench.batches import TrajectoryLayout, make_trajectory_loaders
+
+layout = TrajectoryLayout.from_trajectory(roles["train"][0])
+loaders = make_trajectory_loaders(
+    **roles,
+    layout=layout,
+    batch_size=4,
+    workers=0,
+    seed=17,
+)
+for epoch in range(500):
+    loaders.set_epoch(epoch)
+    for context, targets in loaders.train:
+        pass  # Both are CPU float32 tensors, ready for the training loop.
+```
+
+The example performs one explicit read to obtain its layout; the loaders do
+not cache that example or scan the remaining collection. Each sample reads
+one trajectory and uses `torch.from_numpy` to share the adapter-owned array
+before collation assembles a batch. This avoids an extra full-array copy.
+No normalization runs in the loader. Metadata remains available through the
+original datasets; only context/target tensors enter worker result queues.
+
+For loading throughput, both `make_loaders` and `make_trajectory_loaders` accept:
+
+- `workers`: use worker processes to overlap loading and training. With zero
+  workers, reads happen in the caller process without reader serialization.
+- `persistent_workers`: defaults to true when workers are enabled, keeping
+  processes alive between epochs. Set false to release them after iteration.
+- `prefetch_factor`: positive batches queued per worker, default one; ignored
+  with zero workers. Increasing it can hide I/O latency but uses more memory.
+- `pin_memory`: defaults to false; enable it when the consumer uses pinned host
+  batches for accelerator transfers. The loader does not probe a GPU.
+- `multiprocessing_context`: an optional supported start-method name. Otherwise
+  the platform default applies; no start method is forced.
+
+Each iterated role has its own worker pool. Training plus validation can keep
+`2 * workers` processes per rank alive, and their queues are separate. Memory
+includes prefetched batches and each worker's complete source trajectory, which
+can be much larger than its selected frame prefix. Tune workers and prefetch to
+the source storage and available host memory; these controls do not eliminate
+the Well reader's complete-trajectory I/O.
+
+Spawn/forkserver need picklable reader callbacks and are checked before workers
+start. The current `WellCollection.read` and mappings of Datum records contain
+immutable mappings that cannot be pickled. Use zero workers, or fork workers
+where that start method is appropriate for the application. Fork worker reads
+are tested on Linux; picklable readers are also tested with spawn. The loader
+returns a clear setup error for incompatible readers instead of launching a
+worker that fails later. Server GPU throughput has not been measured.
+
+Role references must be disjoint in record and scientific-group identity.
+Every distributed role must be divisible by `world_size`, so samples are never
+padded or dropped. Pass the same seed, world size and epoch to each rank, with
+its own `rank`. Final partial batches are retained. The generated tensor loader
+and its existing pretraining path remain available.
+
+### Fitting normalization from training trajectories
+
+`fit_trajectory_max_abs` accepts one `TrajectoryDataset`, its authoritative
+`FoldMembership` and the shared `TrajectoryLayout`. References must exactly
+match `membership.train`, including record IDs, group IDs and order. A subset,
+reordered role or held-out role is rejected before any source values are read.
+For Well, pass `collection.membership`; for generated data, pass the selected
+saved `plan.folds[index]`. No split is generated or changed during fitting.
+
+Using the `roles`, `layout` and `loaders` from the examples above:
+
+```python
+from operatorbench.normalization import (
+    fit_trajectory_max_abs, normalize, denormalize,
+)
+
+scale = fit_trajectory_max_abs(
+    roles["train"], membership=collection.membership, layout=layout,
+)
+for context, targets in loaders.val:
+    normalized_context = normalize(context, scale)
+    normalized_targets = normalize(targets, scale)
+    physical_targets = denormalize(normalized_targets, scale)
+```
+
+Fitting makes one sequential pass, reading each training record exactly once.
+It includes both history and target frames from the selected fields and frame
+prefix. Every record must match the declared shape, channel descriptions and
+coordinate units; physical coordinates and timestamps may differ. The fitting
+function receives no validation or test dataset and never reads their values.
+Its membership check verifies the supplied declaration, not the origin or
+independence of undeclared records.
+
+The result is an independent float32 CPU tensor with one scale per channel.
+Training maxima bound normalized training values by one in absolute value;
+validation and test values can exceed that bound and are not clipped. A channel
+may be zero in individual records, but must be nonzero somewhere in training.
+Physical source arrays are unchanged.
+
+Only channel statistics survive between reads. The adapter array shares storage
+with Torch, and signed minimum/maximum reductions avoid a full absolute-value
+copy. The reader still loads a complete source trajectory before adaptation.
+Fit once before training and reuse the scale for every role and epoch; move it
+to the batch device once, or pass it as `RolloutTraining(normalization_scale=scale)`
+so the registered buffer follows the module. Fitting is sequential and does not
+start data-loader workers. The runner saves fitted statistics once; training,
+evaluation, plotting and resumed workers reload them without refitting.
+
 ## Experiment configuration
 
-The `models` object selects the models and their order. Set `data.folds` to
-choose the saved folds and `visualization.trajectories_per_role` to choose
+The `models` object selects the models and their order. Set each case's `folds` to
+choose its saved assignments and `visualization.trajectories_per_role` to choose
 the number of train and validation examples plotted for each model. For example:
 
 ```json
@@ -288,8 +710,8 @@ the number of train and validation examples plotted for each model. For example:
 }
 ```
 
-The runner obtains history, channel count and grid size from the rollout and
-selected case, and saves each model's resolved settings with its run. Omitted
+The runner obtains history, channel count and grid size from the selected task and
+source layout, and saves each model's resolved settings with its run. Omitted
 architecture parameters use the model's defaults.
 
 For LSNO and SNO, `"shears": "auto"` chooses `[1, 1, 2, 2, 4, 4]` for
@@ -305,7 +727,7 @@ set a positive number to choose it explicitly in training-grid pixels.
 from operatorbench.experiment_config import load_comparison
 
 settings = load_comparison("operatorbench/examples/all_experiments.json")
-print(settings["experiment"]["data"]["cases"][0]["path"])
+print(settings["experiment"]["data"]["cases"][0]["artifact_path"])
 ```
 
 This loader only reads and validates settings. It does not generate data or
@@ -333,21 +755,22 @@ Loading checks configuration structure, common setting ranges and compatible
 history/channel counts. It does not create data or models; recipe-specific
 settings and remaining model constructor values are checked by those components.
 The unified file is not accepted directly by the standalone `load_case` or
-`load_model` APIs. The runner connects its sections to those components.
+`load_model` APIs. The runner uses `case_data.load_source_case` and the model constructors directly.
 
 ## Experiment files
 
-After loading and validating a Datum preparation, create a run beside its data:
+After loading and validating a source case, create its run under `artifact_path`:
 
 ```python
 from operatorbench.experiment_files import (
     create_pretraining, create_run, save_result, set_status, verify_run,
 )
 
-# settings comes from load_experiment; the selected preparation is already loaded.
+# settings comes from load_experiment; case comes from load_source_case.
 architecture = {"model": settings["model"]["model"],
                 "parameters": settings["model"]["parameters"]}
-run = create_run(settings, architecture=architecture, source_revisions=None)
+run = create_run(settings, architecture=architecture,
+                 data_snapshot=case.snapshot, source_revisions=None)
 set_status(run, "running")
 
 # For an LSNO run with transport pretraining:
@@ -362,11 +785,12 @@ set_status(stage, "running")
 # set_status(run, "completed")
 ```
 
-The created directory contains `config.json`, `architecture.json` and
-`run.json`. The architecture is supplied by the caller; this module does not
+The created directory contains `config.json`, `architecture.json`, `data.json`
+and `run.json`. The architecture is supplied by the caller; this module does not
 inspect the model. `run.json` records the case, fold, training seed, package
-versions, supplied source revisions and SHA-256 hashes of Datum's preparation,
-split and manifest files. Unknown revisions and unavailable package versions
+versions, supplied source revisions and hashes of the saved run declarations.
+Generated cases additionally hash Datum's preparation, split and manifest files;
+Well cases save exact official membership without creating generated data files. Unknown revisions and unavailable package versions
 are `null`. Creating an existing run or result fails without overwriting it.
 
 The caller sets status to `running`, then `completed` after saving a nonempty
@@ -375,9 +799,10 @@ can be marked running again. Only one process should update a run. JSON files
 are published as complete files; an interrupted creation can leave an
 incomplete run directory that must be inspected manually.
 
-Before resuming, call `verify_run(run, settings)` and load the Datum
-preparation. The check detects changes to the saved configuration,
-architecture, preparation and split files. It does not independently verify
+Before resuming, call `verify_run(run, settings)` and replay `load_source_case`
+with the saved snapshot as `expected`. Verification detects changes to saved
+configuration, architecture, snapshot and normalization files; source loading
+compares the live membership to that snapshot before trajectory reads. It does not independently verify
 trajectory arrays, the checkpoint, source revision or dependency compatibility.
 The recorded preparation path is absolute, so moving the data requires a new
 run until relocation is supported. The runner coordinates this check and
@@ -732,6 +1157,9 @@ validation and test use saved order. Call `set_epoch` before each training epoch
 to change the seeded permutation. Each batch retains all forecast frames, and a
 final partial batch is kept. Generation workers (`data.workers` in JSON) and
 loading workers (`workers` above) are separate settings.
+
+The loader also accepts the worker persistence, bounded prefetch, pinned-memory
+and process-context controls described under on-demand batching above.
 
 For distributed use, each process passes the same `world_size`, seed and epoch,
 and its own zero-based `rank`. Every role's trajectory count must be divisible

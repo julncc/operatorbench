@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from operatorbench.data import load_case
-from operatorbench.experiment_config import load_experiment
+from operatorbench.case_data import load_source_case
+from operatorbench.experiment_config import load_experiment, selected_case
 from operatorbench.experiment_files import (
     create_pretraining,
     create_run,
@@ -37,14 +37,32 @@ class ExperimentFilesTests(unittest.TestCase):
         ):
             (self.preparation / name).write_text(f"saved {name}\n")
         config = json.loads(EXAMPLE.read_text())
-        config["data"]["cases"][0]["path"] = str(self.preparation)
+        config["data"]["cases"][0]["artifact_path"] = str(self.preparation)
         config_path = self.root / "experiment.json"
         config_path.write_text(json.dumps(config))
         self.settings = load_experiment(config_path)
         self.architecture = {"model": "lsno", "width": 10}
+        case = self.settings["data"]["cases"][0]
+        self.snapshot = {
+            "schema": 2, "source": deepcopy(case["source"]),
+            "task": deepcopy(case["task"]), "split": deepcopy(case["split"]),
+            "fold": self.settings["run"]["fold"],
+            "membership": {
+                role: [{"record_id": role + "-record", "group_id": role + "-group"}]
+                for role in ("train", "val", "test")
+            },
+            "layout": {
+                "shape": [50, 128, 128, 1],
+                "channels": [{"field_name": "state", "component": None, "unit": None}],
+                "coordinate_units": [None, None, None],
+                "static_channels": [],
+            },
+        }
 
     def create(self):
-        return create_run(self.settings, architecture=self.architecture)
+        return create_run(
+            self.settings, architecture=self.architecture, data_snapshot=self.snapshot
+        )
 
     def test_run_directory_is_under_selected_preparation(self):
         """This test aims to verify that create_run places a run under its selected data.
@@ -141,7 +159,8 @@ class ExperimentFilesTests(unittest.TestCase):
         """
         revisions = {"datum": "abc123", "operatorbench": "def456"}
         run = create_run(
-            self.settings, architecture=self.architecture, source_revisions=revisions
+            self.settings, architecture=self.architecture, source_revisions=revisions,
+            data_snapshot=self.snapshot,
         )
         self.assertEqual(
             json.loads((run / "run.json").read_text())["source_revisions"], revisions
@@ -199,7 +218,10 @@ class ExperimentFilesTests(unittest.TestCase):
         Why: Bad metadata must not leave a directory that looks like an experiment.
         """
         with self.assertRaises(ValueError):
-            create_run(self.settings, architecture={"width": float("nan")})
+            create_run(
+                self.settings, architecture={"width": float("nan")},
+                data_snapshot=self.snapshot,
+            )
         self.assertFalse((self.preparation / "runs").exists())
 
     def test_missing_preparation_file_is_rejected(self):
@@ -443,17 +465,15 @@ class ExperimentFilesTests(unittest.TestCase):
         """
         config = deepcopy(self.settings)
         config["data"]["workers"] = 1
-        config["data"]["split"]["n_splits"] = 3
         case = config["data"]["cases"][0]
-        case["path"] = str(self.root / "generated")
+        case["split"]["n_splits"] = 3
+        case["artifact_path"] = str(self.root / "generated")
         case["source"]["n_records"] = 6
         case["source"]["parameters"]["N"] = 8
-        data_path = self.root / "data_config.json"
-        data_path.write_text(
-            json.dumps({"data": config["data"], "rollout": config["rollout"]})
+        loaded = load_source_case(selected_case(config), config["run"]["fold"])
+        run = create_run(
+            config, architecture=self.architecture, data_snapshot=loaded.snapshot
         )
-        loaded = load_case(data_path, "diffusion")
-        run = create_run(config, architecture=self.architecture)
         verify_run(run, config)
         self.assertEqual(run.parent.parent, loaded.path)
 

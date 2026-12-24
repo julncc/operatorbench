@@ -174,7 +174,11 @@ def save_rollout_gif(reference, prediction, path, *, first_frame, model_name):
     frames = list(range(len(reference)))
     low, high, errors, error_limit = _display_values(reference, arrays, frames, True)
     fields = (reference, arrays[model_name], errors[model_name])
-    titles = ("Numerical solution", f"{model_name} prediction", "Prediction − numerical")
+    titles = (
+        "Numerical solution",
+        f"{model_name} prediction",
+        "Prediction − numerical",
+    )
 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -184,7 +188,9 @@ def save_rollout_gif(reference, prediction, path, *, first_frame, model_name):
         is_error = index == 2
         images.append(
             axis.imshow(
-                field[0], origin="lower", cmap="PuOr" if is_error else "RdBu_r",
+                field[0],
+                origin="lower",
+                cmap="PuOr" if is_error else "RdBu_r",
                 vmin=-error_limit if is_error else low,
                 vmax=error_limit if is_error else high,
             )
@@ -195,14 +201,18 @@ def save_rollout_gif(reference, prediction, path, *, first_frame, model_name):
     heading = figure.suptitle("")
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".gif", delete=False) as file:
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, suffix=".gif", delete=False
+        ) as file:
             temporary = Path(file.name)
         writer = PillowWriter(fps=5)
         with writer.saving(figure, str(temporary), dpi=80):
             for step in range(len(reference)):
                 for image, field in zip(images, fields):
                     image.set_data(field[step])
-                heading.set_text(f"Forecast step {step + 1} · frame {first_frame + step}")
+                heading.set_text(
+                    f"Forecast step {step + 1} · frame {first_frame + step}"
+                )
                 writer.grab_frame()
         os.replace(temporary, path)
     finally:

@@ -96,8 +96,9 @@ class FNOConstructionTests(unittest.TestCase):
                     in_channels=2, out_channels=1, hidden_channels=4, n_layers=2
                 )
                 options[name] = value
-                with self.subTest(name=name, value=value), self.assertRaisesRegex(
-                    TypeError, name
+                with (
+                    self.subTest(name=name, value=value),
+                    self.assertRaisesRegex(TypeError, name),
                 ):
                     FNO2d(**options)
 
@@ -131,8 +132,9 @@ class FNOConstructionTests(unittest.TestCase):
         Why: Each of the two spatial axes requires one explicit mode count.
         """
         for modes in (2, "2", {2}, [], [2], [2, 2, 2]):
-            with self.subTest(modes=modes), self.assertRaisesRegex(
-                (TypeError, ValueError), "n_modes"
+            with (
+                self.subTest(modes=modes),
+                self.assertRaisesRegex((TypeError, ValueError), "n_modes"),
             ):
                 FNO2d(in_channels=1, out_channels=1, n_modes=modes)
 
@@ -149,8 +151,9 @@ class FNOConstructionTests(unittest.TestCase):
             for value in (True, 2.5, 0, -1):
                 modes = [4, 4]
                 modes[index] = value
-                with self.subTest(index=index, value=value), self.assertRaisesRegex(
-                    (TypeError, ValueError), "n_modes"
+                with (
+                    self.subTest(index=index, value=value),
+                    self.assertRaisesRegex((TypeError, ValueError), "n_modes"),
                 ):
                     FNO2d(in_channels=1, out_channels=1, n_modes=modes)
 
@@ -359,8 +362,9 @@ class FNOInputTests(unittest.TestCase):
         """
         model = FNO2d(in_channels=1, out_channels=1)
         for x in (torch.ones(1, 8, 8), torch.ones(0, 1, 8, 8)):
-            with self.subTest(shape=x.shape), self.assertRaisesRegex(
-                ValueError, "nonempty axes"
+            with (
+                self.subTest(shape=x.shape),
+                self.assertRaisesRegex(ValueError, "nonempty axes"),
             ):
                 model(x)
 
@@ -375,8 +379,9 @@ class FNOInputTests(unittest.TestCase):
         """
         model = FNO2d(in_channels=1, out_channels=1)
         for dtype in (torch.float64, torch.float16, torch.int64):
-            with self.subTest(dtype=dtype), self.assertRaisesRegex(
-                TypeError, "float32"
+            with (
+                self.subTest(dtype=dtype),
+                self.assertRaisesRegex(TypeError, "float32"),
             ):
                 model(torch.ones(1, 1, 8, 8, dtype=dtype))
 
