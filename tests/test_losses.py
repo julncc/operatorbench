@@ -8,8 +8,9 @@ import unittest
 import torch
 from torch import nn
 
-from operatorbench.losses import Rollout, rollout, rollout_loss, step_loss
-from operatorbench.metrics import relative_l2_full
+from operatorbench.training.losses import rollout_loss, step_loss
+from operatorbench.training.rollout import Rollout, rollout
+from operatorbench.training.metrics import relative_l2_full
 from operatorbench.models import FNO2d, LSNO, SNO
 
 sys.path.insert(

@@ -15,17 +15,22 @@ import lightning.pytorch as pl
 import numpy as np
 import torch
 
-from operatorbench.data import CaseData, RoleData
-from operatorbench.data_config import parse_case_config
-from operatorbench.case_data import load_source_case
-from operatorbench.losses import rollout, rollout_loss
+from operatorbench.data.containers import CaseData, RoleData
+from operatorbench.data.data_config import parse_case_config
+from operatorbench.data.case_data import load_source_case
+from operatorbench.training.losses import rollout_loss
+from operatorbench.training.rollout import rollout
 from operatorbench.models import FNO2d, LSNO
-from operatorbench.pretraining import (
+from operatorbench.training.transport_pretraining import (
     PretrainingData,
     TransportPretraining,
     make_pretrainer,
 )
-from operatorbench.training import RolloutTraining, TrajectoryData, make_trainer
+from operatorbench.training.rollout_training import (
+    RolloutTraining,
+    TrajectoryData,
+    make_trainer,
+)
 
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[2] / "lsno-bench-github" / "lsno-bench")
@@ -109,8 +114,9 @@ class WindowTests(unittest.TestCase):
         Why: Direct window setup must retain batching validation without building rollout loaders.
         """
         for size in (0, -1, True, 1.5):
-            with self.subTest(batch_size=size), self.assertRaisesRegex(
-                (TypeError, ValueError), "batch_size"
+            with (
+                self.subTest(batch_size=size),
+                self.assertRaisesRegex((TypeError, ValueError), "batch_size"),
             ):
                 data_module(make_case(), batch_size=size)
 
@@ -124,8 +130,9 @@ class WindowTests(unittest.TestCase):
         Why: Window loading must reject malformed execution settings before creating workers.
         """
         for workers in (-1, True, 1.5):
-            with self.subTest(workers=workers), self.assertRaisesRegex(
-                (TypeError, ValueError), "workers"
+            with (
+                self.subTest(workers=workers),
+                self.assertRaisesRegex((TypeError, ValueError), "workers"),
             ):
                 data_module(make_case(), workers=workers)
 
@@ -139,8 +146,9 @@ class WindowTests(unittest.TestCase):
         Why: The window permutation must retain its explicit reproducible seed contract.
         """
         for seed in (-1, True, 1.5):
-            with self.subTest(seed=seed), self.assertRaisesRegex(
-                (TypeError, ValueError), "seed"
+            with (
+                self.subTest(seed=seed),
+                self.assertRaisesRegex((TypeError, ValueError), "seed"),
             ):
                 data_module(make_case(), seed=seed)
 
@@ -320,6 +328,52 @@ class WindowTests(unittest.TestCase):
 
 
 class PretrainingTests(unittest.TestCase):
+    def test_nonfinite_backward_stops_before_optimizer_update(self):
+        """This test aims to verify that transport pretraining rejects nonfinite gradients before updating weights.
+
+        Test ID: PT41
+        Given: A real LSNO with finite predictions and a warp gradient hook returning NaN or infinity.
+        When: Fit one transport-pretraining batch with Adam.
+        Expect: A gradient error identifies the warp projection and every model parameter remains unchanged.
+        Why: A finite forward loss must not allow a bad backward pass to corrupt the checkpoint or joint model.
+        """
+        for invalid in (float("nan"), float("inf")):
+            with self.subTest(gradient=invalid):
+                original = model()
+                before = {
+                    name: value.detach().clone()
+                    for name, value in original.named_parameters()
+                }
+                handle = original.warp.proj[-1].weight.register_hook(
+                    lambda gradient: torch.full_like(gradient, invalid)
+                )
+                module = TransportPretraining(original, loss="mse")
+                run = pl.Trainer(
+                    accelerator="cpu",
+                    devices=1,
+                    max_epochs=1,
+                    limit_train_batches=1,
+                    logger=False,
+                    enable_checkpointing=False,
+                    enable_progress_bar=False,
+                    enable_model_summary=False,
+                )
+                try:
+                    with self.assertRaisesRegex(
+                        ValueError, r"gradient norm is nonfinite.*proj\.2\.weight"
+                    ):
+                        run.fit(
+                            module,
+                            datamodule=PretrainingData(
+                                make_case(), batch_size=4, workers=0, seed=17
+                            ),
+                        )
+                    for name, value in original.named_parameters():
+                        torch.testing.assert_close(value, before[name], rtol=0, atol=0)
+                finally:
+                    handle.remove()
+                    module.joint_model()
+
     def test_pretraining_logs_each_objective_component(self):
         """This test aims to verify that pretraining logs its objective components consistently.
 
@@ -338,7 +392,9 @@ class PretrainingTests(unittest.TestCase):
             module.training_step((context, target), 0)
         log.assert_called_once()
         metrics = log.call_args.args[0]
-        self.assertEqual(set(metrics), {"pretrain/loss", "pretrain/task", "pretrain/velocity"})
+        self.assertEqual(
+            set(metrics), {"pretrain/loss", "pretrain/task", "pretrain/velocity"}
+        )
         torch.testing.assert_close(metrics["pretrain/loss"], torch.tensor(4.0))
         torch.testing.assert_close(metrics["pretrain/task"], torch.tensor(4.0))
         torch.testing.assert_close(metrics["pretrain/velocity"], torch.tensor(0.0))

@@ -1,13 +1,16 @@
-"""Autoregressive predictions and full-protocol training losses."""
+"""Autoregressive model execution with differentiable prediction feedback.
+
+Rollout owns the prediction sequence and optional transport outputs. Training
+and evaluation share this execution path; task and transport objectives are
+computed separately by the losses module.
+"""
 
 from dataclasses import dataclass
-import math
-from numbers import Real
 
 import torch
 from torch.utils.checkpoint import checkpoint
 
-from .metrics import relative_l2_per_step
+from operatorbench.utils import validate_float_tensor
 
 
 @dataclass(frozen=True)
@@ -22,69 +25,6 @@ class Rollout:
     predictions: torch.Tensor
     aligned: torch.Tensor | None
     velocity: torch.Tensor
-
-
-@dataclass(frozen=True)
-class RolloutLoss:
-    """Batch-averaged task, weighted alignment and weighted velocity per step."""
-
-    task: torch.Tensor
-    alignment: torch.Tensor
-    velocity: torch.Tensor
-
-    @property
-    def total(self):
-        """Sum all loss components across the forecast steps."""
-        total = self.task.sum() + self.alignment.sum() + self.velocity.sum()
-        if not torch.isfinite(total):
-            raise ValueError("rollout loss must be finite")
-        return total
-
-
-def _tensor(value, name, dimensions, *, finite=True):
-    if not isinstance(value, torch.Tensor):
-        raise TypeError(f"{name} must be a torch.Tensor")
-    if value.dtype not in (torch.float32, torch.float64):
-        raise TypeError(f"{name} must have float32 or float64 dtype")
-    if value.ndim != dimensions or any(size == 0 for size in value.shape):
-        raise ValueError(f"{name} must have {dimensions} nonempty axes")
-    if finite and not torch.isfinite(value).all():
-        raise ValueError(f"{name} must contain finite values")
-
-
-def _matching(prediction, target):
-    if prediction.shape != target.shape:
-        raise ValueError("prediction and target must have the same shape")
-    if prediction.dtype != target.dtype or prediction.device != target.device:
-        raise ValueError("prediction and target must have the same dtype and device")
-
-
-def _loss_per_step(prediction, target, kind):
-    """Reduce (batch, time, ...) tensors to one batch mean per time step."""
-    if kind == "mse":
-        error = (prediction - target).flatten(start_dim=2)
-        loss = error.square().mean(dim=(0, 2))
-    elif kind == "relative_l2":
-        return relative_l2_per_step(prediction, target)
-    else:
-        raise ValueError("kind must be relative_l2 or mse")
-    if not torch.isfinite(loss).all():
-        raise ValueError("step loss must be finite")
-    return loss
-
-
-def step_loss(prediction, target, kind):
-    """Evaluate one batch of frames using ``relative_l2`` or ``mse``.
-
-    Inputs have shape (batch, channel, height, width). Relative L2 is computed
-    for each sample over all channels and pixels, then averaged over the batch.
-    MSE is the mean over the batch, channels and pixels. A zero target norm is
-    undefined for relative L2 and raises ValueError.
-    """
-    _tensor(prediction, "prediction", 4)
-    _tensor(target, "target", 4)
-    _matching(prediction, target)
-    return _loss_per_step(prediction.unsqueeze(1), target.unsqueeze(1), kind)[0]
 
 
 def _model_output(model, inputs, checkpoint_steps):
@@ -112,7 +52,7 @@ def _model_output(model, inputs, checkpoint_steps):
 
 
 def _frame(value, context, name):
-    _tensor(value, name, 4, finite=False)
+    validate_float_tensor(value, name, 4, finite=False)
     batch, _, height, width, channels = context.shape
     if value.shape != (batch, channels, height, width):
         raise ValueError(f"{name} must have shape (batch, channel, height, width)")
@@ -123,7 +63,7 @@ def _frame(value, context, name):
 
 def _check_predictions(predictions, history):
     """Report the first forecast step and batch sample with a nonfinite value."""
-    _tensor(predictions, "predictions", 5, finite=False)
+    validate_float_tensor(predictions, "predictions", 5, finite=False)
     if torch.isfinite(predictions).all():
         return
     invalid = ~torch.isfinite(predictions).flatten(start_dim=2).all(dim=2)
@@ -144,12 +84,10 @@ def _static_inputs(static_fields, context):
     """Validate spatial conditioning once and put its channels before space."""
     if static_fields is None:
         return None
-    _tensor(static_fields, "static_fields", 4, finite=False)
+    validate_float_tensor(static_fields, "static_fields", 4, finite=False)
     batch, _, height, width, _ = context.shape
     if static_fields.shape[:3] != (batch, height, width):
-        raise ValueError(
-            "static_fields must have the context batch, height and width"
-        )
+        raise ValueError("static_fields must have the context batch, height and width")
     if static_fields.dtype != context.dtype or static_fields.device != context.device:
         raise ValueError("static_fields must have the context dtype and device")
     if not torch.isfinite(static_fields).all():
@@ -171,7 +109,7 @@ def rollout(model, context, steps, *, checkpoint_steps=False, static_fields=None
     Set checkpoint_steps=True to recompute model steps during backpropagation.
     This function does not change the model's train/eval mode or gradient mode.
     """
-    _tensor(context, "context", 5)
+    validate_float_tensor(context, "context", 5)
     if not isinstance(steps, int) or isinstance(steps, bool):
         raise TypeError("steps must be an integer")
     if steps < 1:
@@ -205,44 +143,6 @@ def rollout(model, context, steps, *, checkpoint_steps=False, static_fields=None
     velocity = torch.stack(penalties)
     _check_predictions(predictions, context.shape[1])
     if aligned is not None:
-        _tensor(aligned, "aligned", 5)
-    _tensor(velocity, "velocity", 1)
+        validate_float_tensor(aligned, "aligned", 5)
+    validate_float_tensor(velocity, "velocity", 1)
     return Rollout(predictions=predictions, aligned=aligned, velocity=velocity)
-
-
-def rollout_loss(result, targets, kind, *, alignment_weight=0.0):
-    """Calculate per-step losses for a rollout and its matching target frames.
-
-    Task and alignment losses are batch means. Alignment is multiplied by the
-    supplied alignment_weight; velocity is already weighted by the model. The
-    total sums the three components over steps. Set alignment_weight to zero
-    for FNO, SNO and transport-only pretraining.
-    """
-    if not isinstance(result, Rollout):
-        raise TypeError("result must be a Rollout")
-    _tensor(result.predictions, "predictions", 5)
-    _tensor(targets, "targets", 5)
-    _matching(result.predictions, targets)
-    if not isinstance(alignment_weight, Real) or isinstance(alignment_weight, bool):
-        raise TypeError("alignment_weight must be a real number")
-    if not math.isfinite(alignment_weight) or alignment_weight < 0:
-        raise ValueError("alignment_weight must be finite and nonnegative")
-    if alignment_weight and result.aligned is None:
-        raise ValueError("alignment_weight requires model alignment fields")
-    if result.aligned is not None:
-        _tensor(result.aligned, "aligned", 5)
-        _matching(result.aligned, targets)
-    _tensor(result.velocity, "velocity", 1)
-    if result.velocity.shape[0] != targets.shape[1]:
-        raise ValueError("velocity must contain one penalty per forecast step")
-    if (
-        result.velocity.dtype != targets.dtype
-        or result.velocity.device != targets.device
-    ):
-        raise ValueError("velocity must have the target dtype and device")
-    task = _loss_per_step(result.predictions, targets, kind)
-    if alignment_weight:
-        alignment = alignment_weight * _loss_per_step(result.aligned, targets, kind)
-    else:
-        alignment = targets.new_zeros(targets.shape[1])
-    return RolloutLoss(task, alignment, result.velocity)

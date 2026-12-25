@@ -16,10 +16,10 @@ from PIL import Image
 from datum.config import GeneratedSourceConfig
 from datum.preparation import GroupKFoldConfig, prepare_generated
 from datum.storage import load_records
-from operatorbench import evaluation
+from operatorbench.inference import independent as evaluation
 from operatorbench.visualization import evaluation_plots
 from operatorbench.models import FNO2d, LSNO, SNO
-from operatorbench.training import RolloutTraining
+from operatorbench.training.rollout_training import RolloutTraining
 from test_comparison_runner import small_comparison
 
 
@@ -220,7 +220,9 @@ class EvaluationTests(unittest.TestCase):
         Why: One evaluation must have an unambiguous original population and PDE.
         """
         case = {
-            "name": "diffusion", "source": self.source, "artifact_path": "/generated",
+            "name": "diffusion",
+            "source": self.source,
+            "artifact_path": "/generated",
             "task": {"fields": ["state"], "history": 2, "frames": 4},
             "split": {"policy": "group_kfold", "n_splits": 3, "seed": 43},
             "folds": [0],
@@ -282,7 +284,13 @@ class EvaluationTests(unittest.TestCase):
             problem.parent.mkdir(parents=True)
             case = config["data"]["cases"][0]
             prepare_generated(
-                GeneratedSourceConfig(**{key: value for key, value in case["source"].items() if key != "kind"}),
+                GeneratedSourceConfig(
+                    **{
+                        key: value
+                        for key, value in case["source"].items()
+                        if key != "kind"
+                    }
+                ),
                 problem,
                 split=GroupKFoldConfig(n_splits=3, seed=43),
                 workers=1,
@@ -475,7 +483,10 @@ class EvaluationTests(unittest.TestCase):
         Why: Prediction outliers must not wash out comparable numerical fields.
         """
         reference = np.array([[[0.0, 1.0]], [[-3.0, 0.0]], [[0.0, 4.0]]])
-        predictions = {"FNO": np.full_like(reference, 100), "LSNO": np.full_like(reference, -100)}
+        predictions = {
+            "FNO": np.full_like(reference, 100),
+            "LSNO": np.full_like(reference, -100),
+        }
         limits = []
 
         class Writer:
@@ -488,15 +499,21 @@ class EvaluationTests(unittest.TestCase):
                 yield self
 
             def grab_frame(self):
-                limits.append([self.figure.axes[i].images[0].get_clim() for i in (0, 2, 4)])
+                limits.append(
+                    [self.figure.axes[i].images[0].get_clim() for i in (0, 2, 4)]
+                )
 
         with (
             tempfile.TemporaryDirectory() as temporary,
             patch.object(evaluation_plots, "PillowWriter", Writer),
         ):
             evaluation_plots.save_evaluation_gif(
-                reference, predictions, [0.1, 0.2, 0.3], Path(temporary) / "out.gif",
-                history=1, stride=2,
+                reference,
+                predictions,
+                [0.1, 0.2, 0.3],
+                Path(temporary) / "out.gif",
+                history=1,
+                stride=2,
             )
         self.assertEqual(limits, [[(-3, 4)] * 3] * 2)
 
@@ -531,25 +548,39 @@ class EvaluationTests(unittest.TestCase):
         Why: Independent simulation controls cannot resample a fixed external benchmark.
         """
         case = {
-            "name": "well", "artifact_path": "/artifacts/well",
+            "name": "well",
+            "artifact_path": "/artifacts/well",
             "source": {
-                "kind": "external", "provider": "the_well", "source_id": "well",
-                "dataset_id": "release-a", "dataset_name": "helmholtz_staircase",
+                "kind": "external",
+                "provider": "the_well",
+                "source_id": "well",
+                "dataset_id": "release-a",
+                "dataset_name": "helmholtz_staircase",
                 "data_path": "/raw/well",
             },
-            "split": {"policy": "official"}, "folds": [0],
+            "split": {"policy": "official"},
+            "folds": [0],
             "task": {"fields": ["pressure"], "history": 2, "frames": 4},
         }
         settings = {"run": {"case": "well", "fold": 0}, "data": {"cases": [case]}}
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "evaluation"
             with (
-                patch.object(evaluation, "_saved_runs", return_value=[(settings, Path("run"), None)]),
-                patch.object(evaluation, "generate", side_effect=AssertionError("must not generate")),
+                patch.object(
+                    evaluation,
+                    "saved_runs",
+                    return_value=[(settings, Path("run"), None)],
+                ),
+                patch.object(
+                    evaluation,
+                    "generate",
+                    side_effect=AssertionError("must not generate"),
+                ),
                 self.assertRaisesRegex(ValueError, "official test membership"),
             ):
-                evaluation.evaluate("problem", 0, grid_size=8, steps=2, seed=97,
-                                    count=2, output=output)
+                evaluation.evaluate(
+                    "problem", 0, grid_size=8, steps=2, seed=97, count=2, output=output
+                )
             self.assertFalse(output.exists())
 
 

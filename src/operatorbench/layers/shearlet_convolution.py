@@ -5,14 +5,16 @@ import math
 import torch
 from torch import nn
 
-from .shearlets import default_shears, shearlet_basis
+from operatorbench.layers.shearlets import default_shears, shearlet_basis
+from operatorbench.utils import grid_shape
 
 
 class ShearletConv2d(nn.Module):
     """Apply a learned channel mixer built from four terms per shearlet band.
 
-    Input and output have shape (batch, channels, size, size) and dtype float32.
-    The grid size is fixed at construction. To transfer trained weights to a
+    Input and output have shape (batch, channels, height, width) and dtype float32.
+    Size is a square integer or (height, width) pair, fixed at construction.
+    To transfer trained weights to a
     new grid, construct another layer with the same reference_size and shear
     schedule, then load its state dictionary. The reference size and schedule
     are saved with the weights and checked on load; basis buffers are rebuilt.
@@ -29,8 +31,11 @@ class ShearletConv2d(nn.Module):
 
         basis = shearlet_basis(size, reference_size=reference_size, shears=shears)
         self.channels = channels
-        self.size = size
-        self.reference_size = size if reference_size is None else reference_size
+        self.shape = grid_shape(size, "size")
+        self.size = size if isinstance(size, int) else self.shape
+        reference = size if reference_size is None else reference_size
+        reference_shape = grid_shape(reference, "reference_size")
+        self.reference_size = reference if isinstance(reference, int) else reference_shape
         self.shears = (
             default_shears(self.reference_size) if shears is None else tuple(shears)
         )
@@ -56,11 +61,11 @@ class ShearletConv2d(nn.Module):
             raise TypeError("x must be a torch.Tensor")
         if x.ndim != 4 or x.shape[0] == 0:
             raise ValueError(
-                "x must have shape (batch, channels, size, size) with a nonempty batch"
+                "x must have shape (batch, channels, height, width) with a nonempty batch"
             )
-        if x.shape[1:] != (self.channels, self.size, self.size):
+        if x.shape[1:] != (self.channels, *self.shape):
             raise ValueError(
-                f"x must have shape (batch, {self.channels}, {self.size}, {self.size})"
+                f"x must have shape (batch, {self.channels}, {self.shape[0]}, {self.shape[1]})"
             )
         if x.dtype != torch.float32:
             raise TypeError("x must have float32 dtype")
@@ -71,4 +76,4 @@ class ShearletConv2d(nn.Module):
         output = torch.einsum(
             "bihw,iohw->bohw", spectrum, torch.complex(kernel_real, kernel_imag)
         )
-        return torch.fft.irfft2(output, s=(self.size, self.size))
+        return torch.fft.irfft2(output, s=self.shape)

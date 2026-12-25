@@ -1,7 +1,17 @@
 """Check end-to-end model comparisons and saved trajectory identities."""
 
+from operatorbench import runner
+from operatorbench.experiments import (
+    comparisons,
+    execution,
+    inspection,
+    run_data,
+    runtime,
+)
+
 from copy import deepcopy
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stdout
+from io import StringIO
 import json
 import csv
 from pathlib import Path
@@ -14,9 +24,8 @@ import numpy as np
 from PIL import Image
 import torch
 
-from operatorbench import runner
-from operatorbench.prediction import predict_trajectory
-from operatorbench.experiment_config import load_comparison, load_experiment
+from operatorbench.inference.prediction import predict_trajectory
+from operatorbench.experiments.experiment_config import load_comparison, load_experiment
 from operatorbench.visualization import run_plots
 from operatorbench.visualization.rollout_plots import save_rollout_gif
 
@@ -72,19 +81,34 @@ def small_comparison(root):
 def selected_settings(preparation, *, case_name, run_name, fold=0, history=2, frames=4):
     """Declare a complete case for tests that isolate saved-run orchestration."""
     return {
-        "data": {"workers": 1, "cases": [{
-            "name": case_name, "artifact_path": str(preparation),
-            "source": {
-                "kind": "generated", "provider": "datum", "source_id": case_name,
-                "problem": "controlled_diffusion", "n_records": 6, "generation_seed": 31,
-                "parameters": {"N": 8, "T": frames, "ic_max_mode": 2},
-            },
-            "split": {"policy": "group_kfold", "n_splits": 3, "seed": 43},
-            "task": {"fields": ["state"], "history": history, "frames": frames},
-            "folds": [0, 1, 2],
-        }]},
-        "run": {"case": case_name, "name": run_name, "fold": fold,
-                "seed": 17, "test_checkpoint": "last"},
+        "data": {
+            "workers": 1,
+            "cases": [
+                {
+                    "name": case_name,
+                    "artifact_path": str(preparation),
+                    "source": {
+                        "kind": "generated",
+                        "provider": "datum",
+                        "source_id": case_name,
+                        "problem": "controlled_diffusion",
+                        "n_records": 6,
+                        "generation_seed": 31,
+                        "parameters": {"N": 8, "T": frames, "ic_max_mode": 2},
+                    },
+                    "split": {"policy": "group_kfold", "n_splits": 3, "seed": 43},
+                    "task": {"fields": ["state"], "history": history, "frames": frames},
+                    "folds": [0, 1, 2],
+                }
+            ],
+        },
+        "run": {
+            "case": case_name,
+            "name": run_name,
+            "fold": fold,
+            "seed": 17,
+            "test_checkpoint": "last",
+        },
     }
 
 
@@ -97,7 +121,7 @@ class ComparisonRunnerTests(unittest.TestCase):
         cls.path = cls.root / "experiment.json"
         cls.config = small_comparison(cls.root)
         cls.path.write_text(json.dumps(cls.config))
-        cls.output = runner.run_comparison(
+        cls.output = comparisons.run_comparison(
             cls.path,
             0,
             source_revisions={"datum": "datum-test", "operatorbench": "operator-test"},
@@ -126,7 +150,7 @@ class ComparisonRunnerTests(unittest.TestCase):
         config["models"] = {"fno": config["models"]["fno"]}
         path = self.root / "all-cases.json"
         path.write_text(json.dumps(config))
-        outputs = runner.run_all_comparisons(path)
+        outputs = comparisons.run_all_comparisons(path)
         self.assertEqual(len(outputs), 2)
         for output in outputs:
             with self.subTest(output=output):
@@ -204,9 +228,9 @@ class ComparisonRunnerTests(unittest.TestCase):
         Why: Already trained models must be comparable without repeating training.
         """
         with patch.object(
-            runner, "_launch", side_effect=AssertionError("unexpected training")
+            runtime, "_launch", side_effect=AssertionError("unexpected training")
         ):
-            outputs = runner.plot_saved_comparisons(self.preparation)
+            outputs = inspection.plot_saved_comparisons(self.preparation)
         self.assertEqual(len(outputs), 1)
         metadata = json.loads((outputs[0] / "comparison.json").read_text())
         self.assertEqual(
@@ -232,9 +256,9 @@ class ComparisonRunnerTests(unittest.TestCase):
         """
         directory = self.run_path("lsno")
         with patch.object(
-            runner, "_launch", side_effect=AssertionError("unexpected training")
+            runtime, "_launch", side_effect=AssertionError("unexpected training")
         ):
-            result = runner.plot_saved_run(directory, trajectories_per_role=1)
+            result = inspection.plot_saved_run(directory, trajectories_per_role=1)
         self.assertEqual(result, directory / "plots")
         self.assertTrue((result / "loss.png").is_file())
         self.assertTrue(
@@ -252,11 +276,13 @@ class ComparisonRunnerTests(unittest.TestCase):
         """
         directory = self.run_path("lsno")
         settings = load_experiment(directory / "config.json")
-        case = runner._load_case(settings)
+        case = run_data._load_case(settings)
         with patch.object(
-            run_plots, "plot_rollout_comparison", wraps=run_plots.plot_rollout_comparison
+            run_plots,
+            "plot_rollout_comparison",
+            wraps=run_plots.plot_rollout_comparison,
         ) as plot:
-            runner._inspection_images(settings, case, directory, 1, device="cpu")
+            inspection._inspection_images(settings, case, directory, 1, device="cpu")
         self.assertEqual(plot.call_count, 2)
         self.assertTrue(all(call.kwargs["show_error"] for call in plot.call_args_list))
 
@@ -284,7 +310,7 @@ class ComparisonRunnerTests(unittest.TestCase):
             return figure, axes
 
         with patch.object(run_plots, "plot_rollout_comparison", side_effect=check_plot):
-            runner.plot_saved_comparisons(self.preparation)
+            inspection.plot_saved_comparisons(self.preparation)
         self.assertTrue(checked)
 
     def test_comparison_uses_each_models_best_validation_checkpoint(self):
@@ -333,9 +359,10 @@ class ComparisonRunnerTests(unittest.TestCase):
         """
         directory = self.run_path("lsno")
         scale = json.loads((directory / "normalization.json").read_text())["scale"]
-        with patch.object(runner, "_progress", wraps=runner._progress) as progress:
-            runner.plot_saved_run(directory, trajectories_per_role=1)
-        messages = [call.args[1] for call in progress.call_args_list]
+        output = StringIO()
+        with redirect_stdout(output):
+            inspection.plot_saved_run(directory, trajectories_per_role=1)
+        messages = output.getvalue()
         self.assertIn(
             f"Normalizing plot histories using per-channel scales {scale}", messages
         )
@@ -353,29 +380,21 @@ class ComparisonRunnerTests(unittest.TestCase):
         Expect: Each model reports its own input and prediction scaling.
         Why: Each checkpoint's predictions must use its own recorded physical scale.
         """
-        with patch.object(runner, "_progress", wraps=runner._progress) as progress:
-            runner.plot_saved_comparisons(self.preparation)
-        messages = [
-            (call.args[0].get("model", {}).get("model"), call.args[1])
-            for call in progress.call_args_list
-        ]
+        output = StringIO()
+        with redirect_stdout(output):
+            inspection.plot_saved_comparisons(self.preparation)
+        messages = output.getvalue()
         for model in ("lsno", "sno", "fno"):
             with self.subTest(model=model):
                 scale = json.loads(
                     (self.run_path(model) / "normalization.json").read_text()
                 )["scale"]
                 self.assertIn(
-                    (
-                        model,
-                        f"Normalizing comparison histories using per-channel scales {scale}",
-                    ),
+                    f"model={model}] Normalizing comparison histories using per-channel scales {scale}",
                     messages,
                 )
                 self.assertIn(
-                    (
-                        model,
-                        f"Denormalizing comparison predictions to physical units using per-channel scales {scale}",
-                    ),
+                    f"model={model}] Denormalizing comparison predictions to physical units using per-channel scales {scale}",
                     messages,
                 )
 
@@ -401,7 +420,7 @@ class ComparisonRunnerTests(unittest.TestCase):
             self.assertNotEqual(test_record["group_id"], train["group_id"])
             self.assertNotEqual(test_record["group_id"], val["group_id"])
         settings = load_comparison(self.path, case_index=0)["experiment"]
-        case = runner._comparison_case(settings, 0, 1)
+        case = comparisons._comparison_case(settings, 0, 1)
         self.assertEqual(test_record["record_id"], case.test.record_ids[0])
 
     def test_models_inspect_the_same_train_and_validation_records(self):
@@ -455,7 +474,9 @@ class ComparisonRunnerTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 FileNotFoundError, "missing completed run result"
             ):
-                runner._comparison_run(settings, 0, resume=True, source_revisions=None)
+                comparisons._comparison_run(
+                    settings, 0, resume=True, source_revisions=None
+                )
         finally:
             backup.rename(result)
 
@@ -482,15 +503,15 @@ class ComparisonRunnerTests(unittest.TestCase):
         """
         with (
             patch.object(
-                runner,
+                comparisons,
                 "run_experiment",
                 side_effect=AssertionError("unexpected training"),
             ),
-            patch.object(runner, "_inspection_images"),
-            patch.object(runner, "_comparison_images"),
+            patch.object(comparisons, "_inspection_images"),
+            patch.object(comparisons, "_comparison_images"),
         ):
             self.assertEqual(
-                runner.run_comparison(self.path, 0, resume=True), self.output
+                comparisons.run_comparison(self.path, 0, resume=True), self.output
             )
 
     def test_resume_rejects_older_plan_without_retraining(self):
@@ -519,15 +540,17 @@ class ComparisonRunnerTests(unittest.TestCase):
             plan_path.write_text(json.dumps(saved))
             with (
                 patch.object(
-                    runner,
+                    comparisons,
                     "run_experiment",
                     side_effect=AssertionError("unexpected training"),
                 ),
-                patch.object(runner, "_inspection_images"),
-                patch.object(runner, "_comparison_images"),
+                patch.object(comparisons, "_inspection_images"),
+                patch.object(comparisons, "_comparison_images"),
             ):
-                with self.assertRaisesRegex(ValueError, "comparison settings.*saved plan"):
-                    runner.run_comparison(self.path, 0, resume=True)
+                with self.assertRaisesRegex(
+                    ValueError, "comparison settings.*saved plan"
+                ):
+                    comparisons.run_comparison(self.path, 0, resume=True)
         finally:
             plan_path.write_text(original)
 
@@ -545,7 +568,7 @@ class ComparisonRunnerTests(unittest.TestCase):
         changed = self.root / "changed.json"
         changed.write_text(json.dumps(config))
         with self.assertRaisesRegex(ValueError, "comparison settings.*saved plan"):
-            runner.run_comparison(changed, 0, resume=True)
+            comparisons.run_comparison(changed, 0, resume=True)
 
     def test_each_selected_fold_runs_models_in_configured_order(self):
         """This test aims to verify that each selected fold runs the configured model sequence.
@@ -574,12 +597,12 @@ class ComparisonRunnerTests(unittest.TestCase):
             compared.append((case.fold, case.test.group_ids[0], list(models)))
 
         with (
-            patch.object(runner, "_comparison_run", side_effect=train),
-            patch.object(runner, "_inspection_images"),
-            patch.object(runner, "_loss_plot"),
-            patch.object(runner, "_comparison_images", side_effect=compare),
+            patch.object(comparisons, "_comparison_run", side_effect=train),
+            patch.object(comparisons, "_inspection_images"),
+            patch.object(comparisons, "_loss_plot"),
+            patch.object(comparisons, "_comparison_images", side_effect=compare),
         ):
-            runner.run_comparison(path, 0)
+            comparisons.run_comparison(path, 0)
         expected = [
             (fold, model) for fold in range(5) for model in ("lsno", "sno", "fno")
         ]
@@ -600,7 +623,9 @@ class ComparisonRunnerTests(unittest.TestCase):
         """
         config = small_comparison(self.root)
         config["run"]["name"] = "comparison-order"
-        config["data"]["cases"][0]["artifact_path"] = str(self.root / "comparison-order-data")
+        config["data"]["cases"][0]["artifact_path"] = str(
+            self.root / "comparison-order-data"
+        )
         config["data"]["cases"][0]["folds"] = [0, 1]
         path = self.root / "comparison-order.json"
         path.write_text(json.dumps(config))
@@ -616,12 +641,12 @@ class ComparisonRunnerTests(unittest.TestCase):
             events.append(("compare", case.fold, output.name))
 
         with (
-            patch.object(runner, "_comparison_run", side_effect=train),
-            patch.object(runner, "_inspection_images"),
-            patch.object(runner, "_loss_plot"),
-            patch.object(runner, "_comparison_images", side_effect=compare),
+            patch.object(comparisons, "_comparison_run", side_effect=train),
+            patch.object(comparisons, "_inspection_images"),
+            patch.object(comparisons, "_loss_plot"),
+            patch.object(comparisons, "_comparison_images", side_effect=compare),
         ):
-            runner.run_comparison(path, 0)
+            comparisons.run_comparison(path, 0)
 
         self.assertEqual(
             events,
@@ -648,8 +673,8 @@ class ComparisonRunnerTests(unittest.TestCase):
         """
         settings = load_comparison(self.path, case_index=0)["experiment"]
         settings["data"]["cases"][0]["folds"] = [0, 1]
-        first = runner._comparison_case(settings, 0, 1)
-        second = runner._comparison_case(settings, 1, 1)
+        first = comparisons._comparison_case(settings, 0, 1)
+        second = comparisons._comparison_case(settings, 1, 1)
         self.assertNotEqual(first.test.group_ids[0], second.test.group_ids[0])
 
     def test_rejects_image_count_larger_than_a_saved_role(self):
@@ -666,9 +691,9 @@ class ComparisonRunnerTests(unittest.TestCase):
         config["visualization"]["trajectories_per_role"] = 3
         path = self.root / "too-many.json"
         path.write_text(json.dumps(config))
-        with patch.object(runner, "_comparison_run") as train:
+        with patch.object(comparisons, "_comparison_run") as train:
             with self.assertRaisesRegex(ValueError, "train has 2 trajectories"):
-                runner.run_comparison(path, 0)
+                comparisons.run_comparison(path, 0)
         train.assert_not_called()
 
     def test_prediction_uses_only_the_initial_history(self):
@@ -688,9 +713,7 @@ class ComparisonRunnerTests(unittest.TestCase):
         first = torch.ones((4, 2, 2, 1))
         second = first.clone()
         second[2:] = 100
-        prediction = predict_trajectory(
-            CopyLast(), torch.device("cpu"), first, 2
-        )
+        prediction = predict_trajectory(CopyLast(), torch.device("cpu"), first, 2)
         other = predict_trajectory(CopyLast(), torch.device("cpu"), second, 2)
         np.testing.assert_array_equal(prediction, other)
 
@@ -708,9 +731,9 @@ class ComparisonRunnerTests(unittest.TestCase):
         config["models"]["fno"]["in_channels"] = 1
         path = self.root / "invalid-model.json"
         path.write_text(json.dumps(config))
-        with patch.object(runner, "_comparison_run") as train:
+        with patch.object(comparisons, "_comparison_run") as train:
             with self.assertRaisesRegex(ValueError, "input channels"):
-                runner.run_comparison(path, 0)
+                comparisons.run_comparison(path, 0)
         train.assert_not_called()
 
 
@@ -731,14 +754,17 @@ class LossSeriesTests(unittest.TestCase):
             alias = preparation / "runs" / "fold-0"
             alias.symlink_to(other)
             settings = selected_settings(
-                preparation, case_name="problem", run_name="fold-1", fold=1,
+                preparation,
+                case_name="problem",
+                run_name="fold-1",
+                fold=1,
             )
             with (
-                patch.object(runner, "load_experiment", return_value=settings),
-                patch.object(runner, "_load_case") as load,
+                patch.object(inspection, "load_experiment", return_value=settings),
+                patch.object(inspection, "_load_case") as load,
             ):
                 with self.assertRaisesRegex(ValueError, "run directory must match"):
-                    runner.plot_saved_run(alias, trajectories_per_role=1)
+                    inspection.plot_saved_run(alias, trajectories_per_role=1)
             load.assert_not_called()
 
     def test_saved_comparisons_reject_run_link_to_another_problem(self):
@@ -760,9 +786,9 @@ class LossSeriesTests(unittest.TestCase):
             (problem_a / "runs").mkdir(parents=True)
             (problem_a / "runs" / "linked").symlink_to(other)
             settings = selected_settings(problem_b, case_name="b", run_name="trained")
-            with patch.object(runner, "load_experiment", return_value=settings):
+            with patch.object(inspection, "load_experiment", return_value=settings):
                 with self.assertRaisesRegex(ValueError, "run data path does not match"):
-                    runner.plot_saved_comparisons(problem_a)
+                    inspection.plot_saved_comparisons(problem_a)
 
     def test_failed_gif_save_preserves_existing_file(self):
         """This test aims to verify that a failed GIF render preserves the saved animation.
@@ -821,8 +847,12 @@ class LossSeriesTests(unittest.TestCase):
                 directory.mkdir(parents=True)
                 (directory / "run.json").write_text(json.dumps({"status": status}))
                 settings_by_name[name] = selected_settings(
-                    preparation, case_name="problem", run_name=name,
-                    fold=fold, history=history, frames=50,
+                    preparation,
+                    case_name="problem",
+                    run_name=name,
+                    fold=fold,
+                    history=history,
+                    frames=50,
                 )
                 settings_by_name[name]["model"] = {"model": "lsno"}
             groups = []
@@ -832,16 +862,16 @@ class LossSeriesTests(unittest.TestCase):
 
             with (
                 patch.object(
-                    runner,
+                    inspection,
                     "load_experiment",
                     side_effect=lambda path: settings_by_name[path.parent.name],
                 ),
-                patch.object(runner, "verify_run"),
-                patch.object(runner, "_load_case", return_value=object()),
-                patch.object(runner, "_checkpoint", return_value=Path("best.ckpt")),
-                patch.object(runner, "_comparison_images", side_effect=compare),
+                patch.object(inspection, "verify_run"),
+                patch.object(inspection, "_load_case", return_value=object()),
+                patch.object(inspection, "_checkpoint", return_value=Path("best.ckpt")),
+                patch.object(inspection, "_comparison_images", side_effect=compare),
             ):
-                runner.plot_saved_comparisons(preparation)
+                inspection.plot_saved_comparisons(preparation)
         self.assertEqual(
             groups,
             [
@@ -869,7 +899,7 @@ class LossSeriesTests(unittest.TestCase):
         ]
         with (
             patch.object(sys, "argv", arguments),
-            patch.object(runner, "plot_saved_comparisons", return_value=[]) as plot,
+            patch.object(inspection, "plot_saved_comparisons", return_value=[]) as plot,
         ):
             runner.main()
         plot.assert_called_once_with(Path("/tmp/problem"), device="cpu")
@@ -928,17 +958,17 @@ class LossSeriesTests(unittest.TestCase):
         """
         with tempfile.TemporaryDirectory() as temporary:
             with (
-                patch.object(runner, "load_experiment", return_value={}),
-                patch.object(runner, "_check_run_directory"),
+                patch.object(inspection, "load_experiment", return_value={}),
+                patch.object(inspection, "_check_run_directory"),
                 patch.object(
-                    runner,
+                    inspection,
                     "verify_run",
                     side_effect=FileNotFoundError("missing preparation"),
                 ),
-                patch.object(runner, "_load_case") as load,
+                patch.object(inspection, "_load_case") as load,
             ):
                 with self.assertRaisesRegex(FileNotFoundError, "missing preparation"):
-                    runner.plot_saved_run(temporary, trajectories_per_role=1)
+                    inspection.plot_saved_run(temporary, trajectories_per_role=1)
         load.assert_not_called()
 
     def test_plot_saved_run_rejects_a_locked_run(self):
@@ -952,9 +982,9 @@ class LossSeriesTests(unittest.TestCase):
         """
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            with runner._run_lock(directory):
+            with runtime._run_lock(directory):
                 with self.assertRaisesRegex(RuntimeError, "another coordinator"):
-                    runner.plot_saved_run(directory, trajectories_per_role=1)
+                    inspection.plot_saved_run(directory, trajectories_per_role=1)
 
     def test_plot_command_uses_requested_run_and_device(self):
         """This test aims to verify that the plot command passes its options to plot_saved_run.
@@ -976,7 +1006,7 @@ class LossSeriesTests(unittest.TestCase):
         ]
         with (
             patch.object(sys, "argv", arguments),
-            patch.object(runner, "plot_saved_run") as plot,
+            patch.object(inspection, "plot_saved_run") as plot,
         ):
             runner.main()
         plot.assert_called_once_with(
@@ -1033,23 +1063,25 @@ class LossSeriesTests(unittest.TestCase):
             directory = Path(temporary)
             settings = {"pretraining": {"enabled": False}}
             with (
-                patch.object(runner, "_launch", side_effect=launch),
+                patch.object(execution, "_launch", side_effect=launch),
                 patch.object(
-                    runner,
+                    execution,
                     "_loss_plot",
                     side_effect=lambda *args: events.append("loss"),
                 ),
-                patch.object(runner, "_load_case", return_value=object()),
+                patch.object(execution, "_load_case", return_value=object()),
                 patch.object(
-                    runner,
+                    execution,
                     "_inspection_images",
                     side_effect=lambda *args: events.append("images"),
                 ),
                 patch.object(
-                    runner, "_checkpoint", return_value=directory / "best.ckpt"
+                    execution, "_checkpoint", return_value=directory / "best.ckpt"
                 ),
             ):
-                runner._execute(settings, directory, resume=False, inspection_count=1)
+                execution._execute(
+                    settings, directory, resume=False, inspection_count=1
+                )
         self.assertEqual(events, ["fit", "loss", "images", "test"])
 
 

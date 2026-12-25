@@ -1,9 +1,9 @@
 """Batch eager tensors or on-demand trajectories for autoregressive rollouts.
 
 Membership and execution settings are checked before iteration. Lazy loaders
-use an explicit shared layout so setup never scans records for shapes. Each
-requested trajectory is read once, checked against that layout and converted
-to Torch without another full-array copy before batch collation.
+use an explicit shared layout so setup never scans records for shapes. Training
+windows share each source read within a batch and retain one recent trajectory
+per lazy worker. Evaluation keeps one fixed forecast per source.
 """
 
 from dataclasses import dataclass
@@ -17,8 +17,9 @@ from torch.utils.data import DataLoader, Dataset, DistributedSampler
 
 from datum.records import _check_name
 
-from .data import CaseData
-from .trajectories import Channel, Trajectory, TrajectoryDataset
+from operatorbench.data.containers import CaseData
+from operatorbench.data.trajectories import Channel, Trajectory, TrajectoryDataset
+from operatorbench.data.windows import TrainingWindows, TrajectoryWindowSampler
 
 
 def _layout_channels(values, label):
@@ -69,7 +70,9 @@ class TrajectoryLayout:
         if self.shape[0] < 2:
             raise ValueError("layout.shape must contain at least two time frames")
         channels = _layout_channels(self.channels, "layout.channels")
-        static_channels = _layout_channels(self.static_channels, "layout.static_channels")
+        static_channels = _layout_channels(
+            self.static_channels, "layout.static_channels"
+        )
         if len(channels) != self.shape[-1]:
             raise ValueError("layout.channels must match the channel count")
         if {channel.field_name for channel in channels} & {
@@ -105,10 +108,13 @@ class TrajectoryLayout:
         ):
             raise TypeError("trajectory static values must be a float32 NumPy array")
         expected_static_shape = (
-            *trajectory.values.shape[1:3], len(trajectory.static_channels)
+            *trajectory.values.shape[1:3],
+            len(trajectory.static_channels),
         )
         if trajectory.static_values.shape != expected_static_shape:
-            raise ValueError("trajectory static values must match its grid and static channels")
+            raise ValueError(
+                "trajectory static values must match its grid and static channels"
+            )
         return cls(
             shape=trajectory.values.shape,
             channels=trajectory.channels,
@@ -131,11 +137,15 @@ class _TrajectoryDataset(Dataset):
         return len(self.trajectories)
 
     def __getitem__(self, index):
-        trajectory = self.trajectories[index]
+        trajectory, static = self.get_trajectory(index)
         dynamic = trajectory[: self.history], trajectory[self.history :]
-        if self.static_fields is None:
+        if static is None:
             return dynamic
-        return (*dynamic, self.static_fields[index])
+        return (*dynamic, static)
+
+    def get_trajectory(self, index):
+        static = None if self.static_fields is None else self.static_fields[index]
+        return self.trajectories[index], static
 
 
 class _OnDemandBatches(Dataset):
@@ -151,6 +161,12 @@ class _OnDemandBatches(Dataset):
         return len(self.trajectories)
 
     def __getitem__(self, index):
+        values, static = self.get_trajectory(index)
+        dynamic = values[: self.history], values[self.history :]
+        return dynamic if static is None else (*dynamic, static)
+
+    def get_trajectory(self, index):
+        """Read, validate and expose one source's dynamic and static tensors."""
         trajectory = self.trajectories[index]
         label = f"{self.role} record {trajectory.ref.record_id!r}"
         if trajectory.values.shape != self.layout.shape:
@@ -161,17 +177,22 @@ class _OnDemandBatches(Dataset):
             trajectory.coordinate_units.get(axis) for axis in ("time", "x", "y")
         )
         if units != self.layout.coordinate_units:
-            raise ValueError(f"{label} coordinate units do not match the trajectory layout")
+            raise ValueError(
+                f"{label} coordinate units do not match the trajectory layout"
+            )
         if trajectory.static_channels != self.layout.static_channels:
-            raise ValueError(f"{label} static channels do not match the trajectory layout")
+            raise ValueError(
+                f"{label} static channels do not match the trajectory layout"
+            )
         static_shape = (*self.layout.shape[1:3], len(self.layout.static_channels))
         if trajectory.static_values.shape != static_shape:
-            raise ValueError(f"{label} static shape does not match the trajectory layout")
+            raise ValueError(
+                f"{label} static shape does not match the trajectory layout"
+            )
         values = torch.from_numpy(trajectory.values)
-        dynamic = values[: self.history], values[self.history :]
         if not self.layout.static_channels:
-            return dynamic
-        return (*dynamic, torch.from_numpy(trajectory.static_values))
+            return values, None
+        return values, torch.from_numpy(trajectory.static_values)
 
 
 def _integer(value, name, minimum):
@@ -252,7 +273,9 @@ def validate_case_data(case, *, world_size=1):
         if expected_static_channels is None:
             expected_static_channels = static_channels
         elif static_channels != expected_static_channels:
-            raise ValueError("train, val and test static fields must have matching channel counts")
+            raise ValueError(
+                "train, val and test static fields must have matching channel counts"
+            )
         if any(
             len(ids) != count
             for ids in (role.record_ids, role.group_ids, role.source_ids)
@@ -299,8 +322,15 @@ def _check_trajectory_roles(roles, layout, world_size):
 
 
 def _loader_options(
-    batch_size, workers, seed, world_size, rank,
-    pin_memory, persistent_workers, prefetch_factor, multiprocessing_context,
+    batch_size,
+    workers,
+    seed,
+    world_size,
+    rank,
+    pin_memory,
+    persistent_workers,
+    prefetch_factor,
+    multiprocessing_context,
 ):
     """Validate execution controls and pass multiprocessing options only to workers."""
     _integer(batch_size, "batch_size", 1)
@@ -321,9 +351,13 @@ def _loader_options(
     _integer(prefetch_factor, "prefetch_factor", 1)
     if multiprocessing_context is not None:
         if not isinstance(multiprocessing_context, str):
-            raise TypeError("multiprocessing_context must be a start-method name or None")
+            raise TypeError(
+                "multiprocessing_context must be a start-method name or None"
+            )
         if multiprocessing_context not in multiprocessing.get_all_start_methods():
-            raise ValueError(f"unavailable multiprocessing_context: {multiprocessing_context!r}")
+            raise ValueError(
+                f"unavailable multiprocessing_context: {multiprocessing_context!r}"
+            )
         if workers == 0:
             raise ValueError("multiprocessing_context requires workers > 0")
     options = {
@@ -362,7 +396,12 @@ def _check_worker_serialization(datasets, options):
 
 
 def _loader(dataset, options, seed, world_size, rank, shuffle):
-    sampler = DistributedSampler(
+    sampler_type = (
+        TrajectoryWindowSampler
+        if isinstance(dataset, TrainingWindows)
+        else DistributedSampler
+    )
+    sampler = sampler_type(
         dataset,
         num_replicas=world_size,
         rank=rank,
@@ -398,29 +437,69 @@ def _role_loaders(datasets, options, seed, world_size, rank):
     """Use the same ordering and distributed sampling for both storage forms."""
     loaders = {}
     for role, dataset in datasets.items():
+        if isinstance(dataset, TrainingWindows) and len(dataset.starts) > 1:
+            if len(dataset) % world_size:
+                raise ValueError(
+                    f"train has {len(dataset)} windows, not divisible by world_size "
+                    f"{world_size}; choose a compatible rollout, stride or device count"
+                )
+        else:
+            _check_role_count(role, len(dataset), world_size)
         loaders[role] = _loader(
             dataset, options, seed, world_size, rank, shuffle=role == "train"
         )
     return BatchLoaders(**loaders)
 
 
+def _training_windows(dataset, frames, history, rollout_steps, window_stride, *, lazy):
+    """Resolve a forecast horizon and index every complete training window."""
+    if rollout_steps is None:
+        rollout_steps = frames - history
+    _integer(rollout_steps, "rollout_steps", 1)
+    _integer(window_stride, "window_stride", 1)
+    if history + rollout_steps > frames:
+        raise ValueError("rollout_steps must fit after history within selected frames")
+    starts = range(0, frames - history - rollout_steps + 1, window_stride)
+    return TrainingWindows(
+        dataset,
+        history,
+        rollout_steps,
+        starts,
+        cache_trajectory=lazy and len(starts) > 1,
+    )
+
+
 def make_loaders(
-    case, *, batch_size, workers, seed, world_size=1, rank=0,
-    pin_memory=False, persistent_workers=None, prefetch_factor=1,
+    case,
+    *,
+    batch_size,
+    workers,
+    seed,
+    world_size=1,
+    rank=0,
+    pin_memory=False,
+    persistent_workers=None,
+    prefetch_factor=1,
     multiprocessing_context=None,
+    rollout_steps=None,
+    window_stride=1,
 ):
     """Build role-separated loaders from an eager CaseData trajectory tensor.
 
     Each batch is (context, targets), with shape (batch, time, x, y, channel).
     When roles supply static fields, batches add a third tensor with shape
     (batch, x, y, static_channel). Static inputs are not repeated through time.
-    Training is shuffled once per epoch; call loaders.set_epoch(epoch) before
-    iterating. Validation and test are ordered. The seed determines training
+    Training uses starts 0, window_stride, ... while history+rollout_steps fits
+    within the selected trajectory. None uses all frames after history, giving
+    one window. Trajectories and their starts are shuffled once per epoch; call
+    loaders.set_epoch(epoch) before iterating. Validation and test retain their
+    ordered initial history and all remaining targets. The seed determines
     permutations independently of the global PyTorch random state.
 
-    batch_size is per rank. For multiple ranks, every role must have a trajectory
-    count divisible by world_size. No sampler pads or drops trajectories; a last
-    partial batch is retained. Each rank must use the same seed and epoch.
+    batch_size counts windows per rank. For multiple ranks, the training window
+    count and each evaluation trajectory count must divide world_size. No sampler
+    pads or drops samples; a last partial batch is retained. Each rank must use
+    the same seed and epoch. Windows are views; the full dataset is not expanded.
 
     Workers persist across epochs by default when workers>0; pass False to
     release them after each iteration. Prefetch one batch per worker by default,
@@ -430,21 +509,51 @@ def make_loaders(
     start method; the platform default is otherwise retained.
     """
     options = _loader_options(
-        batch_size, workers, seed, world_size, rank,
-        pin_memory, persistent_workers, prefetch_factor, multiprocessing_context,
+        batch_size,
+        workers,
+        seed,
+        world_size,
+        rank,
+        pin_memory,
+        persistent_workers,
+        prefetch_factor,
+        multiprocessing_context,
     )
-    validate_case_data(case, world_size=world_size)
+    validate_case_data(case)
     datasets = {}
     for role in ("train", "val", "test"):
         data = getattr(case, role)
-        datasets[role] = _TrajectoryDataset(data.trajectories, case.history, data.static_fields)
+        datasets[role] = _TrajectoryDataset(
+            data.trajectories, case.history, data.static_fields
+        )
+    datasets["train"] = _training_windows(
+        datasets["train"],
+        case.train.trajectories.shape[1],
+        case.history,
+        rollout_steps,
+        window_stride,
+        lazy=False,
+    )
     return _role_loaders(datasets, options, seed, world_size, rank)
 
 
 def make_trajectory_loaders(
-    *, train, val, test, layout, batch_size, workers, seed, world_size=1, rank=0,
-    pin_memory=False, persistent_workers=None, prefetch_factor=1,
+    *,
+    train,
+    val,
+    test,
+    layout,
+    batch_size,
+    workers,
+    seed,
+    world_size=1,
+    rank=0,
+    pin_memory=False,
+    persistent_workers=None,
+    prefetch_factor=1,
     multiprocessing_context=None,
+    rollout_steps=None,
+    window_stride=1,
 ):
     """Batch explicit on-demand roles without reading records during construction.
 
@@ -456,33 +565,53 @@ def make_trajectory_loaders(
     units, even across different batches or roles. Timestamps and spatial
     coordinate values may differ; this function does not resample them.
 
-    Each sample reads one complete trajectory and returns float32 CPU tensor
-    views (context, targets), adding a third (x, y, static_channel) tensor when
+    Each training sample returns float32 CPU tensor views of a sliding window
+    (context, targets), adding a third (x, y, static_channel) tensor when
     static fields are selected. Static channel order and grid shape are checked
     without scanning values again. torch.from_numpy shares the adapter-owned storage;
     the DataLoader then collates samples into batches. Only tensors cross worker
     result queues. Source metadata stays available through the original dataset.
-    There is no trajectory cache; source-read costs remain those of its callback.
+    A model batch reads each source at most once. With several starts, each worker
+    retains its most recent adapted trajectory between batches. Source data must
+    remain immutable while these loaders are in use; there is no expanded-window
+    cache. The default single-window task retains no source arrays between batches.
 
     Ordering, exact distributed coverage and execution controls match make_loaders.
     Prefetch defaults to one batch per worker and workers persist across epochs
     unless disabled. Prefetching can read ahead of the batches already consumed;
-    memory includes each worker's complete source trajectory and queued batches.
+    memory includes each worker's most recent complete source trajectory, sources
+    needed for the current batch and queued model batches.
 
     Spawn/forkserver require picklable readers and are checked before workers
     start. Current WellCollection.read and mappings of Datum Records contain
     immutable mappings that do not pickle; workers=0 works, as do supported fork
     workers when appropriate for the application. No start method is forced.
-    This loader batches full rollouts, not randomly indexed pretraining windows.
+    rollout_steps and window_stride affect training only, as in make_loaders.
+    Validation and test each retain one fixed full forecast per trajectory.
     """
     options = _loader_options(
-        batch_size, workers, seed, world_size, rank,
-        pin_memory, persistent_workers, prefetch_factor, multiprocessing_context,
+        batch_size,
+        workers,
+        seed,
+        world_size,
+        rank,
+        pin_memory,
+        persistent_workers,
+        prefetch_factor,
+        multiprocessing_context,
     )
     roles = {"train": train, "val": val, "test": test}
-    _check_trajectory_roles(roles, layout, world_size)
+    _check_trajectory_roles(roles, layout, 1)
     datasets = {
         role: _OnDemandBatches(dataset, layout, role) for role, dataset in roles.items()
     }
+    datasets["train"] = _training_windows(
+        datasets["train"],
+        layout.shape[0],
+        train.task.history,
+        rollout_steps,
+        window_stride,
+        lazy=True,
+    )
     _check_worker_serialization(datasets, options)
     return _role_loaders(datasets, options, seed, world_size, rank)

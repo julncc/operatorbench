@@ -21,8 +21,8 @@ from datum.preparation import (
 from datum.records import Field, Record
 from datum.sources.well import index_well
 from datum.splits import RecordRef
-from operatorbench.data_config import ForecastConfig
-from operatorbench.trajectories import Channel, TrajectoryDataset, adapt_record
+from operatorbench.data.data_config import ForecastConfig
+from operatorbench.data.trajectories import Channel, TrajectoryDataset, adapt_record
 
 try:
     import h5py
@@ -103,9 +103,12 @@ class AdapterTests(unittest.TestCase):
         base = scalar_field()
         values = np.stack((base.values + 1000, base.values + 2000), axis=0)
         velocity = Field(
-            values, ("component", "time", "x", "y"),
-            evolution_axis="time", channel_axis="component",
-            channel_names=("z", "x"), channel_units=("m/s", None),
+            values,
+            ("component", "time", "x", "y"),
+            evolution_axis="time",
+            channel_axis="component",
+            channel_names=("z", "x"),
+            channel_units=("m/s", None),
             coordinates=base.coordinates,
         )
         density = scalar_field(unit="kg/m3")
@@ -113,11 +116,14 @@ class AdapterTests(unittest.TestCase):
             record_with({"density": density, "velocity": velocity}),
             forecast("velocity", "density"),
         )
-        self.assertEqual(result.channels, (
-            Channel("velocity", "z", "m/s"),
-            Channel("velocity", "x", None),
-            Channel("density", None, "kg/m3"),
-        ))
+        self.assertEqual(
+            result.channels,
+            (
+                Channel("velocity", "z", "m/s"),
+                Channel("velocity", "x", None),
+                Channel("density", None, "kg/m3"),
+            ),
+        )
         for t in range(3):
             for x in range(2):
                 for y in range(3):
@@ -139,13 +145,20 @@ class AdapterTests(unittest.TestCase):
         field = Field(
             np.stack((base.values, -base.values), axis=-1),
             ("time", "x", "y", "vector"),
-            evolution_axis="time", channel_axis="vector",
-            channel_names=("x", "y"), unit="m/s", coordinates=base.coordinates,
+            evolution_axis="time",
+            channel_axis="vector",
+            channel_names=("x", "y"),
+            unit="m/s",
+            coordinates=base.coordinates,
         )
         result = adapt_record(record_with({"state": field}), forecast())
-        self.assertEqual(result.channels, (
-            Channel("state", "x", "m/s"), Channel("state", "y", "m/s"),
-        ))
+        self.assertEqual(
+            result.channels,
+            (
+                Channel("state", "x", "m/s"),
+                Channel("state", "y", "m/s"),
+            ),
+        )
 
     def test_unknown_scalar_and_coordinate_units_remain_unknown(self):
         """This test aims to verify that adapt_record does not invent physical units.
@@ -158,7 +171,9 @@ class AdapterTests(unittest.TestCase):
         """
         result = adapt_record(record_with(), forecast())
         self.assertEqual(result.channels, (Channel("state", None, None),))
-        self.assertEqual(dict(result.coordinate_units), {"time": None, "x": None, "y": None})
+        self.assertEqual(
+            dict(result.coordinate_units), {"time": None, "x": None, "y": None}
+        )
 
     def test_coordinates_preserve_physical_values_and_precision(self):
         """This test aims to verify that adapt_record preserves selected physical coordinates.
@@ -169,16 +184,20 @@ class AdapterTests(unittest.TestCase):
         Expect: The exact time prefix, spatial ordering, dtypes and units are retained.
         Why: Adapter selection must not invent cadence, shift time or reorder spatial points.
         """
-        record = record_with({"state": scalar_field(
-            coordinate_units={"time": "s", "x": "m", "y": "m"}
-        )})
+        record = record_with(
+            {"state": scalar_field(coordinate_units={"time": "s", "x": "m", "y": "m"})}
+        )
         result = adapt_record(record, forecast())
         np.testing.assert_array_equal(result.times, [0.5, 0.75, 1.5])
         np.testing.assert_array_equal(result.x, [-2, 3])
         np.testing.assert_array_equal(result.y, [8, 4, -1])
-        self.assertEqual((result.times.dtype, result.x.dtype, result.y.dtype),
-                         (np.dtype("float64"), np.dtype("int16"), np.dtype("float32")))
-        self.assertEqual(dict(result.coordinate_units), {"time": "s", "x": "m", "y": "m"})
+        self.assertEqual(
+            (result.times.dtype, result.x.dtype, result.y.dtype),
+            (np.dtype("float64"), np.dtype("int16"), np.dtype("float32")),
+        )
+        self.assertEqual(
+            dict(result.coordinate_units), {"time": "s", "x": "m", "y": "m"}
+        )
 
     def test_context_and_targets_use_the_selected_frame_prefix(self):
         """This test aims to verify that adapt_record separates selected context and targets.
@@ -219,7 +238,9 @@ class AdapterTests(unittest.TestCase):
             left.flat[0] = -99
             self.assertNotEqual(right.flat[0], -99)
         self.assertEqual(record.fields["state"].values[0, 0, 0], 0)
-        np.testing.assert_array_equal(record.fields["state"].coordinates["time"], [0.5, 0.75, 1.5, 2.5])
+        np.testing.assert_array_equal(
+            record.fields["state"].coordinates["time"], [0.5, 0.75, 1.5, 2.5]
+        )
 
     def test_identity_and_original_provenance_are_retained(self):
         """This test aims to verify that adapt_record retains scientific identity and provenance.
@@ -230,7 +251,9 @@ class AdapterTests(unittest.TestCase):
         Expect: The same reference, source ID and immutable provenance mapping remain available.
         Why: Data transformations must preserve the evidence used to audit official membership.
         """
-        record = record_with(provenance={"official_split": "valid", "nested": {"seed": 7}})
+        record = record_with(
+            provenance={"official_split": "valid", "nested": {"seed": 7}}
+        )
         result = adapt_record(record, forecast())
         self.assertEqual(result.ref, record.ref)
         self.assertEqual(result.source_id, "fixture-source")
@@ -250,7 +273,9 @@ class AdapterTests(unittest.TestCase):
         Why: Later boundary work needs the original declarations without retaining source arrays.
         """
         state = scalar_field(metadata={"boundary": {"x": "periodic"}})
-        record = record_with({"state": state, "unused": scalar_field(metadata={"other": 1})})
+        record = record_with(
+            {"state": state, "unused": scalar_field(metadata={"other": 1})}
+        )
         result = adapt_record(record, forecast())
         self.assertEqual(tuple(result.field_metadata), ("state",))
         self.assertIs(result.field_metadata["state"], state.metadata)
@@ -306,7 +331,11 @@ class AdapterTests(unittest.TestCase):
         Expect: ValueError rejects the field.
         Why: Repeating a static coefficient as a dynamical variable would invent observations.
         """
-        field = Field(np.ones((2, 3)), ("x", "y"), coordinates={"x": np.arange(2), "y": np.arange(3)})
+        field = Field(
+            np.ones((2, 3)),
+            ("x", "y"),
+            coordinates={"x": np.arange(2), "y": np.arange(3)},
+        )
         with self.assertRaises(ValueError):
             adapt_record(record_with({"state": field}), forecast())
 
@@ -320,8 +349,14 @@ class AdapterTests(unittest.TestCase):
         Why: An arbitrary ordered coordinate must not silently become physical time.
         """
         field = Field(
-            np.zeros((3, 2, 3)), ("phase", "x", "y"), evolution_axis="phase",
-            coordinates={"phase": np.array([0.0, 1.0, 2.0]), "x": np.arange(2), "y": np.arange(3)},
+            np.zeros((3, 2, 3)),
+            ("phase", "x", "y"),
+            evolution_axis="phase",
+            coordinates={
+                "phase": np.array([0.0, 1.0, 2.0]),
+                "x": np.arange(2),
+                "y": np.arange(3),
+            },
         )
         with self.assertRaises(ValueError):
             adapt_record(record_with({"state": field}), forecast())
@@ -337,7 +372,9 @@ class AdapterTests(unittest.TestCase):
         """
         for axis in ("x", "y"):
             field = Field(
-                np.zeros((3, 2)), ("time", axis), evolution_axis="time",
+                np.zeros((3, 2)),
+                ("time", axis),
+                evolution_axis="time",
                 coordinates={"time": np.array([0.0, 1.0, 2.0]), axis: np.arange(2)},
             )
             with self.subTest(axis=axis), self.assertRaises(ValueError):
@@ -355,7 +392,9 @@ class AdapterTests(unittest.TestCase):
         base = scalar_field()
         field = Field(
             np.stack((base.values, base.values), axis=-1),
-            ("time", "x", "y", "member"), evolution_axis="time", coordinates=base.coordinates,
+            ("time", "x", "y", "member"),
+            evolution_axis="time",
+            coordinates=base.coordinates,
         )
         with self.assertRaises(ValueError):
             adapt_record(record_with({"state": field}), forecast())
@@ -371,8 +410,12 @@ class AdapterTests(unittest.TestCase):
         """
         base = scalar_field()
         field = Field(
-            base.values, base.axes, evolution_axis="time", channel_axis="x",
-            channel_names=("a", "b"), coordinates=base.coordinates,
+            base.values,
+            base.axes,
+            evolution_axis="time",
+            channel_axis="x",
+            channel_names=("a", "b"),
+            coordinates=base.coordinates,
         )
         with self.assertRaises(ValueError):
             adapt_record(record_with({"state": field}), forecast())
@@ -390,7 +433,9 @@ class AdapterTests(unittest.TestCase):
         for missing in ("time", "x", "y"):
             coordinates = dict(base.coordinates)
             del coordinates[missing]
-            field = Field(base.values, base.axes, evolution_axis="time", coordinates=coordinates)
+            field = Field(
+                base.values, base.axes, evolution_axis="time", coordinates=coordinates
+            )
             with self.subTest(missing=missing), self.assertRaises(ValueError):
                 adapt_record(record_with({"state": field}), forecast())
 
@@ -415,10 +460,12 @@ class AdapterTests(unittest.TestCase):
         Expect: ValueError rejects their incompatible time prefixes.
         Why: Channel stacking must not combine observations from different physical times.
         """
-        record = record_with({
-            "state": scalar_field(),
-            "other": scalar_field(times=np.array([0.5, 1.0, 1.5, 2.5])),
-        })
+        record = record_with(
+            {
+                "state": scalar_field(),
+                "other": scalar_field(times=np.array([0.5, 1.0, 1.5, 2.5])),
+            }
+        )
         with self.assertRaises(ValueError):
             adapt_record(record, forecast("state", "other"))
 
@@ -431,10 +478,12 @@ class AdapterTests(unittest.TestCase):
         Expect: Both fields pack successfully with the exact common physical times.
         Why: Observations outside the declared task must not impose unnecessary alignment rules.
         """
-        record = record_with({
-            "state": scalar_field(),
-            "other": scalar_field(times=np.array([0.5, 0.75, 1.5, 9.0, 11.0])),
-        })
+        record = record_with(
+            {
+                "state": scalar_field(),
+                "other": scalar_field(times=np.array([0.5, 0.75, 1.5, 9.0, 11.0])),
+            }
+        )
         result = adapt_record(record, forecast("state", "other"))
         self.assertEqual(result.values.shape, (3, 2, 3, 2))
         np.testing.assert_array_equal(result.times, [0.5, 0.75, 1.5])
@@ -449,7 +498,9 @@ class AdapterTests(unittest.TestCase):
         Why: Matching array sizes do not prove that values describe the same physical points.
         """
         for changes in ({"x": np.array([-2, 4])}, {"y": np.array([8, 4, 0])}):
-            record = record_with({"state": scalar_field(), "other": scalar_field(**changes)})
+            record = record_with(
+                {"state": scalar_field(), "other": scalar_field(**changes)}
+            )
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 adapt_record(record, forecast("state", "other"))
 
@@ -464,11 +515,16 @@ class AdapterTests(unittest.TestCase):
         """
         for axis in ("time", "x", "y"):
             for other_unit in ("different", None):
-                record = record_with({
-                    "state": scalar_field(coordinate_units={axis: "known"}),
-                    "other": scalar_field(coordinate_units={axis: other_unit}),
-                })
-                with self.subTest(axis=axis, unit=other_unit), self.assertRaises(ValueError):
+                record = record_with(
+                    {
+                        "state": scalar_field(coordinate_units={axis: "known"}),
+                        "other": scalar_field(coordinate_units={axis: other_unit}),
+                    }
+                )
+                with (
+                    self.subTest(axis=axis, unit=other_unit),
+                    self.assertRaises(ValueError),
+                ):
                     adapt_record(record, forecast("state", "other"))
 
     def test_float32_overflow_is_rejected(self):
@@ -493,11 +549,13 @@ class AdapterTests(unittest.TestCase):
         Expect: A one-channel trajectory containing state's original values is returned.
         Why: Source records may legitimately retain fields irrelevant to the forecast task.
         """
-        record = record_with({
-            "state": scalar_field(),
-            "mask": Field(np.ones((2, 3)), ("x", "y")),
-            "extreme": scalar_field(offset=1e100),
-        })
+        record = record_with(
+            {
+                "state": scalar_field(),
+                "mask": Field(np.ones((2, 3)), ("x", "y")),
+                "extreme": scalar_field(offset=1e100),
+            }
+        )
         result = adapt_record(record, forecast())
         self.assertEqual(result.values.shape, (3, 2, 3, 1))
         np.testing.assert_array_equal(result.values[:, 0, 0, 0], [0, 100, 200])
@@ -515,7 +573,10 @@ class AdapterTests(unittest.TestCase):
         values = original.values.copy()
         values[3] = 1e100
         field = Field(
-            values, original.axes, evolution_axis="time", coordinates=original.coordinates,
+            values,
+            original.axes,
+            evolution_axis="time",
+            coordinates=original.coordinates,
         )
         result = adapt_record(record_with({"state": field}), forecast())
         np.testing.assert_array_equal(result.values[..., 0], original.values[:3])
@@ -533,7 +594,9 @@ class DatasetTests(unittest.TestCase):
         Why: Dataset setup must not materialize trajectories before they are requested.
         """
         reader = Mock(side_effect=AssertionError("construction must not read"))
-        dataset = TrajectoryDataset([RecordRef("a", "a"), RecordRef("b", "b")], reader, forecast())
+        dataset = TrajectoryDataset(
+            [RecordRef("a", "a"), RecordRef("b", "b")], reader, forecast()
+        )
         self.assertEqual(len(dataset), 2)
         reader.assert_not_called()
 
@@ -565,7 +628,10 @@ class DatasetTests(unittest.TestCase):
         """
         ref = RecordRef("a", "a")
         for references in ({ref}, iter([ref]), "a", {"a": ref}):
-            with self.subTest(kind=type(references).__name__), self.assertRaises(TypeError):
+            with (
+                self.subTest(kind=type(references).__name__),
+                self.assertRaises(TypeError),
+            ):
                 TrajectoryDataset(references, Mock(), forecast())
 
     def test_empty_reference_collection_is_rejected(self):
@@ -591,7 +657,10 @@ class DatasetTests(unittest.TestCase):
         """
         reader = Mock()
         for invalid in ("b", record_with()):
-            with self.subTest(kind=type(invalid).__name__), self.assertRaises(TypeError):
+            with (
+                self.subTest(kind=type(invalid).__name__),
+                self.assertRaises(TypeError),
+            ):
                 TrajectoryDataset([RecordRef("a", "a"), invalid], reader, forecast())
         reader.assert_not_called()
 
@@ -607,7 +676,9 @@ class DatasetTests(unittest.TestCase):
         for second_group in ("group", "other"):
             with self.subTest(group=second_group), self.assertRaises(ValueError):
                 TrajectoryDataset(
-                    [RecordRef("a", "group"), RecordRef("a", second_group)], Mock(), forecast()
+                    [RecordRef("a", "group"), RecordRef("a", second_group)],
+                    Mock(),
+                    forecast(),
                 )
 
     def test_distinct_records_may_share_a_group(self):
@@ -677,7 +748,9 @@ class DatasetTests(unittest.TestCase):
         Why: Invalid positions must not trigger expensive reads or wrap into valid membership.
         """
         reader = Mock()
-        dataset = TrajectoryDataset([RecordRef("a", "a"), RecordRef("b", "b")], reader, forecast())
+        dataset = TrajectoryDataset(
+            [RecordRef("a", "a"), RecordRef("b", "b")], reader, forecast()
+        )
         for index in (2, -3, 1000):
             with self.subTest(index=index), self.assertRaises(IndexError):
                 dataset[index]
@@ -743,8 +816,12 @@ class DatasetTests(unittest.TestCase):
         Why: Reading a different scientific identity invalidates the assigned split membership.
         """
         for identity in (("other", "group-a"), ("record-a", "other")):
-            reader = Mock(return_value=record_with(record_id=identity[0], group_id=identity[1]))
-            dataset = TrajectoryDataset([RecordRef("record-a", "group-a")], reader, forecast())
+            reader = Mock(
+                return_value=record_with(record_id=identity[0], group_id=identity[1])
+            )
+            dataset = TrajectoryDataset(
+                [RecordRef("record-a", "group-a")], reader, forecast()
+            )
             with self.subTest(identity=identity), self.assertRaises(ValueError):
                 dataset[0]
             reader.assert_called_once_with("record-a")
@@ -761,7 +838,9 @@ class DatasetTests(unittest.TestCase):
         first = record_with()
         failure = IndexError("source trajectory is missing")
         reader = Mock(side_effect=[first, failure])
-        dataset = TrajectoryDataset([first.ref, RecordRef("other", "other")], reader, forecast())
+        dataset = TrajectoryDataset(
+            [first.ref, RecordRef("other", "other")], reader, forecast()
+        )
         iterator = iter(dataset)
         self.assertEqual(next(iterator).ref, first.ref)
         with self.assertRaises(IndexError) as caught:
@@ -778,9 +857,17 @@ class DatasetTests(unittest.TestCase):
         Why: Reader-level variation is valid; any batching compatibility rule belongs to a later layer.
         """
         first = record_with()
-        second = record_with({"state": scalar_field(
-            times=np.array([4.0, 5.0, 9.0]), x=np.array([1, 2, 3]), y=np.array([7, 8]),
-        )}, record_id="other", group_id="other")
+        second = record_with(
+            {
+                "state": scalar_field(
+                    times=np.array([4.0, 5.0, 9.0]),
+                    x=np.array([1, 2, 3]),
+                    y=np.array([7, 8]),
+                )
+            },
+            record_id="other",
+            group_id="other",
+        )
         reader = Mock(side_effect=[first, second])
         dataset = TrajectoryDataset([first.ref, second.ref], reader, forecast())
         left, right = list(dataset)
@@ -794,10 +881,16 @@ class GeneratedIntegrationTests(unittest.TestCase):
     def check_prepared_roles(self, split):
         """Use real generated preparation and replay, then adapt its authoritative roles."""
         source = GeneratedSourceConfig(
-            source_id="tiny-diffusion", provider="datum", problem="controlled_diffusion", n_records=6,
-            generation_seed=31, parameters={"N": 8, "T": 4, "dt": 0.1, "ic_max_mode": 2},
+            source_id="tiny-diffusion",
+            provider="datum",
+            problem="controlled_diffusion",
+            n_records=6,
+            generation_seed=31,
+            parameters={"N": 8, "T": 4, "dt": 0.1, "ic_max_mode": 2},
         )
-        with tempfile.TemporaryDirectory(prefix="operatorbench-trajectories-generated-") as root:
+        with tempfile.TemporaryDirectory(
+            prefix="operatorbench-trajectories-generated-"
+        ) as root:
             path = Path(root) / "prepared"
             prepare_generated(source, path, split=split, workers=1)
             records, plan = load_prepared(path)
@@ -815,8 +908,12 @@ class GeneratedIntegrationTests(unittest.TestCase):
                     field = original.fields["state"]
                     self.assertEqual(result.values.shape, (3, 8, 8, 1))
                     for t in range(3):
-                        np.testing.assert_array_equal(result.values[t, :, :, 0], field.values[t, 0])
-                    np.testing.assert_allclose(result.times, [0, 0.1, 0.2], rtol=0, atol=1e-15)
+                        np.testing.assert_array_equal(
+                            result.values[t, :, :, 0], field.values[t, 0]
+                        )
+                    np.testing.assert_allclose(
+                        result.times, [0, 0.1, 0.2], rtol=0, atol=1e-15
+                    )
                     self.assertEqual(result.source_id, source.source_id)
                     self.assertIs(result.provenance, original.provenance)
                 self.assertEqual(reader.call_count, len(references))
@@ -841,9 +938,15 @@ class GeneratedIntegrationTests(unittest.TestCase):
         Expect: Each dataset retains its saved membership and the generated time/channel values.
         Why: Supporting The Well must not remove the existing repeated-holdout experiment path.
         """
-        self.check_prepared_roles(RepeatedHoldoutConfig(
-            n_repeats=2, n_val_groups=1, n_test_groups=2, test_policy="fixed", seed=43,
-        ))
+        self.check_prepared_roles(
+            RepeatedHoldoutConfig(
+                n_repeats=2,
+                n_val_groups=1,
+                n_test_groups=2,
+                test_policy="fixed",
+                seed=43,
+            )
+        )
 
 
 def write_well_fixture(path, *, dataset_name, offset):
@@ -854,7 +957,9 @@ def write_well_fixture(path, *, dataset_name, offset):
         for time in range(4):
             for y in range(3):
                 for x in range(2):
-                    density[sample, time, y, x] = offset + 1000 * sample + 100 * time + 10 * x + y
+                    density[sample, time, y, x] = (
+                        offset + 1000 * sample + 100 * time + 10 * x + y
+                    )
     with h5py.File(path, "w") as file:
         file.attrs["dataset_name"] = dataset_name
         file.attrs["n_spatial_dims"] = 2
@@ -863,7 +968,11 @@ def write_well_fixture(path, *, dataset_name, offset):
         dimensions = file.create_group("dimensions")
         dimensions.attrs["spatial_dims"] = ["y", "x"]
         for name, values, varying in (
-            ("time", np.array([[0, 0.5, 2, 5], [10, 11, 14, 19]], dtype=np.float64), True),
+            (
+                "time",
+                np.array([[0, 0.5, 2, 5], [10, 11, 14, 19]], dtype=np.float64),
+                True,
+            ),
             ("x", np.array([-3, 2]), False),
             ("y", np.array([7, 4, -2], dtype=np.float32), False),
         ):
@@ -871,12 +980,17 @@ def write_well_fixture(path, *, dataset_name, offset):
             coordinate.attrs["sample_varying"] = varying
         for group_name, fields in (
             ("t0_fields", {"density": density}),
-            ("t1_fields", {"velocity": np.stack((density + 20, density + 40), axis=-1)}),
+            (
+                "t1_fields",
+                {"velocity": np.stack((density + 20, density + 40), axis=-1)},
+            ),
             ("t2_fields", {}),
             ("scalars", {}),
         ):
             group = file.create_group(group_name)
-            group.attrs["field_names"] = np.array(list(fields), dtype=h5py.string_dtype())
+            group.attrs["field_names"] = np.array(
+                list(fields), dtype=h5py.string_dtype()
+            )
             for name, values in fields.items():
                 field = group.create_dataset(name, data=values)
                 field.attrs["sample_varying"] = True
@@ -885,15 +999,26 @@ def write_well_fixture(path, *, dataset_name, offset):
         file.create_group("boundary_conditions")
 
 
-@unittest.skipIf(h5py is None, "Optional h5py is needed for local HDF5 integration fixtures")
+@unittest.skipIf(
+    h5py is None, "Optional h5py is needed for local HDF5 integration fixtures"
+)
 class WellIntegrationTests(unittest.TestCase):
     def collection(self, root, dataset_name="turbulent_radiative_layer_2D"):
         for split, offset in (("train", 0), ("valid", 10000), ("test", 20000)):
-            write_well_fixture(root / "data" / split / "tiny.h5", dataset_name=dataset_name, offset=offset)
-        return index_well(WellSourceConfig(
-            source_id="local-well", dataset_id="fixture-release", dataset_name=dataset_name,
-            data_path=root, revision="fixture-revision",
-        ))
+            write_well_fixture(
+                root / "data" / split / "tiny.h5",
+                dataset_name=dataset_name,
+                offset=offset,
+            )
+        return index_well(
+            WellSourceConfig(
+                source_id="local-well",
+                dataset_id="fixture-release",
+                dataset_name=dataset_name,
+                data_path=root,
+                revision="fixture-revision",
+            )
+        )
 
     def test_official_roles_keep_native_membership_and_numeric_values(self):
         """This test aims to verify that TrajectoryDataset consumes official Well role references.
@@ -904,21 +1029,33 @@ class WellIntegrationTests(unittest.TestCase):
         Expect: Exact independent channel values, role identities and native valid provenance survive.
         Why: The integration must map scientific axes while preserving The Well's prescribed assignment.
         """
-        with tempfile.TemporaryDirectory(prefix="operatorbench-trajectories-well-") as directory:
+        with tempfile.TemporaryDirectory(
+            prefix="operatorbench-trajectories-well-"
+        ) as directory:
             collection = self.collection(Path(directory))
-            for role, native, offset in (("train", "train", 0), ("val", "valid", 10000), ("test", "test", 20000)):
+            for role, native, offset in (
+                ("train", "train", 0),
+                ("val", "valid", 10000),
+                ("test", "test", 20000),
+            ):
                 references = getattr(collection.membership, role)
-                dataset = TrajectoryDataset(references, collection.read, forecast("velocity", "density"))
+                dataset = TrajectoryDataset(
+                    references, collection.read, forecast("velocity", "density")
+                )
                 result = dataset[1]
                 self.assertEqual(result.ref, references[1])
                 self.assertEqual(result.provenance["official_split"], native)
                 self.assertEqual(result.provenance["file"], f"data/{native}/tiny.h5")
                 self.assertEqual(result.provenance["trajectory_index"], 1)
                 self.assertEqual(result.source_id, "local-well")
-                self.assertEqual(result.channels, (
-                    Channel("velocity", "y", None), Channel("velocity", "x", None),
-                    Channel("density", None, None),
-                ))
+                self.assertEqual(
+                    result.channels,
+                    (
+                        Channel("velocity", "y", None),
+                        Channel("velocity", "x", None),
+                        Channel("density", None, None),
+                    ),
+                )
                 np.testing.assert_array_equal(result.times, [10, 11, 14])
                 expected = np.empty((3, 2, 3, 3), dtype=np.float32)
                 for t in range(3):
@@ -937,7 +1074,9 @@ class WellIntegrationTests(unittest.TestCase):
         Expect: Construction reads nothing, both reads succeed, and no HDF5 handle remains open.
         Why: The dataset must neither preload other samples nor cache data or retain file handles.
         """
-        with tempfile.TemporaryDirectory(prefix="operatorbench-trajectories-well-") as directory:
+        with tempfile.TemporaryDirectory(
+            prefix="operatorbench-trajectories-well-"
+        ) as directory:
             root = Path(directory)
             collection = self.collection(root)
             path = root / "data" / "train" / "tiny.h5"
@@ -945,7 +1084,9 @@ class WellIntegrationTests(unittest.TestCase):
                 file["t0_fields/density"][0, 0, 0, 0] = np.nan
             reader = Mock(wraps=collection.read)
             baseline = h5py.h5f.get_obj_count()
-            dataset = TrajectoryDataset(collection.membership.train, reader, forecast("density"))
+            dataset = TrajectoryDataset(
+                collection.membership.train, reader, forecast("density")
+            )
             reader.assert_not_called()
             first = dataset[1]
             self.assertEqual(h5py.h5f.get_obj_count(), baseline)
@@ -966,9 +1107,15 @@ class WellIntegrationTests(unittest.TestCase):
         Expect: The dataset name, native test provenance and physical sample times are retained.
         Why: The adapter must depend on scientific records rather than hard-coded turbulent-source names.
         """
-        with tempfile.TemporaryDirectory(prefix="operatorbench-trajectories-helmholtz-") as directory:
-            collection = self.collection(Path(directory), dataset_name="helmholtz_staircase")
-            dataset = TrajectoryDataset(collection.membership.test, collection.read, forecast("density"))
+        with tempfile.TemporaryDirectory(
+            prefix="operatorbench-trajectories-helmholtz-"
+        ) as directory:
+            collection = self.collection(
+                Path(directory), dataset_name="helmholtz_staircase"
+            )
+            dataset = TrajectoryDataset(
+                collection.membership.test, collection.read, forecast("density")
+            )
             result = dataset[1]
             self.assertEqual(result.provenance["dataset_name"], "helmholtz_staircase")
             self.assertEqual(result.provenance["official_split"], "test")
@@ -993,9 +1140,11 @@ class ImportTests(unittest.TestCase):
                     if fullname.split('.')[0] in {'torch', 'neuralop', 'lightning', 'h5py', 'the_well'}:
                         raise RuntimeError('unexpected optional dependency: ' + fullname)
             sys.meta_path.insert(0, Block())
-            import operatorbench.trajectories
+            import operatorbench.data.trajectories
         """)
-        result = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True)
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", code], capture_output=True, text=True
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 

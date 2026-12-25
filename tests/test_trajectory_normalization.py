@@ -14,16 +14,15 @@ from datum.config import WellSourceConfig
 from datum.records import Field, Record
 from datum.sources.well import index_well
 from datum.splits import FoldMembership, RecordRef
-from operatorbench.batches import TrajectoryLayout
-from operatorbench.data_config import ForecastConfig
-from operatorbench.normalization import (
+from operatorbench.data.batches import TrajectoryLayout
+from operatorbench.data.data_config import ForecastConfig
+from operatorbench.data.normalization import (
     denormalize,
     fit_max_abs,
     fit_trajectory_max_abs,
     normalize,
 )
-from operatorbench.trajectories import Channel, TrajectoryDataset, adapt_record
-
+from operatorbench.data.trajectories import Channel, TrajectoryDataset, adapt_record
 
 TRAIN = (RecordRef("train-a", "group-a"), RecordRef("train-b", "group-b"))
 VAL = (RecordRef("validation", "group-val"),)
@@ -37,30 +36,60 @@ LAYOUT = TrajectoryLayout(
 )
 
 
-def record(reference, frames, *, components=("u", "v"), unit="Pa",
-           coordinate_units=None, times=None, nx=1, x_offset=0, extra_field=False):
+def record(
+    reference,
+    frames,
+    *,
+    components=("u", "v"),
+    unit="Pa",
+    coordinate_units=None,
+    times=None,
+    nx=1,
+    x_offset=0,
+    extra_field=False,
+):
     """Make two-channel fields whose values are constant over each spatial frame."""
     frames = np.asarray(frames, dtype=np.float64)
     values = np.broadcast_to(frames[:, None, None, :], (len(frames), nx, 2, 2))
     coordinates = {
-        "time": np.arange(len(frames), dtype=np.float64) if times is None else np.asarray(times, dtype=np.float64),
+        "time": (
+            np.arange(len(frames), dtype=np.float64)
+            if times is None
+            else np.asarray(times, dtype=np.float64)
+        ),
         "x": np.arange(nx, dtype=np.float64) + x_offset,
         "y": np.asarray([0.0, 2.0]),
     }
-    units = {"time": "s", "x": "m", "y": "m"} if coordinate_units is None else coordinate_units
-    fields = {"state": Field(
-        values, ("time", "x", "y", "component"), evolution_axis="time",
-        channel_axis="component", channel_names=components, unit=unit,
-        coordinates=coordinates, coordinate_units=units,
-    )}
+    units = (
+        {"time": "s", "x": "m", "y": "m"}
+        if coordinate_units is None
+        else coordinate_units
+    )
+    fields = {
+        "state": Field(
+            values,
+            ("time", "x", "y", "component"),
+            evolution_axis="time",
+            channel_axis="component",
+            channel_names=components,
+            unit=unit,
+            coordinates=coordinates,
+            coordinate_units=units,
+        )
+    }
     if extra_field:
         fields["unselected"] = Field(
-            np.full((len(frames), nx, 2), 1e6), ("time", "x", "y"),
-            evolution_axis="time", coordinates=coordinates, coordinate_units=units,
+            np.full((len(frames), nx, 2), 1e6),
+            ("time", "x", "y"),
+            evolution_axis="time",
+            coordinates=coordinates,
+            coordinate_units=units,
         )
     return Record(
-        record_id=reference.record_id, group_id=reference.group_id,
-        source_id="normalization-fixture", fields=fields,
+        record_id=reference.record_id,
+        group_id=reference.group_id,
+        source_id="normalization-fixture",
+        fields=fields,
     )
 
 
@@ -111,14 +140,22 @@ def write_native(path, values):
         handle.attrs["grid_type"] = "cartesian"
         dimensions = handle.create_group("dimensions")
         dimensions.attrs["spatial_dims"] = ["x", "y"]
-        for name, coordinates in (("time", [0.0, 0.25, 1.0]), ("x", [0.0]), ("y", [-1.0, 1.0])):
+        for name, coordinates in (
+            ("time", [0.0, 0.25, 1.0]),
+            ("x", [0.0]),
+            ("y", [-1.0, 1.0]),
+        ):
             dimension = dimensions.create_dataset(name, data=coordinates)
             dimension.attrs["sample_varying"] = False
         for name in ("t0_fields", "t1_fields", "t2_fields", "scalars"):
             group = handle.create_group(name)
-            group.attrs["field_names"] = np.array(["state"] if name == "t0_fields" else [], dtype=h5py.string_dtype())
+            group.attrs["field_names"] = np.array(
+                ["state"] if name == "t0_fields" else [], dtype=h5py.string_dtype()
+            )
             if name == "t0_fields":
-                expanded = np.broadcast_to(values[:, :, None, None], (*values.shape, 1, 2))
+                expanded = np.broadcast_to(
+                    values[:, :, None, None], (*values.shape, 1, 2)
+                )
                 field = group.create_dataset("state", data=expanded)
                 field.attrs["sample_varying"] = True
                 field.attrs["time_varying"] = True
@@ -152,7 +189,9 @@ class TrajectoryNormalizationTests(unittest.TestCase):
         Why: Repeated disk reads waste preparation time and held-out reads risk information leakage.
         """
         training, reader = fixture()
-        reader.errors = {ref.record_id: AssertionError("held-out read") for ref in VAL + TEST}
+        reader.errors = {
+            ref.record_id: AssertionError("held-out read") for ref in VAL + TEST
+        }
         fit(training)
         self.assertEqual(reader.calls, ["train-a", "train-b"])
 
@@ -177,7 +216,7 @@ class TrajectoryNormalizationTests(unittest.TestCase):
             self.assertTrue(all(reference() is None for reference in arrays))
 
         reader.before_read = check_released
-        with patch("operatorbench.trajectories.adapt_record", side_effect=capture):
+        with patch("operatorbench.data.trajectories.adapt_record", side_effect=capture):
             fit(training)
         self.assertEqual(len(arrays), 2)
         check_released()
@@ -191,7 +230,9 @@ class TrajectoryNormalizationTests(unittest.TestCase):
         Expect: The scales are two and five without an early zero-channel failure.
         Why: A channel needs nonzero support somewhere in training, not in every trajectory.
         """
-        training, _ = fixture((record(TRAIN[0], [[2, 0]] * 3), record(TRAIN[1], [[0, -5]] * 3)))
+        training, _ = fixture(
+            (record(TRAIN[0], [[2, 0]] * 3), record(TRAIN[1], [[0, -5]] * 3))
+        )
         torch.testing.assert_close(fit(training), torch.tensor([2.0, 5.0]))
 
     def test_globally_zero_channel_is_rejected_after_full_pass(self):
@@ -203,7 +244,9 @@ class TrajectoryNormalizationTests(unittest.TestCase):
         Expect: Both records are read before a nonzero-scale ValueError is raised.
         Why: Zero-channel validation must use the complete role rather than a partial prefix.
         """
-        training, reader = fixture((record(TRAIN[0], [[2, 0]] * 3), record(TRAIN[1], [[3, 0]] * 3)))
+        training, reader = fixture(
+            (record(TRAIN[0], [[2, 0]] * 3), record(TRAIN[1], [[3, 0]] * 3))
+        )
         with self.assertRaisesRegex(ValueError, "nonzero"):
             fit(training)
         self.assertEqual(reader.calls, ["train-a", "train-b"])
@@ -218,7 +261,9 @@ class TrajectoryNormalizationTests(unittest.TestCase):
         Why: Values outside the experiment's field and frame selection must not change its normalization.
         """
         frames = [[-2, 4], [3, -8], [1, 6], [1000, -2000]]
-        training, _ = fixture(tuple(record(ref, frames, extra_field=True) for ref in TRAIN))
+        training, _ = fixture(
+            tuple(record(ref, frames, extra_field=True) for ref in TRAIN)
+        )
         torch.testing.assert_close(fit(training), torch.tensor([3.0, 8.0]))
 
     def test_streaming_scale_equals_eager_scale(self):
@@ -231,7 +276,14 @@ class TrajectoryNormalizationTests(unittest.TestCase):
         Why: Generated-data and external-data experiments must use comparable maximum-absolute scaling.
         """
         training, reader = fixture()
-        eager = torch.from_numpy(np.stack([adapt_record(reader.records[ref.record_id], TASK).values for ref in TRAIN]))
+        eager = torch.from_numpy(
+            np.stack(
+                [
+                    adapt_record(reader.records[ref.record_id], TASK).values
+                    for ref in TRAIN
+                ]
+            )
+        )
         torch.testing.assert_close(fit(training), fit_max_abs(eager), rtol=0, atol=0)
 
     def test_heldout_values_use_the_fixed_training_scale(self):
@@ -247,7 +299,9 @@ class TrajectoryNormalizationTests(unittest.TestCase):
         scale = fit(training)
         for reference, expected in ((VAL[0], [10.0, -10.0]), (TEST[0], [-20.0, 20.0])):
             with self.subTest(role=reference.record_id):
-                values = torch.from_numpy(adapt_record(reader.records[reference.record_id], TASK).values).unsqueeze(0)
+                values = torch.from_numpy(
+                    adapt_record(reader.records[reference.record_id], TASK).values
+                ).unsqueeze(0)
                 scaled = normalize(values, scale)
                 torch.testing.assert_close(scaled[0, 0, 0, 0], torch.tensor(expected))
                 torch.testing.assert_close(denormalize(scaled, scale), values)
@@ -264,7 +318,10 @@ class TrajectoryNormalizationTests(unittest.TestCase):
         """
         _, reader = fixture()
         for references in (VAL, TEST, TRAIN + VAL, TRAIN + TEST):
-            with self.subTest(references=references), self.assertRaisesRegex(ValueError, "membership.train"):
+            with (
+                self.subTest(references=references),
+                self.assertRaisesRegex(ValueError, "membership.train"),
+            ):
                 fit(TrajectoryDataset(references, reader, TASK))
         self.assertEqual(reader.calls, [])
 
@@ -360,7 +417,9 @@ class TrajectoryNormalizationTests(unittest.TestCase):
         Expect: ValueError names train-b and the layout mismatch.
         Why: A reference record alone cannot establish that all reduced observations share a batch schema.
         """
-        training, _ = fixture((record(TRAIN[0], [[1, 2]] * 3), record(TRAIN[1], [[1, 2]] * 3, nx=2)))
+        training, _ = fixture(
+            (record(TRAIN[0], [[1, 2]] * 3), record(TRAIN[1], [[1, 2]] * 3, nx=2))
+        )
         with self.assertRaisesRegex(ValueError, "train-b.*layout"):
             fit(training)
 
@@ -373,7 +432,12 @@ class TrajectoryNormalizationTests(unittest.TestCase):
         Expect: ValueError names train-b and the layout mismatch.
         Why: Positionally combining different physical components would silently corrupt their scales.
         """
-        training, _ = fixture((record(TRAIN[0], [[1, 2]] * 3), record(TRAIN[1], [[1, 2]] * 3, components=("v", "u"))))
+        training, _ = fixture(
+            (
+                record(TRAIN[0], [[1, 2]] * 3),
+                record(TRAIN[1], [[1, 2]] * 3, components=("v", "u")),
+            )
+        )
         with self.assertRaisesRegex(ValueError, "train-b.*layout"):
             fit(training)
 
@@ -386,7 +450,9 @@ class TrajectoryNormalizationTests(unittest.TestCase):
         Expect: ValueError names train-b and the layout mismatch.
         Why: Numerical extrema cannot be combined across declared physical units without an explicit conversion.
         """
-        training, _ = fixture((record(TRAIN[0], [[1, 2]] * 3), record(TRAIN[1], [[1, 2]] * 3, unit="kPa")))
+        training, _ = fixture(
+            (record(TRAIN[0], [[1, 2]] * 3), record(TRAIN[1], [[1, 2]] * 3, unit="kPa"))
+        )
         with self.assertRaisesRegex(ValueError, "train-b.*layout"):
             fit(training)
 
@@ -400,7 +466,12 @@ class TrajectoryNormalizationTests(unittest.TestCase):
         Why: Normalization should preserve the shared physical schema used by downstream batching.
         """
         changed = {"time": "ms", "x": "m", "y": "m"}
-        training, _ = fixture((record(TRAIN[0], [[1, 2]] * 3), record(TRAIN[1], [[1, 2]] * 3, coordinate_units=changed)))
+        training, _ = fixture(
+            (
+                record(TRAIN[0], [[1, 2]] * 3),
+                record(TRAIN[1], [[1, 2]] * 3, coordinate_units=changed),
+            )
+        )
         with self.assertRaisesRegex(ValueError, "train-b.*layout"):
             fit(training)
 
@@ -413,10 +484,12 @@ class TrajectoryNormalizationTests(unittest.TestCase):
         Expect: Channel scales are computed normally as three and five.
         Why: Batch layout agreement does not imply equal physical coordinates between trajectories.
         """
-        training, _ = fixture((
-            record(TRAIN[0], [[1, 2]] * 3),
-            record(TRAIN[1], [[3, -5]] * 3, times=[10, 20, 40], x_offset=7),
-        ))
+        training, _ = fixture(
+            (
+                record(TRAIN[0], [[1, 2]] * 3),
+                record(TRAIN[1], [[3, -5]] * 3, times=[10, 20, 40], x_offset=7),
+            )
+        )
         torch.testing.assert_close(fit(training), torch.tensor([3.0, 5.0]))
 
     def test_reader_failure_propagates_unchanged(self):
@@ -480,23 +553,35 @@ class TrajectoryNormalizationTests(unittest.TestCase):
             write_native(root / "data" / "train" / "tiny.h5", [[-2, 3, 6], [-9, 1, 4]])
             write_native(root / "data" / "valid" / "tiny.h5", [[90, 18, 27]])
             write_native(root / "data" / "test" / "tiny.h5", [[-180, 36, 45]])
-            collection = index_well(WellSourceConfig(
-                source_id="native-fixture", dataset_id="normalization-fixture",
-                dataset_name="helmholtz_staircase", data_path=root,
-            ))
+            collection = index_well(
+                WellSourceConfig(
+                    source_id="native-fixture",
+                    dataset_id="normalization-fixture",
+                    dataset_name="helmholtz_staircase",
+                    data_path=root,
+                )
+            )
             calls = []
 
             def read(record_id):
                 calls.append(record_id)
                 return collection.read(record_id)
 
-            native_layout = TrajectoryLayout((3, 1, 2, 1), (Channel("state", None, None),), (None, None, None))
+            native_layout = TrajectoryLayout(
+                (3, 1, 2, 1), (Channel("state", None, None),), (None, None, None)
+            )
             training = TrajectoryDataset(collection.membership.train, read, TASK)
-            scale = fit(training, membership=collection.membership, layout=native_layout)
+            scale = fit(
+                training, membership=collection.membership, layout=native_layout
+            )
             torch.testing.assert_close(scale, torch.tensor([9.0]))
-            self.assertEqual(calls, [ref.record_id for ref in collection.membership.train])
+            self.assertEqual(
+                calls, [ref.record_id for ref in collection.membership.train]
+            )
             for role, peak in (("val", 10.0), ("test", 20.0)):
-                heldout = TrajectoryDataset(getattr(collection.membership, role), collection.read, TASK)
+                heldout = TrajectoryDataset(
+                    getattr(collection.membership, role), collection.read, TASK
+                )
                 values = torch.from_numpy(heldout[0].values).unsqueeze(0)
                 self.assertEqual(float(normalize(values, scale).abs().max()), peak)
 
@@ -527,7 +612,12 @@ class TrajectoryNormalizationTests(unittest.TestCase):
             current.clear()
             return tensor
 
-        with patch("operatorbench.trajectories.adapt_record", side_effect=capture), patch("operatorbench.normalization.torch.from_numpy", side_effect=convert):
+        with (
+            patch("operatorbench.data.trajectories.adapt_record", side_effect=capture),
+            patch(
+                "operatorbench.data.normalization.torch.from_numpy", side_effect=convert
+            ),
+        ):
             fit(training)
         self.assertEqual(converted, [LAYOUT.shape, LAYOUT.shape])
 
@@ -548,7 +638,7 @@ class TrajectoryNormalizationTests(unittest.TestCase):
             arrays.append((trajectory.values, trajectory.values.copy()))
             return trajectory
 
-        with patch("operatorbench.trajectories.adapt_record", side_effect=capture):
+        with patch("operatorbench.data.trajectories.adapt_record", side_effect=capture):
             scale = fit(training)
         for values, original in arrays:
             np.testing.assert_array_equal(values, original)
@@ -569,7 +659,10 @@ class EagerReductionCompatibilityTests(unittest.TestCase):
         """
         for invalid in (float("inf"), float("-inf")):
             values = torch.tensor([1.0, invalid]).reshape(1, 1, 1, 1, 2)
-            with self.subTest(value=invalid), self.assertRaisesRegex(ValueError, "finite"):
+            with (
+                self.subTest(value=invalid),
+                self.assertRaisesRegex(ValueError, "finite"),
+            ):
                 fit_max_abs(values)
 
     def test_eager_fit_preserves_float64_precision(self):
@@ -581,10 +674,12 @@ class EagerReductionCompatibilityTests(unittest.TestCase):
         Expect: The float64 result preserves the sub-float32 increment exactly.
         Why: Sharing the streaming reduction must not narrow existing generated-data statistics.
         """
-        exact = 1.0 + 2.0 ** -40
+        exact = 1.0 + 2.0**-40
         values = torch.tensor([exact, -8.0], dtype=torch.float64).reshape(1, 1, 1, 1, 2)
         actual = fit_max_abs(values)
-        torch.testing.assert_close(actual, torch.tensor([exact, 8.0], dtype=torch.float64), rtol=0, atol=0)
+        torch.testing.assert_close(
+            actual, torch.tensor([exact, 8.0], dtype=torch.float64), rtol=0, atol=0
+        )
 
     def test_eager_fit_accepts_noncontiguous_channel_last_tensors(self):
         """This test aims to verify that fit_max_abs correctly reduces noncontiguous eager tensors.
@@ -595,7 +690,11 @@ class EagerReductionCompatibilityTests(unittest.TestCase):
         Expect: The result remains nine and eight without depending on contiguous spatial storage.
         Why: Existing eager callers can pass channel-last views whose flattening requires a copy.
         """
-        values = torch.tensor([[-9.0, 2.0], [3.0, 8.0], [4.0, -1.0], [2.0, 5.0]]).reshape(1, 1, 2, 2, 2).transpose(2, 3)
+        values = (
+            torch.tensor([[-9.0, 2.0], [3.0, 8.0], [4.0, -1.0], [2.0, 5.0]])
+            .reshape(1, 1, 2, 2, 2)
+            .transpose(2, 3)
+        )
         self.assertFalse(values.is_contiguous())
         torch.testing.assert_close(fit_max_abs(values), torch.tensor([9.0, 8.0]))
 
@@ -613,7 +712,9 @@ class EagerReductionCompatibilityTests(unittest.TestCase):
         torch.testing.assert_close(actual, torch.tensor([3.0, 8.0]))
         self.assertFalse(actual.requires_grad)
         self.assertIsNone(actual.grad_fn)
-        torch.testing.assert_close(values.detach().reshape(-1), torch.tensor([-3.0, 8.0]))
+        torch.testing.assert_close(
+            values.detach().reshape(-1), torch.tensor([-3.0, 8.0])
+        )
 
 
 if __name__ == "__main__":

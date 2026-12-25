@@ -1,5 +1,6 @@
 """Check Lightning data-module dispatch with real generated and Well sources."""
 
+from dataclasses import replace
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -8,10 +9,11 @@ from unittest.mock import patch
 
 import torch
 
-from operatorbench.case_data import load_source_case
-from operatorbench.data_config import parse_case_config
-from operatorbench.training import TrajectoryData
-from operatorbench.trajectories import TrajectoryDataset
+from operatorbench.data.case_data import load_source_case
+from operatorbench.data.data_config import parse_case_config
+from operatorbench.training.rollout_training import TrajectoryData
+from operatorbench.data.trajectories import TrajectoryDataset
+from operatorbench.experiments.run_data import _check_batches, _data_module
 
 from test_trajectories import h5py, write_well_fixture
 
@@ -22,28 +24,41 @@ def source_case(root, *, well=False):
         for split, offset in (("train", 0), ("valid", 10000), ("test", 20000)):
             write_well_fixture(
                 root / "raw" / "data" / split / "tiny.h5",
-                dataset_name="turbulent_radiative_layer_2D", offset=offset,
+                dataset_name="turbulent_radiative_layer_2D",
+                offset=offset,
             )
         source = {
-            "kind": "external", "provider": "the_well", "source_id": "well",
-            "dataset_id": "tiny-release", "dataset_name": "turbulent_radiative_layer_2D",
+            "kind": "external",
+            "provider": "the_well",
+            "source_id": "well",
+            "dataset_id": "tiny-release",
+            "dataset_name": "turbulent_radiative_layer_2D",
             "data_path": str(root / "raw"),
         }
         split = {"policy": "official"}
         fields = ["density"]
     else:
         source = {
-            "kind": "generated", "provider": "datum", "source_id": "diffusion",
-            "problem": "controlled_diffusion", "n_records": 6, "generation_seed": 31,
+            "kind": "generated",
+            "provider": "datum",
+            "source_id": "diffusion",
+            "problem": "controlled_diffusion",
+            "n_records": 6,
+            "generation_seed": 31,
             "parameters": {"N": 8, "T": 3, "dt": 0.01, "ic_max_mode": 2},
         }
         split = {"policy": "group_kfold", "n_splits": 3, "seed": 43}
         fields = ["state"]
-    spec = parse_case_config({
-        "name": "tiny", "artifact_path": str(root / "artifacts"),
-        "source": source, "split": split, "folds": [0],
-        "task": {"fields": fields, "history": 1, "frames": 3},
-    })
+    spec = parse_case_config(
+        {
+            "name": "tiny",
+            "artifact_path": str(root / "artifacts"),
+            "source": source,
+            "split": split,
+            "folds": [0],
+            "task": {"fields": fields, "history": 1, "frames": 3},
+        }
+    )
     return load_source_case(spec, 0)
 
 
@@ -107,8 +122,12 @@ class TrainingSourceTests(unittest.TestCase):
         context, targets = next(iter(module.val_dataloader()))
         self.assertEqual(tuple(context.shape), (2, 1, 2, 3, 1))
         self.assertEqual(tuple(targets.shape), (2, 2, 2, 3, 1))
-        torch.testing.assert_close(context[:, 0, 0, 0, 0], torch.tensor([10000., 11000.]))
-        torch.testing.assert_close(targets[:, 0, 0, 0, 0], torch.tensor([10100., 11100.]))
+        torch.testing.assert_close(
+            context[:, 0, 0, 0, 0], torch.tensor([10000.0, 11000.0])
+        )
+        torch.testing.assert_close(
+            targets[:, 0, 0, 0, 0], torch.tensor([10100.0, 11100.0])
+        )
 
     @unittest.skipIf(h5py is None, "Optional h5py is needed for local Well fixtures")
     def test_lazy_setup_does_not_read_trajectories(self):
@@ -122,7 +141,9 @@ class TrainingSourceTests(unittest.TestCase):
         """
         case = source_case(self.root, well=True)
         module = data_module(case)
-        with patch.object(TrajectoryDataset, "__getitem__", side_effect=AssertionError("read")):
+        with patch.object(
+            TrajectoryDataset, "__getitem__", side_effect=AssertionError("read")
+        ):
             module.setup("fit")
         self.assertEqual(len(module.val_dataloader().dataset), 2)
 
@@ -130,23 +151,40 @@ class TrainingSourceTests(unittest.TestCase):
         """This test aims to verify that TrajectoryData forwards eager loader controls.
 
         Test ID: TS05
-        Given: Explicit pinned memory, persistence, prefetch and worker-context settings.
+        Given: Explicit loader execution settings, one-step rollouts and stride two.
         When: Set up a generated SourceCase with a captured batch-builder call.
-        Expect: Every supplied control and Lightning rank reaches make_loaders unchanged.
+        Expect: Execution controls, window policy and Lightning rank reach make_loaders unchanged.
         Why: Data-module defaults must not override requested execution or sharding settings.
         """
         case = source_case(self.root)
         module = TrajectoryData(
-            case, batch_size=2, workers=2, seed=17, pin_memory=True,
-            persistent_workers=False, prefetch_factor=3, multiprocessing_context="spawn",
+            case,
+            batch_size=2,
+            workers=2,
+            seed=17,
+            pin_memory=True,
+            persistent_workers=False,
+            prefetch_factor=3,
+            multiprocessing_context="spawn",
+            rollout_steps=1,
+            window_stride=2,
         )
         module.trainer = SimpleNamespace(world_size=2, global_rank=1)
-        with patch("operatorbench.training.make_loaders") as builder:
+        with patch("operatorbench.training.rollout_training.make_loaders") as builder:
             module.setup("fit")
         builder.assert_called_once_with(
-            case.eager, batch_size=2, workers=2, seed=17, world_size=2, rank=1,
-            pin_memory=True, persistent_workers=False, prefetch_factor=3,
+            case.eager,
+            batch_size=2,
+            workers=2,
+            seed=17,
+            world_size=2,
+            rank=1,
+            pin_memory=True,
+            persistent_workers=False,
+            prefetch_factor=3,
             multiprocessing_context="spawn",
+            rollout_steps=1,
+            window_stride=2,
         )
 
     @unittest.skipIf(h5py is None, "Optional h5py is needed for local Well fixtures")
@@ -154,25 +192,160 @@ class TrainingSourceTests(unittest.TestCase):
         """This test aims to verify that TrajectoryData forwards lazy loader controls.
 
         Test ID: TS06
-        Given: A Well SourceCase and explicit loader execution controls.
+        Given: A Well SourceCase, explicit loader controls, one-step rollouts and stride two.
         When: Set up the data module with a captured lazy batch-builder call.
         Expect: Its exact role objects, layout and controls reach make_trajectory_loaders.
         Why: Lazy loading must preserve both declared membership and execution choices.
         """
         case = source_case(self.root, well=True)
         module = TrajectoryData(
-            case, batch_size=2, workers=2, seed=17, pin_memory=True,
-            persistent_workers=False, prefetch_factor=2, multiprocessing_context="spawn",
+            case,
+            batch_size=2,
+            workers=2,
+            seed=17,
+            pin_memory=True,
+            persistent_workers=False,
+            prefetch_factor=2,
+            multiprocessing_context="spawn",
+            rollout_steps=1,
+            window_stride=2,
         )
         module.trainer = SimpleNamespace(world_size=2, global_rank=1)
-        with patch("operatorbench.training.make_trajectory_loaders") as builder:
+        with patch(
+            "operatorbench.training.rollout_training.make_trajectory_loaders"
+        ) as builder:
             module.setup("fit")
         builder.assert_called_once_with(
-            train=case.train, val=case.val, test=case.test, layout=case.layout,
-            batch_size=2, workers=2, seed=17, world_size=2, rank=1,
-            pin_memory=True, persistent_workers=False, prefetch_factor=2,
+            train=case.train,
+            val=case.val,
+            test=case.test,
+            layout=case.layout,
+            batch_size=2,
+            workers=2,
+            seed=17,
+            world_size=2,
+            rank=1,
+            pin_memory=True,
+            persistent_workers=False,
+            prefetch_factor=2,
             multiprocessing_context="spawn",
+            rollout_steps=1,
+            window_stride=2,
         )
+
+    def window_settings(self):
+        """Supply only the resolved settings needed for loader orchestration."""
+        return {
+            "training": {"batch_size": 2, "rollout_steps": 1, "window_stride": 2},
+            "execution": {
+                "workers": 0,
+                "devices": 1,
+                "pin_memory": False,
+                "persistent_workers": None,
+                "prefetch_factor": 1,
+                "multiprocessing_context": None,
+            },
+            "run": {"seed": 17},
+            "pretraining": {"enabled": False},
+        }
+
+    def test_joint_worker_receives_training_window_policy(self):
+        """This test aims to verify that joint worker setup retains configured windows.
+
+        Test ID: TS07
+        Given: A generated source and resolved rollout length one with stride two.
+        When: Build its joint data module through the experiment worker helper.
+        Expect: TrajectoryData retains both window controls unchanged.
+        Why: Configured windows must reach worker batching instead of reverting to full rollouts.
+        """
+        module = _data_module(
+            self.window_settings(), source_case(self.root), pretraining=False
+        )
+        self.assertEqual(module.rollout_steps, 1)
+        self.assertEqual(module.window_stride, 2)
+
+    def test_pretraining_does_not_receive_joint_window_policy(self):
+        """This test aims to verify that transport pretraining keeps its separate pairing policy.
+
+        Test ID: TS08
+        Given: A generated source and settings containing joint rollout controls.
+        When: Build the pretraining data module through the experiment worker helper.
+        Expect: Its constructor receives only eager data, batch size, workers and seed.
+        Why: Transport one-step pairs must not accidentally adopt the joint forecast horizon.
+        """
+        case = source_case(self.root)
+        with patch("operatorbench.experiments.run_data.PretrainingData") as constructor:
+            _data_module(self.window_settings(), case, pretraining=True)
+        constructor.assert_called_once_with(
+            case.eager, batch_size=2, workers=0, seed=17
+        )
+
+    def test_eager_preflight_receives_training_window_policy(self):
+        """This test aims to verify that eager preflight uses the worker training windows.
+
+        Test ID: TS09
+        Given: A generated source and one-step windows with stride two.
+        When: Check batching before starting a worker with a captured eager builder.
+        Expect: The builder receives rollout_steps one and window_stride two.
+        Why: Preflight coverage checks must describe the batches actually used by training.
+        """
+        with patch("operatorbench.experiments.run_data.make_loaders") as builder:
+            _check_batches(self.window_settings(), source_case(self.root))
+        self.assertEqual(builder.call_args.kwargs["rollout_steps"], 1)
+        self.assertEqual(builder.call_args.kwargs["window_stride"], 2)
+
+    @unittest.skipIf(h5py is None, "Optional h5py is needed for local Well fixtures")
+    def test_lazy_preflight_receives_training_window_policy(self):
+        """This test aims to verify that lazy preflight uses the worker training windows.
+
+        Test ID: TS10
+        Given: An official Well source and one-step windows with stride two.
+        When: Check batching before starting a worker with a captured lazy builder.
+        Expect: The builder receives rollout_steps one and window_stride two.
+        Why: Lazy source coverage must be validated with the requested training horizon.
+        """
+        with patch(
+            "operatorbench.experiments.run_data.make_trajectory_loaders"
+        ) as builder:
+            _check_batches(self.window_settings(), source_case(self.root, well=True))
+        self.assertEqual(builder.call_args.kwargs["rollout_steps"], 1)
+        self.assertEqual(builder.call_args.kwargs["window_stride"], 2)
+
+    def test_pretraining_preflight_checks_its_own_window_count(self):
+        """This test aims to verify that preflight checks transport windows independently.
+
+        Test ID: TS11
+        Given: One four-frame training trajectory, history one, two devices and joint horizon two.
+        When: Preflight a case with two validation/test trajectories and pretraining enabled.
+        Expect: Joint two-window coverage is accepted but three pretraining windows are rejected.
+        Why: Valid joint sharding must not defer an incompatible transport phase to worker startup.
+        """
+        case = source_case(self.root)
+        eager = case.eager
+        roles = {}
+        for name in ("train", "val", "test"):
+            role = getattr(eager, name)
+            values = torch.cat((role.trajectories, role.trajectories[:, -1:]), dim=1)
+            if name == "train":
+                role = replace(
+                    role,
+                    trajectories=values[:1],
+                    record_ids=role.record_ids[:1],
+                    group_ids=role.group_ids[:1],
+                    source_ids=role.source_ids[:1],
+                )
+            else:
+                role = replace(role, trajectories=values)
+            roles[name] = role
+        case = replace(case, eager=replace(eager, **roles))
+        settings = self.window_settings()
+        settings["training"].update(rollout_steps=2, window_stride=1)
+        settings["execution"]["devices"] = 2
+        settings["pretraining"]["enabled"] = True
+        with self.assertRaisesRegex(
+            ValueError, "pretraining has 3 one-step windows.*world_size 2"
+        ):
+            _check_batches(settings, case)
 
 
 if __name__ == "__main__":

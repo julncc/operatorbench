@@ -14,11 +14,12 @@ import torch
 from torch import nn
 from torch.nn.utils import clip_grad_norm_
 
-from operatorbench.data import CaseData, RoleData
-from operatorbench.batches import make_loaders
-from operatorbench.losses import rollout, rollout_loss
+from operatorbench.data.containers import CaseData, RoleData
+from operatorbench.data.batches import make_loaders
+from operatorbench.training.losses import rollout_loss
+from operatorbench.training.rollout import rollout
 from operatorbench.models import FNO2d, LSNO, SNO
-from operatorbench.training import (
+from operatorbench.training.rollout_training import (
     RolloutTraining,
     TrajectoryData,
     _check_gradients,
@@ -630,7 +631,7 @@ class TrainingTests(unittest.TestCase):
         Expect: The reported full relative L2 agrees with the direct validation result.
         Why: Validation metrics must not use the training or test trajectories.
         """
-        from operatorbench.metrics import relative_l2_full
+        from operatorbench.training.metrics import relative_l2_full
 
         case = make_case()
         module = RolloutTraining(ScaleModel(), loss="mse", checkpoint_steps=False)
@@ -654,7 +655,7 @@ class TrainingTests(unittest.TestCase):
         Expect: The reported full relative L2 agrees with the direct test result.
         Why: Final evaluation must use only held-out test data.
         """
-        from operatorbench.metrics import relative_l2_full
+        from operatorbench.training.metrics import relative_l2_full
 
         case = make_case()
         module = RolloutTraining(ScaleModel(), loss="mse", checkpoint_steps=False)

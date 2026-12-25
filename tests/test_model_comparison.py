@@ -13,9 +13,11 @@ import numpy as np
 import matplotlib.pyplot as plt
 import torch
 
-from operatorbench import runner
-from operatorbench.case_data import load_source_case
-from operatorbench.visualization import model_comparison
+from operatorbench.data.case_data import load_source_case
+from operatorbench.experiments.comparisons import run_comparison
+from operatorbench.inference import evaluation_metrics, saved_models
+from operatorbench.inference import saved_comparison as comparison
+from operatorbench.visualization import metric_plots
 from test_comparison_runner import small_comparison
 from test_case_data import generated_spec, well_spec, write_well
 
@@ -24,16 +26,40 @@ def saved_settings(case):
     """Describe the canonical selected case using its persisted declarations."""
     return {
         "run": {"case": case.name, "fold": case.fold},
-        "data": {"cases": [{
-            "name": case.name, "artifact_path": str(case.path),
-            "source": deepcopy(case.snapshot["source"]),
-            "task": deepcopy(case.snapshot["task"]),
-            "split": deepcopy(case.snapshot["split"]), "folds": list(case.spec.folds),
-        }]},
+        "data": {
+            "cases": [
+                {
+                    "name": case.name,
+                    "artifact_path": str(case.path),
+                    "source": deepcopy(case.snapshot["source"]),
+                    "task": deepcopy(case.snapshot["task"]),
+                    "split": deepcopy(case.snapshot["split"]),
+                    "folds": list(case.spec.folds),
+                }
+            ]
+        },
     }
 
 
 class ModelComparisonTests(unittest.TestCase):
+    def test_repeated_model_labels_preserve_saved_run_order(self):
+        """This test aims to verify that repeated model labels follow saved-run order.
+
+        Test ID: MC22
+        Given: Saved runs ordered FNO, SNO, FNO and FNO.
+        When: Derive display labels and model occurrence indexes.
+        Expect: FNO labels have suffixes 1, 2 and 3 while the unique SNO label has none.
+        Why: Saved-test and independent comparisons must identify the same model consistently.
+        """
+        runs = [
+            ({"model": {"model": name}}, Path(name), None)
+            for name in ("fno", "sno", "fno", "fno")
+        ]
+        self.assertEqual(
+            saved_models.model_labels(runs),
+            [("FNO 1", 1), ("SNO", 1), ("FNO 2", 2), ("FNO 3", 3)],
+        )
+
     def test_final_statistics_report_mean_square(self):
         """This test aims to verify that final statistics report the prediction mean square.
 
@@ -45,7 +71,7 @@ class ModelComparisonTests(unittest.TestCase):
         """
         reference = np.array([[[[0.0], [2.0]]], [[[0.0], [10.0]]]])
         prediction = np.array([[[[0.0], [2.2]]], [[[0.0], [10.4]]]])
-        stats = model_comparison._final_statistics(prediction, reference)
+        stats = evaluation_metrics.final_statistics(prediction, reference)
         self.assertAlmostEqual(stats["mean_square"], (2.2**2 + 10.4**2) / 4)
 
     def test_final_statistics_average_each_peak_ratio(self):
@@ -59,7 +85,7 @@ class ModelComparisonTests(unittest.TestCase):
         """
         reference = np.array([[[[0.0], [2.0]]], [[[0.0], [10.0]]]])
         prediction = np.array([[[[0.0], [2.2]]], [[[0.0], [10.4]]]])
-        stats = model_comparison._final_statistics(prediction, reference)
+        stats = evaluation_metrics.final_statistics(prediction, reference)
         self.assertAlmostEqual(stats["peak_ratio"], (1.1 + 1.04) / 2)
 
     def test_mean_square_standard_deviation_uses_trajectory_values(self):
@@ -73,7 +99,7 @@ class ModelComparisonTests(unittest.TestCase):
         """
         reference = np.array([[[[1.0], [1.0]]], [[[1.0], [1.0]]]])
         prediction = np.array([[[[0.0], [2.0]]], [[[0.0], [4.0]]]])
-        stats = model_comparison._final_statistics(prediction, reference)
+        stats = evaluation_metrics.final_statistics(prediction, reference)
         self.assertAlmostEqual(stats["mean_square_std"], 3.0)
 
     def test_peak_ratio_standard_deviation_uses_trajectory_values(self):
@@ -87,7 +113,7 @@ class ModelComparisonTests(unittest.TestCase):
         """
         reference = np.array([[[[1.0]]], [[[2.0]]]])
         prediction = np.array([[[[1.0]]], [[[4.0]]]])
-        stats = model_comparison._final_statistics(prediction, reference)
+        stats = evaluation_metrics.final_statistics(prediction, reference)
         self.assertAlmostEqual(stats["peak_ratio_std"], 0.5)
 
     def test_comparison_figure_has_no_overshoot(self):
@@ -112,7 +138,7 @@ class ModelComparisonTests(unittest.TestCase):
             "peak_ratio": 0.9,
             "peak_ratio_std": 0.05,
         }
-        figure = model_comparison._plot(
+        figure = metric_plots.metric_comparison_figure(
             case, {"FNO": stats, "LSNO": stats}, 2, 2, vorticity=False
         )
         self.addCleanup(plt.close, figure)
@@ -147,7 +173,9 @@ class ModelComparisonTests(unittest.TestCase):
             "peak_ratio": 0.9,
             "peak_ratio_std": 0.05,
         }
-        figure = model_comparison._plot(case, {"FNO": stats}, 2, 2, vorticity=False)
+        figure = metric_plots.metric_comparison_figure(
+            case, {"FNO": stats}, 2, 2, vorticity=False
+        )
         self.addCleanup(plt.close, figure)
         labels = [text.get_text() for text in figure.axes[1].texts]
         for expected in (
@@ -181,7 +209,9 @@ class ModelComparisonTests(unittest.TestCase):
             "peak_ratio": 0.9,
             "peak_ratio_std": 0.05,
         }
-        figure = model_comparison._plot(case, {"FNO": stats}, 2, 2, vorticity=False)
+        figure = metric_plots.metric_comparison_figure(
+            case, {"FNO": stats}, 2, 2, vorticity=False
+        )
         self.addCleanup(plt.close, figure)
         errorbar = figure.axes[0].containers[0]
         segment = errorbar.lines[2][0].get_segments()[0]
@@ -208,7 +238,9 @@ class ModelComparisonTests(unittest.TestCase):
             "peak_ratio": 0.9,
             "peak_ratio_std": 0.05,
         }
-        figure = model_comparison._plot(case, {"FNO": stats}, 2, steps, vorticity=False)
+        figure = metric_plots.metric_comparison_figure(
+            case, {"FNO": stats}, 2, steps, vorticity=False
+        )
         self.addCleanup(plt.close, figure)
         axis = figure.axes[0]
         line = axis.lines[0]
@@ -240,7 +272,9 @@ class ModelComparisonTests(unittest.TestCase):
             "peak_ratio": 0.9,
             "peak_ratio_std": 0.05,
         }
-        figure = model_comparison._plot(case, {"FNO": stats}, 2, 1, vorticity=False)
+        figure = metric_plots.metric_comparison_figure(
+            case, {"FNO": stats}, 2, 1, vorticity=False
+        )
         self.addCleanup(plt.close, figure)
         segment = figure.axes[0].containers[0].lines[2][0].get_segments()[0]
         np.testing.assert_allclose(segment, [[1, 0], [1, 4]])
@@ -265,7 +299,9 @@ class ModelComparisonTests(unittest.TestCase):
             "peak_ratio": 0.9,
             "peak_ratio_std": 0.05,
         }
-        figure = model_comparison._plot(case, {"FNO": stats}, 2, 1, vorticity=True)
+        figure = metric_plots.metric_comparison_figure(
+            case, {"FNO": stats}, 2, 1, vorticity=True
+        )
         self.addCleanup(plt.close, figure)
         labels = [text.get_text() for text in figure.axes[1].texts]
         self.assertIn("2.500e-01\n± 5.00e-02", labels)
@@ -282,7 +318,7 @@ class ModelComparisonTests(unittest.TestCase):
         """
         reference = np.zeros((1, 2, 2, 1))
         with self.assertRaisesRegex(ValueError, "peak ratio"):
-            model_comparison._final_statistics(reference, reference)
+            evaluation_metrics.final_statistics(reference, reference)
 
     def test_different_history_lengths_are_rejected(self):
         """This test aims to verify that comparisons reject different history lengths.
@@ -301,17 +337,20 @@ class ModelComparisonTests(unittest.TestCase):
             changed = deepcopy(case.snapshot)
             changed["task"]["history"] = 2
             runs = []
-            for name, settings, snapshot in (("first", first, case.snapshot), ("second", second, changed)):
+            for name, settings, snapshot in (
+                ("first", first, case.snapshot),
+                ("second", second, changed),
+            ):
                 directory = problem / name
                 directory.mkdir()
                 (directory / "data.json").write_text(json.dumps(snapshot))
                 runs.append((settings, directory, directory / "best.ckpt"))
             with (
-                patch.object(model_comparison, "_saved_runs", return_value=runs),
-                patch.object(model_comparison, "_test_data", return_value=case),
+                patch.object(comparison, "saved_runs", return_value=runs),
+                patch.object(comparison, "load_saved_test_case", return_value=case),
                 self.assertRaisesRegex(ValueError, "same saved source, task"),
             ):
-                model_comparison.compare(problem, 0)
+                comparison.compare(problem, 0)
 
     def test_no_saved_models_reports_fold(self):
         """This test aims to verify that comparison discovery reports an empty fold.
@@ -326,7 +365,7 @@ class ModelComparisonTests(unittest.TestCase):
             problem = Path(temporary)
             (problem / "runs").mkdir()
             with self.assertRaisesRegex(ValueError, "fold 2"):
-                model_comparison._saved_runs(problem, 2)
+                saved_models.saved_runs(problem, 2)
 
     def evaluation_stats(self):
         """Evaluate two small trajectories with known forecast errors."""
@@ -342,13 +381,20 @@ class ModelComparisonTests(unittest.TestCase):
             history=1, trajectory=lambda role, index: (trajectories[index], None)
         )
         with (
-            patch.object(model_comparison, "build_model", return_value=object()),
-            patch.object(model_comparison, "restore_prediction_model", return_value=(object(), None)),
-            patch.object(model_comparison, "predict_trajectory", side_effect=predictions),
+            patch.object(comparison, "build_model", return_value=object()),
+            patch.object(
+                comparison, "restore_prediction_model", return_value=(object(), None)
+            ),
+            patch.object(comparison, "predict_trajectory", side_effect=predictions),
         ):
-            stats = model_comparison._evaluate_model(
+            stats = comparison._evaluate_model(
                 {"run": {}, "model": {}, "training": {}},
-                Path("run"), Path("best.ckpt"), case, 2, 2, "cpu"
+                Path("run"),
+                Path("best.ckpt"),
+                case,
+                2,
+                2,
+                "cpu",
             )
         return stats
 
@@ -404,7 +450,7 @@ class ModelComparisonTests(unittest.TestCase):
             }
             path = root / "config.json"
             path.write_text(json.dumps(settings))
-            runner.run_comparison(
+            run_comparison(
                 path, 0, source_revisions={"datum": "test", "operatorbench": "test"}
             )
             original = root / "campaign" / "diffusion"
@@ -414,11 +460,11 @@ class ModelComparisonTests(unittest.TestCase):
                 (directory / "run.json").unlink()
                 (directory / "normalization.json").unlink()
             with patch.object(
-                model_comparison, "_plot", wraps=model_comparison._plot
+                comparison,
+                "metric_comparison_figure",
+                wraps=metric_plots.metric_comparison_figure,
             ) as plot:
-                output = model_comparison.compare(
-                    problem, 0, device="cpu", steps=1, count=1
-                )
+                output = comparison.compare(problem, 0, device="cpu", steps=1, count=1)
             self.assertEqual(output, problem / "comparisons" / "fold-0-metrics.png")
             self.assertTrue(output.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
             self.assertEqual(set(plot.call_args.args[1]), {"LSNO", "FNO"})
@@ -440,10 +486,15 @@ class ModelComparisonTests(unittest.TestCase):
             directory = spec.artifact_path / "runs" / "fixture"
             directory.mkdir(parents=True)
             (directory / "data.json").write_text(json.dumps(initial.snapshot))
-            case = model_comparison._test_data(spec.artifact_path, 0, saved_settings(initial), directory)
+            case = saved_models.load_saved_test_case(
+                spec.artifact_path, 0, saved_settings(initial), directory
+            )
             self.assertIsNone(case.eager)
             self.assertEqual(case.membership, initial.membership)
-            np.testing.assert_array_equal(case.trajectory("test", 0)[0].numpy(), np.arange(200, 218).reshape(3, 2, 3, 1))
+            np.testing.assert_array_equal(
+                case.trajectory("test", 0)[0].numpy(),
+                np.arange(200, 218).reshape(3, 2, 3, 1),
+            )
 
     def test_unknown_physical_timeline_uses_step_label(self):
         """This test aims to verify that Well comparison plots do not invent a common timestep.
@@ -456,7 +507,9 @@ class ModelComparisonTests(unittest.TestCase):
         """
         case = SimpleNamespace(name="well", fold=0, times=None)
         stats = self.evaluation_stats()
-        figure = model_comparison._plot(case, {"FNO": stats}, 2, 2, vorticity=False)
+        figure = metric_plots.metric_comparison_figure(
+            case, {"FNO": stats}, 2, 2, vorticity=False
+        )
         self.addCleanup(plt.close, figure)
         self.assertEqual(figure.axes[0].get_xlabel(), "Autoregressive step")
 
@@ -478,8 +531,10 @@ class ModelComparisonTests(unittest.TestCase):
             directory.mkdir()
             (directory / "data.json").write_text(json.dumps(changed))
             runs = [(saved_settings(case), directory, directory / "best.ckpt")]
-            with self.assertRaisesRegex(ValueError, "same saved source, task, membership"):
-                model_comparison._check_comparison_data(runs, case)
+            with self.assertRaisesRegex(
+                ValueError, "same saved source, task, membership"
+            ):
+                saved_models.check_comparison_data(runs, case)
 
     def test_comparison_output_alias_cannot_write_into_raw_well(self):
         """This test aims to verify that comparison output aliases cannot write raw Well data.
@@ -498,14 +553,20 @@ class ModelComparisonTests(unittest.TestCase):
             directory = spec.artifact_path / "runs" / "fixture"
             directory.mkdir(parents=True)
             (directory / "data.json").write_text(json.dumps(case.snapshot))
-            (spec.artifact_path / "comparisons").symlink_to(spec.source.data_path, target_is_directory=True)
+            (spec.artifact_path / "comparisons").symlink_to(
+                spec.source.data_path, target_is_directory=True
+            )
             runs = [(saved_settings(case), directory, directory / "best.ckpt")]
             with (
-                patch.object(model_comparison, "_saved_runs", return_value=runs),
-                patch.object(model_comparison, "_evaluate_model", side_effect=AssertionError("evaluation")),
+                patch.object(comparison, "saved_runs", return_value=runs),
+                patch.object(
+                    comparison,
+                    "_evaluate_model",
+                    side_effect=AssertionError("evaluation"),
+                ),
                 self.assertRaisesRegex(ValueError, "must not overlap"),
             ):
-                model_comparison.compare(spec.artifact_path, 0)
+                comparison.compare(spec.artifact_path, 0)
             self.assertFalse((spec.source.data_path / "fold-0-metrics.png").exists())
 
 

@@ -4,7 +4,7 @@ import unittest
 
 import torch
 
-from operatorbench.normalization import denormalize, fit_max_abs, normalize
+from operatorbench.data.normalization import denormalize, fit_max_abs, normalize
 
 
 class NormalizationTests(unittest.TestCase):

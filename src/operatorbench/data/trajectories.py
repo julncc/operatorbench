@@ -18,7 +18,7 @@ import numpy as np
 from datum.records import Field, Record
 from datum.splits import RecordRef, _check_unique_record_ids, _records
 
-from .data_config import ForecastConfig
+from operatorbench.data.data_config import ForecastConfig
 
 __all__ = ["Channel", "Trajectory", "adapt_record", "TrajectoryDataset"]
 
@@ -222,10 +222,12 @@ def adapt_record(record: Record, task: ForecastConfig) -> Trajectory:
     values = np.empty(shape, dtype=np.float32)
     start = 0
     for name, selected in zip(task.fields, selected_fields):
-        packed = _field_values(selected, _COORDINATE_AXES)[:task.frames]
+        packed = _field_values(selected, _COORDINATE_AXES)[: task.frames]
         stop = start + packed.shape[-1]
         destination = values[..., start:stop]
-        _copy_field_values(destination, packed, f"record {record.record_id!r} field {name!r}")
+        _copy_field_values(
+            destination, packed, f"record {record.record_id!r} field {name!r}"
+        )
         start = stop
 
     static_fields = []
@@ -233,7 +235,9 @@ def adapt_record(record: Record, task: ForecastConfig) -> Trajectory:
     for name in task.static_fields:
         selected = _static_field(record, name)
         label = f"record {record.record_id!r} static field {name!r}"
-        _check_alignment(selected, selected_fields[0], task.frames, label, axes=("x", "y"))
+        _check_alignment(
+            selected, selected_fields[0], task.frames, label, axes=("x", "y")
+        )
         static_fields.append(selected)
         static_channels.extend(_channels(name, selected))
     static_shape = (shape[1], shape[2], len(static_channels))
@@ -261,11 +265,14 @@ def adapt_record(record: Record, task: ForecastConfig) -> Trajectory:
         ref=record.ref,
         source_id=record.source_id,
         provenance=record.provenance,
-        field_metadata=MappingProxyType({
-            name: selected.metadata for name, selected in zip(
-                task.fields + task.static_fields, selected_fields + static_fields
-            )
-        }),
+        field_metadata=MappingProxyType(
+            {
+                name: selected.metadata
+                for name, selected in zip(
+                    task.fields + task.static_fields, selected_fields + static_fields
+                )
+            }
+        ),
         history=task.history,
         static_values=static_values,
         static_channels=tuple(static_channels),
@@ -318,7 +325,9 @@ class TrajectoryDataset:
         reference = self.references[index]
         record = self.read_record(reference.record_id)
         if not isinstance(record, Record):
-            raise TypeError(f"reader for record {reference.record_id!r} must return a Record")
+            raise TypeError(
+                f"reader for record {reference.record_id!r} must return a Record"
+            )
         if record.ref != reference:
             raise ValueError(
                 f"loaded record identity {record.ref!r} does not match "

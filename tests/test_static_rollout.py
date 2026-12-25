@@ -6,8 +6,9 @@ from unittest.mock import Mock
 import torch
 from torch import nn
 
-from operatorbench.losses import rollout, rollout_loss
-from operatorbench.training import RolloutTraining
+from operatorbench.training.losses import rollout_loss
+from operatorbench.training.rollout import rollout
+from operatorbench.training.rollout_training import RolloutTraining
 
 
 class ConditionedModel(nn.Module):
@@ -83,16 +84,25 @@ class StaticRolloutTests(unittest.TestCase):
         for checkpoint_steps in (False, True):
             with self.subTest(checkpoint_steps=checkpoint_steps):
                 model = ConditionedModel(2.0)
-                context = torch.tensor([1.0, 3.0]).reshape(1, 2, 1, 1, 1).requires_grad_()
+                context = (
+                    torch.tensor([1.0, 3.0]).reshape(1, 2, 1, 1, 1).requires_grad_()
+                )
                 static = torch.full((1, 1, 1, 1), 5.0, requires_grad=True)
                 result = rollout(
-                    model, context, 2, static_fields=static,
+                    model,
+                    context,
+                    2,
+                    static_fields=static,
                     checkpoint_steps=checkpoint_steps,
                 )
                 result.predictions.sum().backward()
-                torch.testing.assert_close(result.predictions.flatten(), torch.tensor([11.0, 27.0]))
+                torch.testing.assert_close(
+                    result.predictions.flatten(), torch.tensor([11.0, 27.0])
+                )
                 torch.testing.assert_close(model.weight.grad, torch.tensor(20.0))
-                torch.testing.assert_close(context.grad.flatten(), torch.tensor([0.0, 6.0]))
+                torch.testing.assert_close(
+                    context.grad.flatten(), torch.tensor([0.0, 6.0])
+                )
                 torch.testing.assert_close(static.grad, torch.full_like(static, 4.0))
 
     def test_static_fields_must_be_tensors(self):
@@ -105,7 +115,12 @@ class StaticRolloutTests(unittest.TestCase):
         Why: Implicit conversion could silently choose a different device or precision.
         """
         with self.assertRaisesRegex(TypeError, "static_fields must be a torch.Tensor"):
-            rollout(ConditionedModel(), torch.ones(1, 2, 1, 1, 1), 1, static_fields=[[[[1.0]]]])
+            rollout(
+                ConditionedModel(),
+                torch.ones(1, 2, 1, 1, 1),
+                1,
+                static_fields=[[[[1.0]]]],
+            )
 
     def test_static_fields_require_four_nonempty_axes(self):
         """This test aims to verify that rollout rejects malformed static tensor ranks.
@@ -117,8 +132,16 @@ class StaticRolloutTests(unittest.TestCase):
         Why: Static fields have one batch axis, two spatial axes and a channel axis.
         """
         for shape in ((1, 1, 1), (1, 1, 1, 0)):
-            with self.subTest(shape=shape), self.assertRaisesRegex(ValueError, "four|4 nonempty axes"):
-                rollout(ConditionedModel(), torch.ones(1, 2, 1, 1, 1), 1, static_fields=torch.ones(shape))
+            with (
+                self.subTest(shape=shape),
+                self.assertRaisesRegex(ValueError, "four|4 nonempty axes"),
+            ):
+                rollout(
+                    ConditionedModel(),
+                    torch.ones(1, 2, 1, 1, 1),
+                    1,
+                    static_fields=torch.ones(shape),
+                )
 
     def test_static_fields_match_batch_and_space(self):
         """This test aims to verify that rollout rejects static batch or spatial mismatch.
@@ -130,8 +153,16 @@ class StaticRolloutTests(unittest.TestCase):
         Why: Broadcasting must not reuse another sample's geometry.
         """
         for shape in ((2, 1, 1, 1), (1, 2, 1, 1), (1, 1, 2, 1)):
-            with self.subTest(shape=shape), self.assertRaisesRegex(ValueError, "context batch, height and width"):
-                rollout(ConditionedModel(), torch.ones(1, 2, 1, 1, 1), 1, static_fields=torch.ones(shape))
+            with (
+                self.subTest(shape=shape),
+                self.assertRaisesRegex(ValueError, "context batch, height and width"),
+            ):
+                rollout(
+                    ConditionedModel(),
+                    torch.ones(1, 2, 1, 1, 1),
+                    1,
+                    static_fields=torch.ones(shape),
+                )
 
     def test_static_fields_require_floating_values(self):
         """This test aims to verify that rollout rejects nonfloating static tensors.
@@ -142,8 +173,15 @@ class StaticRolloutTests(unittest.TestCase):
         Expect: TypeError requires float32 or float64 for static_fields.
         Why: The data adapter owns explicit conversion of native masks to model inputs.
         """
-        with self.assertRaisesRegex(TypeError, "static_fields must have float32 or float64 dtype"):
-            rollout(ConditionedModel(), torch.ones(1, 2, 1, 1, 1), 1, static_fields=torch.ones(1, 1, 1, 1, dtype=torch.int64))
+        with self.assertRaisesRegex(
+            TypeError, "static_fields must have float32 or float64 dtype"
+        ):
+            rollout(
+                ConditionedModel(),
+                torch.ones(1, 2, 1, 1, 1),
+                1,
+                static_fields=torch.ones(1, 1, 1, 1, dtype=torch.int64),
+            )
 
     def test_static_fields_match_context_dtype(self):
         """This test aims to verify that rollout rejects a static precision mismatch.
@@ -155,7 +193,12 @@ class StaticRolloutTests(unittest.TestCase):
         Why: Implicit promotion can conflict with model parameters and alter runtime cost.
         """
         with self.assertRaisesRegex(ValueError, "context dtype and device"):
-            rollout(ConditionedModel(), torch.ones(1, 2, 1, 1, 1), 1, static_fields=torch.ones(1, 1, 1, 1, dtype=torch.float64))
+            rollout(
+                ConditionedModel(),
+                torch.ones(1, 2, 1, 1, 1),
+                1,
+                static_fields=torch.ones(1, 1, 1, 1, dtype=torch.float64),
+            )
 
     def test_static_fields_match_context_device(self):
         """This test aims to verify that rollout rejects a static device mismatch.
@@ -167,7 +210,12 @@ class StaticRolloutTests(unittest.TestCase):
         Why: A device contract error should not reach concatenation or model execution.
         """
         with self.assertRaisesRegex(ValueError, "context dtype and device"):
-            rollout(ConditionedModel(), torch.ones(1, 2, 1, 1, 1), 1, static_fields=torch.ones(1, 1, 1, 1, device="meta"))
+            rollout(
+                ConditionedModel(),
+                torch.ones(1, 2, 1, 1, 1),
+                1,
+                static_fields=torch.ones(1, 1, 1, 1, device="meta"),
+            )
 
     def test_static_fields_require_finite_values(self):
         """This test aims to verify that rollout rejects nonfinite static conditioning.
@@ -180,8 +228,18 @@ class StaticRolloutTests(unittest.TestCase):
         """
         model = Mock()
         for value in (float("nan"), float("inf"), -float("inf")):
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "static_fields must contain finite values"):
-                rollout(model, torch.ones(1, 2, 1, 1, 1), 1, static_fields=torch.full((1, 1, 1, 1), value))
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(
+                    ValueError, "static_fields must contain finite values"
+                ),
+            ):
+                rollout(
+                    model,
+                    torch.ones(1, 2, 1, 1, 1),
+                    1,
+                    static_fields=torch.full((1, 1, 1, 1), value),
+                )
         model.assert_not_called()
 
     def test_static_mask_does_not_change_full_grid_loss(self):
@@ -211,12 +269,16 @@ class StaticTrainingTests(unittest.TestCase):
         Why: Geometry has separate meaning from physical channels and must retain its scale.
         """
         model = ConditionedModel()
-        module = RolloutTraining(model, loss="mse", normalization_scale=torch.tensor([2.0]))
+        module = RolloutTraining(
+            model, loss="mse", normalization_scale=torch.tensor([2.0])
+        )
         module.log = Mock()
         context, targets, static = scalar_batch()
         actual = module.training_step((context, targets, static), 0)
         torch.testing.assert_close(actual, torch.tensor(0.0))
-        torch.testing.assert_close(model.inputs[0].flatten(), torch.tensor([2.0, 3.0, 5.0]))
+        torch.testing.assert_close(
+            model.inputs[0].flatten(), torch.tensor([2.0, 3.0, 5.0])
+        )
         torch.testing.assert_close(module.normalization_scale, torch.tensor([2.0]))
         torch.testing.assert_close(context.flatten(), torch.tensor([4.0, 6.0]))
         torch.testing.assert_close(targets.flatten(), torch.tensor([16.0, 26.0]))
@@ -234,17 +296,27 @@ class StaticTrainingTests(unittest.TestCase):
         for role in ("val", "test"):
             with self.subTest(role=role):
                 model = ConditionedModel()
-                module = RolloutTraining(model, loss="mse", normalization_scale=torch.tensor([2.0]))
+                module = RolloutTraining(
+                    model, loss="mse", normalization_scale=torch.tensor([2.0])
+                )
                 module.log_dict = Mock()
                 context, targets, static = scalar_batch()
                 batch = (context, targets / 2, static)
                 method = module.validation_step if role == "val" else module.test_step
                 method(batch, 0)
                 logged = module.log_dict.call_args.args[0]
-                torch.testing.assert_close(logged[f"{role}/relative_l2_full"], torch.tensor(1.0))
-                torch.testing.assert_close(logged[f"{role}/task_per_step"], torch.tensor(29.125))
-                torch.testing.assert_close(model.inputs[0].flatten(), torch.tensor([2.0, 3.0, 5.0]))
-                torch.testing.assert_close(module.normalization_scale, torch.tensor([2.0]))
+                torch.testing.assert_close(
+                    logged[f"{role}/relative_l2_full"], torch.tensor(1.0)
+                )
+                torch.testing.assert_close(
+                    logged[f"{role}/task_per_step"], torch.tensor(29.125)
+                )
+                torch.testing.assert_close(
+                    model.inputs[0].flatten(), torch.tensor([2.0, 3.0, 5.0])
+                )
+                torch.testing.assert_close(
+                    module.normalization_scale, torch.tensor([2.0])
+                )
 
     def test_training_accepts_static_fields_without_normalization(self):
         """This test aims to verify that RolloutTraining conditions unnormalized batches.
@@ -273,7 +345,10 @@ class StaticTrainingTests(unittest.TestCase):
         """
         module = RolloutTraining(ConditionedModel(), loss="mse")
         for count in (1, 4):
-            with self.subTest(count=count), self.assertRaisesRegex(ValueError, "batch must contain"):
+            with (
+                self.subTest(count=count),
+                self.assertRaisesRegex(ValueError, "batch must contain"),
+            ):
                 module.training_step((torch.ones(1),) * count, 0)
 
 

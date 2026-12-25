@@ -17,9 +17,9 @@ from datum.config import WellSourceConfig
 from datum.records import Field, Record
 from datum.sources.well import index_well
 from datum.splits import RecordRef
-from operatorbench.batches import TrajectoryLayout, make_trajectory_loaders
-from operatorbench.data_config import ForecastConfig
-from operatorbench.trajectories import Channel, TrajectoryDataset, adapt_record
+from operatorbench.data.batches import TrajectoryLayout, make_trajectory_loaders
+from operatorbench.data.data_config import ForecastConfig
+from operatorbench.data.trajectories import Channel, TrajectoryDataset, adapt_record
 
 
 class SpecReader:
@@ -47,22 +47,33 @@ class SpecReader:
         axes = ("time", "x", "y")
         options = {}
         if components is not None:
-            values = np.stack([values + index * 30 for index in range(len(components))], axis=-1)
+            values = np.stack(
+                [values + index * 30 for index in range(len(components))], axis=-1
+            )
             axes += ("component",)
             options = {"channel_axis": "component", "channel_names": components}
         field = Field(
-            values, axes, evolution_axis="time",
+            values,
+            axes,
+            evolution_axis="time",
             coordinates={
-                "time": np.asarray(spec.get("times", np.arange(shape[0])), dtype=np.float64),
+                "time": np.asarray(
+                    spec.get("times", np.arange(shape[0])), dtype=np.float64
+                ),
                 "x": np.asarray(spec.get("x", np.arange(shape[1]))),
                 "y": np.asarray(spec.get("y", np.arange(shape[2]))),
             },
-            coordinate_units=spec.get("coordinate_units", {"time": "s", "x": "m", "y": "m"}),
-            unit=spec.get("unit", "Pa"), **options,
+            coordinate_units=spec.get(
+                "coordinate_units", {"time": "s", "x": "m", "y": "m"}
+            ),
+            unit=spec.get("unit", "Pa"),
+            **options,
         )
         return Record(
-            record_id=record_id, group_id=spec.get("group_id", f"group-{number}"),
-            source_id="fixture", fields={"state": field},
+            record_id=record_id,
+            group_id=spec.get("group_id", f"group-{number}"),
+            source_id="fixture",
+            fields={"state": field},
         )
 
 
@@ -88,7 +99,9 @@ def roles(reader=None, *, counts=(4, 3, 2), forecast=None):
     result = {}
     start = 0
     for name, count in zip(("train", "val", "test"), counts):
-        references = tuple(RecordRef(f"record-{i}", f"group-{i}") for i in range(start, start + count))
+        references = tuple(
+            RecordRef(f"record-{i}", f"group-{i}") for i in range(start, start + count)
+        )
         result[name] = TrajectoryDataset(references, reader, forecast)
         start += count
     return result, reader
@@ -103,7 +116,9 @@ def loaders(datasets=None, **changes):
 
 def observed_ids(loader):
     """Recover record identities from the fixture's independently encoded values."""
-    return [int(value / 1000) for context, _ in loader for value in context[:, 0, 0, 0, 0]]
+    return [
+        int(value / 1000) for context, _ in loader for value in context[:, 0, 0, 0, 0]
+    ]
 
 
 def write_well(path, offset):
@@ -114,7 +129,9 @@ def write_well(path, offset):
         for t in range(3):
             for x in range(2):
                 for y in range(3):
-                    values[sample, t, x, y] = offset + 1000 * sample + 100 * t + 10 * x + y
+                    values[sample, t, x, y] = (
+                        offset + 1000 * sample + 100 * t + 10 * x + y
+                    )
     with h5py.File(path, "w") as handle:
         handle.attrs["dataset_name"] = "helmholtz_staircase"
         handle.attrs["n_spatial_dims"] = 2
@@ -124,13 +141,16 @@ def write_well(path, offset):
         dimensions.attrs["spatial_dims"] = ["x", "y"]
         for name, coordinates, varying in (
             ("time", [[0, 0.25, 0.75], [1, 3, 7]], True),
-            ("x", [-1, 2], False), ("y", [0, 2, 5], False),
+            ("x", [-1, 2], False),
+            ("y", [0, 2, 5], False),
         ):
             dataset = dimensions.create_dataset(name, data=coordinates)
             dataset.attrs["sample_varying"] = varying
         for name in ("t0_fields", "t1_fields", "t2_fields", "scalars"):
             group = handle.create_group(name)
-            group.attrs["field_names"] = np.array(["state"] if name == "t0_fields" else [], dtype=h5py.string_dtype())
+            group.attrs["field_names"] = np.array(
+                ["state"] if name == "t0_fields" else [], dtype=h5py.string_dtype()
+            )
             if name == "t0_fields":
                 field = group.create_dataset("state", data=values)
                 field.attrs["sample_varying"] = True
@@ -143,14 +163,23 @@ def well_roles(root):
     """Index local native fixtures and preserve their exact role references."""
     for native, offset in (("train", 0), ("valid", 10000), ("test", 20000)):
         write_well(root / "data" / native / "tiny.h5", offset)
-    collection = index_well(WellSourceConfig(
-        source_id="well-fixture", dataset_id="fixture", dataset_name="helmholtz_staircase", data_path=root,
-    ))
+    collection = index_well(
+        WellSourceConfig(
+            source_id="well-fixture",
+            dataset_id="fixture",
+            dataset_name="helmholtz_staircase",
+            data_path=root,
+        )
+    )
     datasets = {
-        role: TrajectoryDataset(getattr(collection.membership, role), collection.read, task())
+        role: TrajectoryDataset(
+            getattr(collection.membership, role), collection.read, task()
+        )
         for role in ("train", "val", "test")
     }
-    declared = layout(channels=(Channel("state", None, None),), coordinate_units=(None, None, None))
+    declared = layout(
+        channels=(Channel("state", None, None),), coordinate_units=(None, None, None)
+    )
     return collection, datasets, declared
 
 
@@ -164,7 +193,11 @@ class LayoutTests(unittest.TestCase):
         Expect: The layout retains the original tuples and cannot be reassigned.
         Why: Worker schemas must not change through external container mutation.
         """
-        shape, channels, units = [3, 2, 3, 1], [Channel("state", None, "Pa")], ["s", "m", "m"]
+        shape, channels, units = (
+            [3, 2, 3, 1],
+            [Channel("state", None, "Pa")],
+            ["s", "m", "m"],
+        )
         result = TrajectoryLayout(shape, channels, units)
         shape[0], channels[0], units[0] = 9, Channel("other", None, None), None
         self.assertEqual(result.shape, (3, 2, 3, 1))
@@ -182,8 +215,15 @@ class LayoutTests(unittest.TestCase):
         Expect: Each raises TypeError or ValueError before any data loading.
         Why: Explicit tensor sizes must leave a history and at least one target frame.
         """
-        for shape in ((3, 2, 3), (1, 2, 3, 1), (3, 0, 3, 1), (3, -1, 3, 1),
-                      (3, True, 3, 1), (3, 2.0, 3, 1), (3, np.int64(2), 3, 1)):
+        for shape in (
+            (3, 2, 3),
+            (1, 2, 3, 1),
+            (3, 0, 3, 1),
+            (3, -1, 3, 1),
+            (3, True, 3, 1),
+            (3, 2.0, 3, 1),
+            (3, np.int64(2), 3, 1),
+        ):
             with self.subTest(shape=shape), self.assertRaises((TypeError, ValueError)):
                 layout(shape=shape)
 
@@ -209,7 +249,10 @@ class LayoutTests(unittest.TestCase):
         Why: Units cannot make repeated copies of a field component distinct variables.
         """
         with self.assertRaises(ValueError):
-            layout(shape=(3, 2, 3, 2), channels=(Channel("state", "x", "Pa"), Channel("state", "x", None)))
+            layout(
+                shape=(3, 2, 3, 2),
+                channels=(Channel("state", "x", "Pa"), Channel("state", "x", None)),
+            )
 
     def test_layout_validates_channel_names_and_units(self):
         """This test aims to verify that TrajectoryLayout rejects malformed channel metadata.
@@ -220,10 +263,19 @@ class LayoutTests(unittest.TestCase):
         Expect: TypeError or ValueError rejects each malformed declaration.
         Why: A fixed schema must carry usable field names and honest units.
         """
-        for channel in (None, ("state", None, "Pa"), Channel(" ", None, "Pa"),
-                        Channel("state", "", "Pa"), Channel("state", 2, "Pa"),
-                        Channel("state", None, " "), Channel("state", None, 2)):
-            with self.subTest(channel=channel), self.assertRaises((TypeError, ValueError)):
+        for channel in (
+            None,
+            ("state", None, "Pa"),
+            Channel(" ", None, "Pa"),
+            Channel("state", "", "Pa"),
+            Channel("state", 2, "Pa"),
+            Channel("state", None, " "),
+            Channel("state", None, 2),
+        ):
+            with (
+                self.subTest(channel=channel),
+                self.assertRaises((TypeError, ValueError)),
+            ):
                 layout(channels=(channel,))
 
     def test_layout_requires_three_valid_coordinate_units(self):
@@ -238,7 +290,10 @@ class LayoutTests(unittest.TestCase):
         for units in (("s", "m"), ("", "m", "m"), ("s", 1, "m")):
             with self.subTest(units=units), self.assertRaises((TypeError, ValueError)):
                 layout(coordinate_units=units)
-        self.assertEqual(layout(coordinate_units=(None, None, None)).coordinate_units, (None, None, None))
+        self.assertEqual(
+            layout(coordinate_units=(None, None, None)).coordinate_units,
+            (None, None, None),
+        )
 
     def test_from_trajectory_extracts_metadata_without_scanning_values(self):
         """This test aims to verify that TrajectoryLayout.from_trajectory only extracts metadata.
@@ -250,7 +305,9 @@ class LayoutTests(unittest.TestCase):
         Why: Reading a reference trajectory once must not trigger another full-array validation.
         """
         trajectory = adapt_record(SpecReader()("record-0"), task())
-        with patch("numpy.isfinite", side_effect=AssertionError("unexpected array scan")):
+        with patch(
+            "numpy.isfinite", side_effect=AssertionError("unexpected array scan")
+        ):
             actual = TrajectoryLayout.from_trajectory(trajectory)
         self.assertEqual(actual, layout())
 
@@ -264,8 +321,15 @@ class LayoutTests(unittest.TestCase):
         Why: Batching must not hide a dtype conversion or guess missing axes.
         """
         trajectory = adapt_record(SpecReader()("record-0"), task())
-        for values in (trajectory.values.astype(np.float64), trajectory.values[..., 0], []):
-            with self.subTest(values=type(values).__name__), self.assertRaises((TypeError, ValueError)):
+        for values in (
+            trajectory.values.astype(np.float64),
+            trajectory.values[..., 0],
+            [],
+        ):
+            with (
+                self.subTest(values=type(values).__name__),
+                self.assertRaises((TypeError, ValueError)),
+            ):
                 TrajectoryLayout.from_trajectory(replace(trajectory, values=values))
 
 
@@ -281,7 +345,9 @@ class LazyBatchTests(unittest.TestCase):
         """
         datasets, reader = roles()
         result = loaders(datasets)
-        self.assertEqual([len(getattr(result, role).dataset) for role in datasets], [4, 3, 2])
+        self.assertEqual(
+            [len(getattr(result, role).dataset) for role in datasets], [4, 3, 2]
+        )
         self.assertEqual(list(result.val.sampler), [0, 1, 2])
         self.assertEqual(reader.calls, [])
 
@@ -302,7 +368,9 @@ class LazyBatchTests(unittest.TestCase):
             for t in range(3):
                 for x in range(2):
                     for y in range(3):
-                        expected[sample, t, x, y, 0] = (sample + 4) * 1000 + t * 100 + x * 10 + y
+                        expected[sample, t, x, y, 0] = (
+                            (sample + 4) * 1000 + t * 100 + x * 10 + y
+                        )
         torch.testing.assert_close(context, torch.from_numpy(expected[:, :2]))
         torch.testing.assert_close(targets, torch.from_numpy(expected[:, 2:]))
 
@@ -317,11 +385,13 @@ class LazyBatchTests(unittest.TestCase):
         """
         batch_dataset = loaders().val.dataset
         adapted = []
+
         def capture(record, forecast):
             trajectory = adapt_record(record, forecast)
             adapted.append(trajectory)
             return trajectory
-        with patch("operatorbench.trajectories.adapt_record", side_effect=capture):
+
+        with patch("operatorbench.data.trajectories.adapt_record", side_effect=capture):
             context, targets = batch_dataset[0]
         self.assertEqual(len(adapted), 1)
         values = adapted[0].values
@@ -374,7 +444,9 @@ class LazyBatchTests(unittest.TestCase):
         Why: On-demand access must not postpone split-leakage checks until training.
         """
         datasets, reader = roles()
-        datasets["val"] = replace(datasets["val"], references=(datasets["train"].references[0],))
+        datasets["val"] = replace(
+            datasets["val"], references=(datasets["train"].references[0],)
+        )
         with self.assertRaisesRegex(ValueError, "record"):
             loaders(datasets)
         self.assertEqual(reader.calls, [])
@@ -389,7 +461,9 @@ class LazyBatchTests(unittest.TestCase):
         Why: Distinct file or record identities do not establish scientific independence.
         """
         datasets, reader = roles()
-        datasets["val"] = replace(datasets["val"], references=(RecordRef("record-4", "group-0"),))
+        datasets["val"] = replace(
+            datasets["val"], references=(RecordRef("record-4", "group-0"),)
+        )
         with self.assertRaisesRegex(ValueError, "group"):
             loaders(datasets)
         self.assertEqual(reader.calls, [])
@@ -450,9 +524,14 @@ class LazyBatchTests(unittest.TestCase):
         """
         datasets, reader = roles(forecast=task(fields=("a", "b")))
         for names in (("b", "a"), ("a", "b", "a")):
-            channels = tuple(Channel(name, str(index), None) for index, name in enumerate(names))
+            channels = tuple(
+                Channel(name, str(index), None) for index, name in enumerate(names)
+            )
             with self.subTest(names=names), self.assertRaises(ValueError):
-                loaders(datasets, layout=layout(shape=(3, 2, 3, len(names)), channels=channels))
+                loaders(
+                    datasets,
+                    layout=layout(shape=(3, 2, 3, len(names)), channels=channels),
+                )
         self.assertEqual(reader.calls, [])
 
     def test_each_role_rejects_mismatched_shape_on_access(self):
@@ -485,7 +564,10 @@ class LazyBatchTests(unittest.TestCase):
         specs = {f"record-{i}": {"components": ("x", "y")} for i in range(9)}
         specs["record-5"]["components"] = ("y", "x")
         datasets, _ = roles(SpecReader(specs))
-        declared = layout(shape=(3, 2, 3, 2), channels=(Channel("state", "x", "Pa"), Channel("state", "y", "Pa")))
+        declared = layout(
+            shape=(3, 2, 3, 2),
+            channels=(Channel("state", "x", "Pa"), Channel("state", "y", "Pa")),
+        )
         iterator = iter(loaders(datasets, layout=declared, batch_size=1).val)
         next(iterator)
         with self.assertRaisesRegex(ValueError, "record-5"):
@@ -515,7 +597,11 @@ class LazyBatchTests(unittest.TestCase):
         Expect: The second batch raises ValueError naming record-five.
         Why: Variable observation times remain meaningful only when their units are preserved.
         """
-        datasets, _ = roles(SpecReader({"record-5": {"coordinate_units": {"time": "ms", "x": "m", "y": "m"}}}))
+        datasets, _ = roles(
+            SpecReader(
+                {"record-5": {"coordinate_units": {"time": "ms", "x": "m", "y": "m"}}}
+            )
+        )
         iterator = iter(loaders(datasets, batch_size=1).val)
         next(iterator)
         with self.assertRaisesRegex(ValueError, "record-5"):
@@ -530,7 +616,11 @@ class LazyBatchTests(unittest.TestCase):
         Expect: Both records retain exact stored values without rejection or interpolation.
         Why: Helmholtz and other external trajectories need not share one global time cadence.
         """
-        datasets, _ = roles(SpecReader({"record-5": {"times": [3, 4, 8, 20], "x": [-4, 9], "y": [7, 2, -3]}}))
+        datasets, _ = roles(
+            SpecReader(
+                {"record-5": {"times": [3, 4, 8, 20], "x": [-4, 9], "y": [7, 2, -3]}}
+            )
+        )
         context, targets = next(iter(loaders(datasets).val))
         self.assertEqual(context[:, 0, 0, 0, 0].tolist(), [4000, 5000])
         self.assertEqual(targets[:, :, 0, 0, 0].tolist(), [[4100, 4200], [5100, 5200]])
@@ -544,7 +634,9 @@ class LazyBatchTests(unittest.TestCase):
         Expect: The first succeeds and the original failure propagates on the second.
         Why: Corrupt external records must not be skipped or replaced with cached samples.
         """
-        datasets, reader = roles(SpecReader({"record-5": {"error": "fixture source unavailable"}}))
+        datasets, reader = roles(
+            SpecReader({"record-5": {"error": "fixture source unavailable"}})
+        )
         iterator = iter(loaders(datasets, batch_size=1).val)
         next(iterator)
         with self.assertRaisesRegex(RuntimeError, "fixture source unavailable"):
@@ -561,8 +653,15 @@ class LazyBatchTests(unittest.TestCase):
         Why: Distributed training must not duplicate official records to pad a sampler.
         """
         datasets, _ = roles(counts=(8, 4, 4))
-        ranks = [loaders(datasets, world_size=2, rank=rank, batch_size=3) for rank in range(2)]
-        for role, expected in (("train", range(8)), ("val", range(8, 12)), ("test", range(12, 16))):
+        ranks = [
+            loaders(datasets, world_size=2, rank=rank, batch_size=3)
+            for rank in range(2)
+        ]
+        for role, expected in (
+            ("train", range(8)),
+            ("val", range(8, 12)),
+            ("test", range(12, 16)),
+        ):
             observed = [observed_ids(getattr(rank, role)) for rank in ranks]
             self.assertTrue(set(observed[0]).isdisjoint(observed[1]))
             self.assertCountEqual(observed[0] + observed[1], expected)
@@ -644,8 +743,15 @@ class LoaderOptionsTests(unittest.TestCase):
         Expect: TypeError or ValueError rejects each invalid setting.
         Why: Ambiguous truthy settings or impossible persistent workers must fail at setup.
         """
-        for options in ({"persistent_workers": 1}, {"persistent_workers": "yes"}, {"persistent_workers": True}):
-            with self.subTest(options=options), self.assertRaises((TypeError, ValueError)):
+        for options in (
+            {"persistent_workers": 1},
+            {"persistent_workers": "yes"},
+            {"persistent_workers": True},
+        ):
+            with (
+                self.subTest(options=options),
+                self.assertRaises((TypeError, ValueError)),
+            ):
                 loaders(**options)
 
     def test_prefetch_factor_requires_a_positive_python_integer(self):
@@ -671,7 +777,9 @@ class LoaderOptionsTests(unittest.TestCase):
         Why: Device-transfer preparation must be configurable without implicit truth coercion.
         """
         result = loaders(pin_memory=True)
-        self.assertTrue(all(getattr(result, name).pin_memory for name in ("train", "val", "test")))
+        self.assertTrue(
+            all(getattr(result, name).pin_memory for name in ("train", "val", "test"))
+        )
         for value in (1, "yes", None):
             with self.subTest(value=value), self.assertRaises(TypeError):
                 loaders(pin_memory=value)
@@ -685,10 +793,15 @@ class LoaderOptionsTests(unittest.TestCase):
         Expect: TypeError or ValueError rejects each invalid declaration.
         Why: Process startup must not silently substitute another execution method.
         """
-        for options in ({"multiprocessing_context": "spawn"},
-                        {"workers": 1, "multiprocessing_context": "not-a-method"},
-                        {"workers": 1, "multiprocessing_context": 2}):
-            with self.subTest(options=options), self.assertRaises((TypeError, ValueError)):
+        for options in (
+            {"multiprocessing_context": "spawn"},
+            {"workers": 1, "multiprocessing_context": "not-a-method"},
+            {"workers": 1, "multiprocessing_context": 2},
+        ):
+            with (
+                self.subTest(options=options),
+                self.assertRaises((TypeError, ValueError)),
+            ):
                 loaders(**options)
 
     def test_spawn_rejects_unpicklable_reader_before_reads_or_workers(self):
@@ -701,8 +814,10 @@ class LoaderOptionsTests(unittest.TestCase):
         Why: Reader ownership limitations should fail before an opaque worker-start exception.
         """
         reader = SpecReader()
+
         def local_reader(record_id):
             return reader(record_id)
+
         datasets, _ = roles(local_reader)
         with self.assertRaisesRegex(TypeError, "(?i)pickl|serializ"):
             loaders(datasets, workers=1, multiprocessing_context="spawn")
@@ -719,7 +834,10 @@ class LoaderOptionsTests(unittest.TestCase):
         """
         for value in (0, -1, True, 1.5):
             datasets, reader = roles()
-            with self.subTest(value=value), self.assertRaisesRegex((TypeError, ValueError), "batch_size"):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex((TypeError, ValueError), "batch_size"),
+            ):
                 loaders(datasets, batch_size=value)
             self.assertEqual(reader.calls, [])
 
@@ -734,7 +852,10 @@ class LoaderOptionsTests(unittest.TestCase):
         """
         for value in (-1, True, 1.5):
             datasets, reader = roles()
-            with self.subTest(value=value), self.assertRaisesRegex((TypeError, ValueError), "workers"):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex((TypeError, ValueError), "workers"),
+            ):
                 loaders(datasets, workers=value)
             self.assertEqual(reader.calls, [])
 
@@ -749,7 +870,10 @@ class LoaderOptionsTests(unittest.TestCase):
         """
         for value in (-1, True, 1.5):
             datasets, reader = roles()
-            with self.subTest(value=value), self.assertRaisesRegex((TypeError, ValueError), "seed"):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex((TypeError, ValueError), "seed"),
+            ):
                 loaders(datasets, seed=value)
             self.assertEqual(reader.calls, [])
 
@@ -764,7 +888,10 @@ class LoaderOptionsTests(unittest.TestCase):
         """
         for value in (0, -1, True, 1.5):
             datasets, reader = roles()
-            with self.subTest(value=value), self.assertRaisesRegex((TypeError, ValueError), "world_size"):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex((TypeError, ValueError), "world_size"),
+            ):
                 loaders(datasets, world_size=value)
             self.assertEqual(reader.calls, [])
 
@@ -779,7 +906,10 @@ class LoaderOptionsTests(unittest.TestCase):
         """
         for value in (-1, True, 1.5, 1):
             datasets, reader = roles()
-            with self.subTest(value=value), self.assertRaisesRegex((TypeError, ValueError), "rank"):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex((TypeError, ValueError), "rank"),
+            ):
                 loaders(datasets, rank=value)
             self.assertEqual(reader.calls, [])
 
@@ -793,10 +923,15 @@ class LoaderOptionsTests(unittest.TestCase):
         Why: Omitting the context must not bypass preflight or silently force fork.
         """
         reader = SpecReader()
+
         def local_reader(record_id):
             return reader(record_id)
+
         datasets, _ = roles(local_reader)
-        with patch("operatorbench.batches.multiprocessing.get_start_method", return_value="spawn"):
+        with patch(
+            "operatorbench.data.batches.multiprocessing.get_start_method",
+            return_value="spawn",
+        ):
             with self.assertRaisesRegex(TypeError, "(?i)pickl|serializ"):
                 loaders(datasets, workers=1)
         self.assertEqual(reader.calls, [])
@@ -812,10 +947,15 @@ class WorkerIntegrationTests(unittest.TestCase):
         Expect: Records four, five and six retain their exact expected order and values.
         Why: A successful pickle preflight alone does not establish actual worker interoperability.
         """
-        result = loaders(workers=1, multiprocessing_context="spawn", persistent_workers=False)
+        result = loaders(
+            workers=1, multiprocessing_context="spawn", persistent_workers=False
+        )
         self.assertEqual(observed_ids(result.val), [4, 5, 6])
 
-    @unittest.skipUnless("fork" in multiprocessing.get_all_start_methods(), "fork is unavailable on this platform")
+    @unittest.skipUnless(
+        "fork" in multiprocessing.get_all_start_methods(),
+        "fork is unavailable on this platform",
+    )
     def test_fork_reader_supports_unpicklable_generated_mapping(self):
         """This test aims to verify that fork workers support existing immutable generated records.
 
@@ -827,7 +967,12 @@ class WorkerIntegrationTests(unittest.TestCase):
         """
         records = {f"record-{i}": SpecReader()(f"record-{i}") for i in range(9)}
         datasets, _ = roles(records.__getitem__)
-        result = loaders(datasets, workers=1, multiprocessing_context="fork", persistent_workers=False)
+        result = loaders(
+            datasets,
+            workers=1,
+            multiprocessing_context="fork",
+            persistent_workers=False,
+        )
         self.assertEqual(observed_ids(result.val), [4, 5, 6])
 
     def test_persistent_workers_reuse_processes_across_epochs(self):
@@ -840,11 +985,15 @@ class WorkerIntegrationTests(unittest.TestCase):
         Why: Reusing real readers avoids process startup overhead without timing-based assertions.
         """
         datasets, _ = roles(SpecReader(report_pid=True), counts=(4, 6, 2))
-        result = loaders(datasets, workers=2, batch_size=1, multiprocessing_context="spawn")
+        result = loaders(
+            datasets, workers=2, batch_size=1, multiprocessing_context="spawn"
+        )
         try:
             epochs = []
             for _ in range(2):
-                epochs.append([int(context[0, 0, 0, 0, 0]) for context, _ in result.val])
+                epochs.append(
+                    [int(context[0, 0, 0, 0, 0]) for context, _ in result.val]
+                )
             self.assertEqual(epochs[0], epochs[1])
             self.assertEqual(len(set(epochs[0])), 2)
             self.assertNotIn(os.getpid(), epochs[0])
@@ -861,17 +1010,31 @@ class WorkerIntegrationTests(unittest.TestCase):
         Expect: Each role contains only its exact native samples and frame values.
         Why: Synthetic adapters alone do not exercise the native HDF5 reader and official splits.
         """
-        with tempfile.TemporaryDirectory(prefix="operatorbench-lazy-well-") as directory:
+        with tempfile.TemporaryDirectory(
+            prefix="operatorbench-lazy-well-"
+        ) as directory:
             collection, datasets, declared = well_roles(Path(directory))
             result = loaders(datasets, layout=declared, batch_size=1)
-            for role, expected in (("train", [0, 1]), ("val", [10, 11]), ("test", [20, 21])):
+            for role, expected in (
+                ("train", [0, 1]),
+                ("val", [10, 11]),
+                ("test", [20, 21]),
+            ):
                 self.assertCountEqual(observed_ids(getattr(result, role)), expected)
             context, targets = next(iter(result.val))
             self.assertEqual(context[0, 0, 1, 2, 0].item(), 10012)
             self.assertEqual(targets[0, :, 1, 2, 0].tolist(), [10112, 10212])
-            self.assertEqual(collection.read(collection.membership.val[0].record_id).provenance["official_split"], "valid")
+            self.assertEqual(
+                collection.read(collection.membership.val[0].record_id).provenance[
+                    "official_split"
+                ],
+                "valid",
+            )
 
-    @unittest.skipUnless("fork" in multiprocessing.get_all_start_methods(), "fork is unavailable on this platform")
+    @unittest.skipUnless(
+        "fork" in multiprocessing.get_all_start_methods(),
+        "fork is unavailable on this platform",
+    )
     def test_fork_workers_read_well_files_on_demand(self):
         """This test aims to verify that actual fork workers can read native Well trajectories.
 
@@ -881,10 +1044,17 @@ class WorkerIntegrationTests(unittest.TestCase):
         Expect: The native validation records ten and eleven arrive in order.
         Why: Large HDF5 sources need verified worker I/O, not only synthetic reader support.
         """
-        with tempfile.TemporaryDirectory(prefix="operatorbench-lazy-well-worker-") as directory:
+        with tempfile.TemporaryDirectory(
+            prefix="operatorbench-lazy-well-worker-"
+        ) as directory:
             _, datasets, declared = well_roles(Path(directory))
-            result = loaders(datasets, layout=declared, workers=1,
-                             multiprocessing_context="fork", persistent_workers=False)
+            result = loaders(
+                datasets,
+                layout=declared,
+                workers=1,
+                multiprocessing_context="fork",
+                persistent_workers=False,
+            )
             self.assertEqual(observed_ids(result.val), [10, 11])
 
 

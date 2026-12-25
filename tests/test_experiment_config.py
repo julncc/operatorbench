@@ -9,9 +9,13 @@ import unittest
 
 import torch
 
-from operatorbench.experiment_config import load_experiment, selected_case
-from operatorbench.case_data import load_source_case
-from operatorbench.model_config import load_model
+from operatorbench.experiments.experiment_config import (
+    load_comparison,
+    load_experiment,
+    selected_case,
+)
+from operatorbench.data.case_data import load_source_case
+from operatorbench.models.model_config import load_model
 from operatorbench.models import LSNO
 
 EXAMPLE = Path(__file__).resolve().parent / "fixtures" / "single_experiment.json"
@@ -60,7 +64,7 @@ class ExperimentConfigTests(unittest.TestCase):
         Test ID: EC03
         Given: Training settings containing only the relative L2 loss.
         When: Load the configuration.
-        Expect: Epoch, optimizer, scheduler, batch and clipping settings are present.
+        Expect: Epoch, optimizer, scheduler, batch, clipping and window defaults are present.
         Why: A saved resolved configuration must show the settings used by training.
         """
         self.config["training"] = {"loss": "relative_l2"}
@@ -76,6 +80,8 @@ class ExperimentConfigTests(unittest.TestCase):
                 "scheduler_gamma": 0.5,
                 "gradient_clip_val": 10.0,
                 "checkpoint_steps": True,
+                "rollout_steps": None,
+                "window_stride": 1,
             },
         )
 
@@ -407,7 +413,9 @@ class ExperimentConfigTests(unittest.TestCase):
         case["source"]["n_records"] = 6
         case["source"]["parameters"]["N"] = 8
         settings = self.load()
-        loaded = load_source_case(selected_case(settings), settings["run"]["fold"], workers=1)
+        loaded = load_source_case(
+            selected_case(settings), settings["run"]["fold"], workers=1
+        )
         self.assertEqual(tuple(loaded.train.trajectories.shape), (2, 50, 8, 8, 1))
 
     def test_model_defaults_keep_original_initialization(self):
@@ -543,10 +551,14 @@ class ExperimentConfigTests(unittest.TestCase):
     def well_case(self):
         """Use an unread local Well declaration with two selected fields."""
         return {
-            "name": "well", "artifact_path": "runs/well",
+            "name": "well",
+            "artifact_path": "runs/well",
             "source": {
-                "kind": "external", "provider": "the_well", "source_id": "well",
-                "dataset_id": "release-a", "dataset_name": "helmholtz_staircase",
+                "kind": "external",
+                "provider": "the_well",
+                "source_id": "well",
+                "dataset_id": "release-a",
+                "dataset_name": "helmholtz_staircase",
                 "data_path": "raw/well",
             },
             "split": {"policy": "official"},
@@ -582,7 +594,9 @@ class ExperimentConfigTests(unittest.TestCase):
         Why: Random temporal windows must not reread complete HDF5 trajectories.
         """
         self.config["data"]["cases"].append(self.well_case())
-        with self.assertRaisesRegex(ValueError, "Well cases require pretraining.enabled=False"):
+        with self.assertRaisesRegex(
+            ValueError, "Well cases require pretraining.enabled=False"
+        ):
             self.load()
 
     def test_default_selection_uses_first_case_and_its_first_fold(self):
@@ -615,7 +629,9 @@ class ExperimentConfigTests(unittest.TestCase):
         self.config["model"]["parameters"]["history"] = 2
         self.path.write_text(json.dumps(self.config))
         resolved = load_experiment(self.path, case_index=1)
-        self.assertEqual((resolved["run"]["case"], resolved["run"]["fold"]), ("other", 3))
+        self.assertEqual(
+            (resolved["run"]["case"], resolved["run"]["fold"]), ("other", 3)
+        )
 
     def test_case_index_does_not_replace_explicit_incompatible_fold(self):
         """This test aims to verify that CLI case selection preserves explicit fold intent.
@@ -669,8 +685,12 @@ class ExperimentConfigTests(unittest.TestCase):
         Expect: All four controls retain their explicit values.
         Why: The runner must receive the user's memory and worker choices.
         """
-        controls = dict(pin_memory=True, persistent_workers=True, prefetch_factor=3,
-                        multiprocessing_context=multiprocessing.get_all_start_methods()[0])
+        controls = dict(
+            pin_memory=True,
+            persistent_workers=True,
+            prefetch_factor=3,
+            multiprocessing_context=multiprocessing.get_all_start_methods()[0],
+        )
         self.config["execution"].update(controls)
         execution = self.load()["execution"]
         self.assertEqual({key: execution[key] for key in controls}, controls)
@@ -743,7 +763,9 @@ class ExperimentConfigTests(unittest.TestCase):
         Why: Unsupported process methods must fail before workers are launched.
         """
         self.config["execution"]["multiprocessing_context"] = "missing-context"
-        with self.assertRaisesRegex(ValueError, "multiprocessing_context is not available"):
+        with self.assertRaisesRegex(
+            ValueError, "multiprocessing_context is not available"
+        ):
             self.load()
 
     def test_context_requires_workers(self):
@@ -755,8 +777,10 @@ class ExperimentConfigTests(unittest.TestCase):
         Expect: A ValueError names the context and worker requirement.
         Why: A synchronous loader must not silently ignore process settings.
         """
-        self.config["execution"].update(workers=0,
-            multiprocessing_context=multiprocessing.get_all_start_methods()[0])
+        self.config["execution"].update(
+            workers=0,
+            multiprocessing_context=multiprocessing.get_all_start_methods()[0],
+        )
         with self.assertRaisesRegex(ValueError, "multiprocessing_context requires"):
             self.load()
 
@@ -812,6 +836,106 @@ class ExperimentConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "diffusion.*overlap.*well"):
             self.load()
         self.assertFalse((raw / "generated").exists())
+
+    def test_explicit_training_window_policy_is_saved(self):
+        """This test aims to verify that resolved settings retain the training window policy.
+
+        Test ID: EC53
+        Given: Fifty selected frames, history ten, rollout length ten and stride three.
+        When: Load the experiment and load its resolved settings again.
+        Expect: Both loads retain rollout_steps ten and window_stride three.
+        Why: Workers and resume verification must use the exact requested window starts.
+        """
+        self.config["training"].update(rollout_steps=10, window_stride=3)
+        settings = self.load()
+        self.assertEqual(settings["training"]["rollout_steps"], 10)
+        self.assertEqual(settings["training"]["window_stride"], 3)
+        self.assertEqual(self.load(settings), settings)
+
+    def test_training_rollout_length_requires_positive_integer_or_none(self):
+        """This test aims to verify that training rollout length rejects unusable horizons.
+
+        Test ID: EC54
+        Given: Rollout lengths zero, negative one, true, 1.5 and the string ten.
+        When: Load each experiment.
+        Expect: Each fails with an error naming training.rollout_steps.
+        Why: Every training window must predict a positive integral number of frames.
+        """
+        for value in (0, -1, True, 1.5, "10"):
+            with self.subTest(rollout_steps=value):
+                self.config["training"]["rollout_steps"] = value
+                with self.assertRaisesRegex(
+                    (TypeError, ValueError), "training.rollout_steps"
+                ):
+                    self.load()
+
+    def test_training_window_stride_requires_positive_integer(self):
+        """This test aims to verify that training window stride rejects invalid starts.
+
+        Test ID: EC55
+        Given: Strides zero, negative one, true, 1.5 and None.
+        When: Load each experiment.
+        Expect: Each fails with an error naming training.window_stride.
+        Why: A deterministic window sequence needs a positive integral start increment.
+        """
+        for value in (0, -1, True, 1.5, None):
+            with self.subTest(window_stride=value):
+                self.config["training"]["window_stride"] = value
+                with self.assertRaisesRegex(
+                    (TypeError, ValueError), "training.window_stride"
+                ):
+                    self.load()
+
+    def test_training_rollout_may_equal_all_remaining_frames(self):
+        """This test aims to verify that a full-prefix training horizon remains valid.
+
+        Test ID: EC56
+        Given: Fifty selected frames, history ten and rollout length forty.
+        When: Load the experiment.
+        Expect: The explicit forty-step horizon is retained.
+        Why: Configurable windows must still support one complete trajectory forecast.
+        """
+        self.config["training"]["rollout_steps"] = 40
+        self.assertEqual(self.load()["training"]["rollout_steps"], 40)
+
+    def test_training_rollout_must_fit_every_declared_case(self):
+        """This test aims to verify that every case can supply the shared training horizon.
+
+        Test ID: EC57
+        Given: Selected diffusion has forty targets and an unselected Well case has five.
+        When: Load a global ten-step training horizon with pretraining disabled.
+        Expect: A ValueError names the Well case and its available five frames.
+        Why: A campaign must reject incompatible later cases before starting any source work.
+        """
+        case = self.well_case()
+        case["task"]["frames"] = 15
+        self.config["data"]["cases"].append(case)
+        self.config["pretraining"]["enabled"] = False
+        self.config["training"]["rollout_steps"] = 10
+        with self.assertRaisesRegex(
+            ValueError, "training.rollout_steps.*well.*\\(5\\)"
+        ):
+            self.load()
+        self.assertFalse((self.path.parent / "raw").exists())
+
+    def test_comparison_rollout_must_fit_every_declared_case(self):
+        """This test aims to verify that comparison loading validates training horizon capacity.
+
+        Test ID: EC58
+        Given: A model comparison with fifty frames, history ten and rollout forty-one.
+        When: Load its configuration without preparing data.
+        Expect: A ValueError identifies diffusion and its forty available target frames.
+        Why: Comparison campaigns must enforce the same window contract as single-model runs.
+        """
+        model = self.config.pop("model")
+        self.config["models"] = {model["model"]: model["parameters"]}
+        self.config["visualization"] = {"trajectories_per_role": 1}
+        self.config["training"]["rollout_steps"] = 41
+        self.path.write_text(json.dumps(self.config))
+        with self.assertRaisesRegex(
+            ValueError, "training.rollout_steps.*diffusion.*\\(40\\)"
+        ):
+            load_comparison(self.path)
 
 
 if __name__ == "__main__":

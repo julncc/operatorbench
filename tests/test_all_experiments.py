@@ -15,19 +15,21 @@ from datum.config import GeneratedSourceConfig
 from datum.records import RecordRef
 from datum.sources.generated import generate
 from datum.splits import make_split_plan
-from operatorbench.case_data import load_source_case
-from operatorbench.data_config import parse_case_config
-from operatorbench.batches import TrajectoryLayout
-from operatorbench.trajectories import Channel
-from operatorbench.experiment_config import load_comparison
-from operatorbench.runner import (
+from operatorbench.data.case_data import load_source_case
+from operatorbench.data.data_config import parse_case_config
+from operatorbench.data.batches import TrajectoryLayout
+from operatorbench.data.trajectories import Channel
+from operatorbench.experiments.experiment_config import load_comparison
+from operatorbench.experiments.comparisons import (
     _comparison_model_settings,
-    _joint_module,
-    _model,
-    _pretraining_module,
     _same_comparison_plan,
     run_all_comparisons,
     run_comparison,
+)
+from operatorbench.experiments.run_models import (
+    _joint_module,
+    _model,
+    _pretraining_module,
 )
 
 CONFIG = Path(__file__).resolve().parents[1] / "examples" / "all_experiments.json"
@@ -35,20 +37,39 @@ CONFIG = Path(__file__).resolve().parents[1] / "examples" / "all_experiments.jso
 
 def model_case(values):
     """Describe only the data dimensions consumed by model configuration."""
-    channels = tuple(Channel("state", f"component-{i}", None) for i in range(values.shape[-1]))
-    return SimpleNamespace(name="case", path=Path("/tmp/case"), fold=0, history=10,
-        layout=TrajectoryLayout(tuple(values.shape[1:]), channels, (None, None, None)))
+    channels = tuple(
+        Channel("state", f"component-{i}", None) for i in range(values.shape[-1])
+    )
+    return SimpleNamespace(
+        name="case",
+        path=Path("/tmp/case"),
+        fold=0,
+        history=10,
+        layout=TrajectoryLayout(tuple(values.shape[1:]), channels, (None, None, None)),
+    )
 
 
 def forced_flow_case():
-    """Declare a deferred generated recipe to test errors before generation."""
+    """Declare a forced-flow source with explicit solve and observation grids."""
     return {
-        "name": "forced_navier_stokes", "artifact_path": "/tmp/forced-flow-template",
+        "name": "forced_navier_stokes",
+        "artifact_path": "/tmp/forced-flow-template",
         "source": {
-            "kind": "generated", "provider": "datum", "source_id": "forced-flow",
-            "problem": "forced_navier_stokes", "n_records": 1280, "generation_seed": 31,
-            "parameters": {"N": 64, "solve_N": 256, "T": 50, "dt": 1.0,
-                           "solver_dt": 0.0001, "nu": 0.001, "max_steps": 500000},
+            "kind": "generated",
+            "provider": "datum",
+            "source_id": "forced-flow",
+            "problem": "forced_navier_stokes",
+            "n_records": 1280,
+            "generation_seed": 31,
+            "parameters": {
+                "N": 64,
+                "solve_N": 256,
+                "T": 50,
+                "dt": 1.0,
+                "solver_dt": 0.0001,
+                "nu": 0.001,
+                "max_steps": 500000,
+            },
         },
         "task": {"fields": ["state"], "history": 10, "frames": 50},
         "split": {"policy": "group_kfold", "n_splits": 5, "seed": 43},
@@ -149,7 +170,9 @@ class AllExperimentsTests(unittest.TestCase):
         for loss in ("mse", "relative_l2"):
             with (
                 self.subTest(loss=loss),
-                patch("operatorbench.runner.RolloutTraining") as constructor,
+                patch(
+                    "operatorbench.experiments.run_models.RolloutTraining"
+                ) as constructor,
             ):
                 settings = deepcopy(self.plan["experiment"])
                 settings["training"]["loss"] = loss
@@ -168,7 +191,9 @@ class AllExperimentsTests(unittest.TestCase):
         for loss in ("mse", "relative_l2"):
             with (
                 self.subTest(loss=loss),
-                patch("operatorbench.runner.TransportPretraining") as constructor,
+                patch(
+                    "operatorbench.experiments.run_models.TransportPretraining"
+                ) as constructor,
             ):
                 settings = deepcopy(self.plan["experiment"])
                 settings["training"]["loss"] = loss
@@ -206,7 +231,8 @@ class AllExperimentsTests(unittest.TestCase):
             path = Path(directory) / "experiment.json"
             path.write_text(json.dumps(config))
             with patch(
-                "operatorbench.runner.run_comparison", return_value=Path("output")
+                "operatorbench.experiments.comparisons.run_comparison",
+                return_value=Path("output"),
             ) as run:
                 run_all_comparisons(path)
         self.assertEqual([call.args[1] for call in run.call_args_list], list(range(15)))
@@ -238,7 +264,9 @@ class AllExperimentsTests(unittest.TestCase):
             "advection_anisotropic_ridge",
         }
         self.assertEqual({case["name"] for case in self.cases}, expected)
-        self.assertEqual(len({case["artifact_path"] for case in self.cases}), len(expected))
+        self.assertEqual(
+            len({case["artifact_path"] for case in self.cases}), len(expected)
+        )
 
     def test_each_case_uses_requested_trajectory_count_and_observations(self):
         """This test aims to verify that every case requests the same trajectory and time settings.
@@ -255,14 +283,14 @@ class AllExperimentsTests(unittest.TestCase):
                 self.assertEqual(source["n_records"], 1280)
                 self.assertEqual(source["parameters"]["T"], 50)
 
-    def test_deferred_recipe_retains_its_numerical_declaration(self):
-        """This test aims to verify that case parsing retains a deferred recipe's numerical settings.
+    def test_forced_recipe_retains_its_numerical_declaration(self):
+        """This test aims to verify that case parsing retains forced-flow numerical settings.
 
         Test ID: AE16
-        Given: An explicit forced_navier_stokes declaration for a recipe that is not implemented.
+        Given: An explicit forced_navier_stokes source declaration.
         When: Parse the canonical case without invoking a solver.
         Expect: It uses a 256-point solve grid, 64-point output, unit observations and 1e-4 integration steps.
-        Why: Configuration validation must preserve numerical intent while recipe availability remains a generation check.
+        Why: Preparation must retain the intended PDE, solve resolution and integration settings.
         """
         source = parse_case_config(forced_flow_case()).source
         self.assertEqual(source.problem, "forced_navier_stokes")
@@ -276,25 +304,32 @@ class AllExperimentsTests(unittest.TestCase):
         """This test aims to verify that generation rejects a declared recipe without a solver.
 
         Test ID: AE18
-        Given: A forced_navier_stokes declaration reduced to a small numerical request.
+        Given: An unknown_recipe declaration reduced to a small numerical request.
         When: Invoke the generated-source dispatcher.
         Expect: A ValueError identifies the unsupported recipe.
         Why: A valid declaration must not silently substitute another PDE implementation.
         """
         source = deepcopy(forced_flow_case()["source"])
+        source["problem"] = "unknown_recipe"
         source["n_records"] = 1
         source["parameters"].update(N=8, solve_N=8, T=2, solver_dt=0.1)
-        with self.assertRaisesRegex(ValueError, "unsupported generated problem.*forced_navier_stokes"):
-            generate(GeneratedSourceConfig(**{key: value for key, value in source.items() if key != "kind"}))
+        with self.assertRaisesRegex(
+            ValueError, "unsupported generated problem.*unknown_recipe"
+        ):
+            generate(
+                GeneratedSourceConfig(
+                    **{key: value for key, value in source.items() if key != "kind"}
+                )
+            )
 
-    def test_source_loader_reports_unimplemented_recipe(self):
-        """This test aims to verify that source-case preparation propagates an unavailable recipe.
+    def test_source_loader_prepares_forced_flow_with_saved_roles(self):
+        """This test aims to verify that source-case preparation supports forced-flow records.
 
         Test ID: AE17
         Given: A small forced_navier_stokes declaration with a valid generated split.
-        When: Load it through the runner's source-case API.
-        Expect: A ValueError identifies the unsupported recipe before a preparation is published.
-        Why: The runner must preserve generation failures instead of training on a substitute.
+        When: Load it through the runner's source-case API and replay its saved preparation.
+        Expect: Six training, two validation and two test trajectories retain all twelve physical observations.
+        Why: The implemented recipe must reach training through public generation and saved membership.
         """
         with tempfile.TemporaryDirectory() as directory:
             case = forced_flow_case()
@@ -305,9 +340,20 @@ class AllExperimentsTests(unittest.TestCase):
             )
             case["task"].update(history=10, frames=12)
             case["split"] = {"policy": "group_kfold", "n_splits": 5, "seed": 43}
-            with self.assertRaisesRegex(ValueError, "unsupported generated problem.*forced_navier_stokes"):
-                load_source_case(parse_case_config(case), 0, workers=1)
-            self.assertFalse((Path(case["artifact_path"]) / "preparation.json").exists())
+            specification = parse_case_config(case)
+            loaded = load_source_case(specification, 0, workers=1)
+            self.assertEqual(
+                [loaded.role_count(role) for role in ("train", "val", "test")],
+                [6, 2, 2],
+            )
+            self.assertEqual(loaded.eager.train.trajectories.shape, (6, 12, 8, 8, 1))
+            np.testing.assert_allclose(loaded.eager.times, np.arange(1, 13) * 0.1)
+            replayed = load_source_case(specification, 0, expected=loaded.snapshot)
+            self.assertEqual(replayed.snapshot, loaded.snapshot)
+            torch.testing.assert_close(
+                replayed.eager.train.trajectories, loaded.eager.train.trajectories,
+                rtol=0, atol=0,
+            )
 
     def test_each_case_can_generate_its_declared_field(self):
         """This test aims to verify that every configured problem can generate its declared field.
@@ -325,7 +371,12 @@ class AllExperimentsTests(unittest.TestCase):
                 source["parameters"]["T"] = 2
                 if source["problem"] == "forced_navier_stokes":
                     source["parameters"].update(N=8, solve_N=8, dt=0.1, solver_dt=0.05)
-                records = generate(GeneratedSourceConfig(**{key: value for key, value in source.items() if key != "kind"}), workers=1)
+                records = generate(
+                    GeneratedSourceConfig(
+                        **{key: value for key, value in source.items() if key != "kind"}
+                    ),
+                    workers=1,
+                )
                 field = records[0].fields[case["task"]["fields"][0]]
                 size = source["parameters"]["N"]
                 channels = 2 if source["problem"] == "controlled_wave" else 1
@@ -348,10 +399,21 @@ class AllExperimentsTests(unittest.TestCase):
                 source = deepcopy(case["source"])
                 source["n_records"] = 1
                 source["parameters"]["T"] = 2
-                records = generate(GeneratedSourceConfig(**{key: value for key, value in source.items() if key != "kind"}), workers=1)
+                records = generate(
+                    GeneratedSourceConfig(
+                        **{key: value for key, value in source.items() if key != "kind"}
+                    ),
+                    workers=1,
+                )
                 field = records[0].fields[case["task"]["fields"][0]]
-                np.testing.assert_allclose(field.coordinates["time"],
-                    [0.0, source["parameters"]["dt"] * source["parameters"].get("stride", 1)])
+                np.testing.assert_allclose(
+                    field.coordinates["time"],
+                    [
+                        0.0,
+                        source["parameters"]["dt"]
+                        * source["parameters"].get("stride", 1),
+                    ],
+                )
 
     def test_model_dimensions_follow_each_data_shape(self):
         """This test aims to verify that all models fit scalar, wave and ridge data dimensions.
@@ -508,7 +570,10 @@ class AllExperimentsTests(unittest.TestCase):
         raw = json.loads(CONFIG.read_text())
         for case, original in zip(self.cases, raw["data"]["cases"]):
             with self.subTest(case=case["name"]):
-                self.assertEqual(Path(case["artifact_path"]), (CONFIG.parent / original["artifact_path"]).resolve())
+                self.assertEqual(
+                    Path(case["artifact_path"]),
+                    (CONFIG.parent / original["artifact_path"]).resolve(),
+                )
 
     def test_campaign_uses_the_requested_training_duration(self):
         """This test aims to verify that each model uses the requested training duration.

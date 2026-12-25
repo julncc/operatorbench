@@ -7,11 +7,12 @@ import lightning.pytorch as pl
 import torch
 from torch.utils.data import DataLoader, Dataset, DistributedSampler
 
-from .batches import _integer, validate_case_data
-from .losses import rollout, rollout_loss
-from .models import LSNO
-from .normalization import copy_scale, normalize
-from .training import make_trainer
+from operatorbench.data.batches import _integer, validate_case_data
+from operatorbench.training.losses import rollout_loss
+from operatorbench.training.rollout import rollout
+from operatorbench.models import LSNO
+from operatorbench.data.normalization import copy_scale, normalize
+from operatorbench.training.rollout_training import _check_gradients, make_trainer
 
 
 class _TrainingWindows(Dataset):
@@ -86,7 +87,8 @@ class TransportPretraining(pl.LightningModule):
     The objective is the selected step loss plus the model's already-weighted
     velocity penalty. If supplied, normalization_scale applies the saved
     training-fitted channel scales to both history and target. Adam has no
-    weight decay or scheduler in this stage.
+    weight decay or scheduler in this stage. Nonfinite gradients or gradient
+    norms stop training before the optimizer can change the warp parameters.
     """
 
     def __init__(self, model, *, loss, learning_rate=0.001, normalization_scale=None):
@@ -115,6 +117,10 @@ class TransportPretraining(pl.LightningModule):
 
     def forward(self, inputs):
         return self.model(inputs)
+
+    def on_before_optimizer_step(self, optimizer):
+        """Reject nonfinite warp gradients before an optimizer update."""
+        _check_gradients(self.model.warp)
 
     def training_step(self, batch, batch_idx):
         if not self.model.warp_only:

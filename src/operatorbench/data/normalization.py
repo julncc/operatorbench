@@ -10,8 +10,8 @@ import torch
 
 from datum.splits import FoldMembership
 
-from .batches import TrajectoryLayout
-from .trajectories import TrajectoryDataset
+from operatorbench.data.batches import TrajectoryLayout
+from operatorbench.data.trajectories import TrajectoryDataset
 
 
 def copy_scale(scale):

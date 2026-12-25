@@ -8,10 +8,13 @@ import matplotlib.pyplot as plt
 from matplotlib.animation import PillowWriter
 import numpy as np
 
-from ..data_config import ForecastConfig
-from ..trajectories import adapt_record
-from .experiment_plots import save_figure
-from .rollout_plots import _display_values, plot_rollout_comparison
+from operatorbench.data.data_config import ForecastConfig
+from operatorbench.data.trajectories import adapt_record
+from operatorbench.visualization.experiment_plots import save_figure
+from operatorbench.visualization.rollout_plots import (
+    _display_values,
+    plot_rollout_comparison,
+)
 
 
 def save_evaluation_gif(reference, predictions, times, path, *, history, stride):

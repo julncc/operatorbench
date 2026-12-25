@@ -18,10 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "datum" / "src"))
 from datum.preparation import load_prepared, prepare_generated
 from datum.records import Field
 from datum.sources.generated import generate
-from operatorbench.data_config import parse_case_config
-from operatorbench.case_data import load_source_case
-from operatorbench.experiment_config import load_experiment, selected_case
-from operatorbench.trajectories import adapt_record
+from operatorbench.data.data_config import parse_case_config
+from operatorbench.data.case_data import load_source_case
+from operatorbench.experiments.experiment_config import load_experiment, selected_case
+from operatorbench.data.trajectories import adapt_record
 
 
 def request():
@@ -65,7 +65,10 @@ class DataTests(unittest.TestCase):
             "data": self.config,
             "model": {
                 "model": "fno",
-                "parameters": {"in_channels": self.rollout["history"], "out_channels": 1},
+                "parameters": {
+                    "in_channels": self.rollout["history"],
+                    "out_channels": 1,
+                },
             },
             "training": {"loss": "mse"},
             "pretraining": {"enabled": False},
@@ -111,7 +114,7 @@ class DataTests(unittest.TestCase):
         self.config["workers"] = 2
         self.write_config()
         with patch(
-            "operatorbench.case_data.prepare_generated", wraps=prepare_generated
+            "operatorbench.data.case_data.prepare_generated", wraps=prepare_generated
         ) as prepare:
             self.load()
         self.assertEqual(prepare.call_args.kwargs["workers"], 2)
@@ -129,7 +132,7 @@ class DataTests(unittest.TestCase):
         self.config["workers"] = 2
         self.write_config()
         with patch(
-            "operatorbench.case_data.prepare_generated",
+            "operatorbench.data.case_data.prepare_generated",
             side_effect=AssertionError("unexpected generation"),
         ):
             self.load()
@@ -249,7 +252,7 @@ class DataTests(unittest.TestCase):
         self.fold = 3
         self.write_config()
         with patch(
-            "operatorbench.case_data.prepare_generated",
+            "operatorbench.data.case_data.prepare_generated",
             side_effect=AssertionError("unexpected generation"),
         ):
             with self.assertRaisesRegex(ValueError, "run.fold 3 is not selected"):
@@ -525,7 +528,9 @@ class DataTests(unittest.TestCase):
         Expect: Each role contains 50 frames and the history length is 10.
         Why: The configuration should work without a large simulation or repository data.
         """
-        example = Path(__file__).resolve().parent / "fixtures" / "single_experiment.json"
+        example = (
+            Path(__file__).resolve().parent / "fixtures" / "single_experiment.json"
+        )
         raw = json.loads(example.read_text())["data"]["cases"][0]
         raw["split"]["n_splits"] = 3
         raw["source"]["n_records"] = 6
@@ -548,7 +553,9 @@ class DataTests(unittest.TestCase):
         """
         self.rollout["frames"] = 4
         self.write_config()
-        with self.assertRaisesRegex(ValueError, "has only 3 frames, but task.frames requests 4"):
+        with self.assertRaisesRegex(
+            ValueError, "has only 3 frames, but task.frames requests 4"
+        ):
             self.load()
 
     def test_rollout_rejects_history_without_targets_before_generation(self):
@@ -563,7 +570,7 @@ class DataTests(unittest.TestCase):
         self.rollout["history"] = 3
         self.write_config()
         with patch(
-            "operatorbench.case_data.prepare_generated",
+            "operatorbench.data.case_data.prepare_generated",
             side_effect=AssertionError("unexpected generation"),
         ):
             with self.assertRaisesRegex(ValueError, "task.history must be less"):
@@ -643,8 +650,12 @@ class DataTests(unittest.TestCase):
             )
         for role in (case.train, case.val, case.test):
             for index, record_id in enumerate(role.record_ids):
-                expected = originals[record_id].fields["state"].values.transpose(0, 2, 3, 1)
-                np.testing.assert_array_equal(role.trajectories[index].numpy(), expected)
+                expected = (
+                    originals[record_id].fields["state"].values.transpose(0, 2, 3, 1)
+                )
+                np.testing.assert_array_equal(
+                    role.trajectories[index].numpy(), expected
+                )
 
 
 if __name__ == "__main__":

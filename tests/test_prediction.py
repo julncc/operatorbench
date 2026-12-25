@@ -7,7 +7,10 @@ import unittest
 import numpy as np
 import torch
 
-from operatorbench.prediction import predict_trajectory, restore_prediction_model
+from operatorbench.inference.prediction import (
+    predict_trajectory,
+    restore_prediction_model,
+)
 
 
 class Increment(torch.nn.Module):
@@ -30,7 +33,9 @@ class PredictionTests(unittest.TestCase):
         Expect: Both target choices produce exactly [5, 6, 7].
         Why: Plotting and evaluation must use autoregression without target leakage.
         """
-        first = torch.tensor([2, 4, 100, 200, 300], dtype=torch.float32).reshape(5, 1, 1, 1)
+        first = torch.tensor([2, 4, 100, 200, 300], dtype=torch.float32).reshape(
+            5, 1, 1, 1
+        )
         second = first.clone()
         second[2:] = -1000
         expected = np.array([5, 6, 7], dtype=np.float32).reshape(3, 1, 1, 1)
@@ -53,8 +58,12 @@ class PredictionTests(unittest.TestCase):
         static = torch.tensor([[0, 1], [1, 0]], dtype=torch.float32).unsqueeze(-1)
         expected = np.stack([4 + 2 * step * (static.numpy() + 1) for step in (1, 2, 3)])
         actual = predict_trajectory(
-            StaticIncrement(), "cpu", values, 2,
-            normalization_scale=torch.tensor([2.0]), static_fields=static,
+            StaticIncrement(),
+            "cpu",
+            values,
+            2,
+            normalization_scale=torch.tensor([2.0]),
+            static_fields=static,
         )
         np.testing.assert_array_equal(actual, expected)
 
@@ -102,9 +111,14 @@ class PredictionCheckpointTests(unittest.TestCase):
         """
         self.write_checkpoint()
         model, scale = restore_prediction_model(
-            torch.nn.Conv2d(1, 1, 1, bias=False), self.path, "cpu", normalization="none",
+            torch.nn.Conv2d(1, 1, 1, bias=False),
+            self.path,
+            "cpu",
+            normalization="none",
         )
-        torch.testing.assert_close(model(torch.tensor([[[[2.0]]]])), torch.tensor([[[[6.0]]]]))
+        torch.testing.assert_close(
+            model(torch.tensor([[[[2.0]]]])), torch.tensor([[[[6.0]]]])
+        )
         self.assertFalse(model.training)
         self.assertIsNone(scale)
 
@@ -119,7 +133,10 @@ class PredictionCheckpointTests(unittest.TestCase):
         """
         self.write_checkpoint(torch.tensor([4.0]))
         _, scale = restore_prediction_model(
-            torch.nn.Conv2d(1, 1, 1, bias=False), self.path, "cpu", normalization="max_abs",
+            torch.nn.Conv2d(1, 1, 1, bias=False),
+            self.path,
+            "cpu",
+            normalization="max_abs",
         )
         torch.testing.assert_close(scale, torch.tensor([4.0]))
 
@@ -133,9 +150,14 @@ class PredictionCheckpointTests(unittest.TestCase):
         Why: Saved-model comparison must not silently forecast in incorrect physical units.
         """
         self.write_checkpoint()
-        with self.assertRaisesRegex(ValueError, "normalized model checkpoint has no scale"):
+        with self.assertRaisesRegex(
+            ValueError, "normalized model checkpoint has no scale"
+        ):
             restore_prediction_model(
-                torch.nn.Conv2d(1, 1, 1, bias=False), self.path, "cpu", normalization="max_abs",
+                torch.nn.Conv2d(1, 1, 1, bias=False),
+                self.path,
+                "cpu",
+                normalization="max_abs",
             )
 
     def test_restoration_rejects_unusable_scale_values(self):
@@ -152,7 +174,9 @@ class PredictionCheckpointTests(unittest.TestCase):
                 self.write_checkpoint(torch.tensor([value]))
                 with self.assertRaisesRegex(ValueError, "finite and positive"):
                     restore_prediction_model(
-                        torch.nn.Conv2d(1, 1, 1, bias=False), self.path, "cpu",
+                        torch.nn.Conv2d(1, 1, 1, bias=False),
+                        self.path,
+                        "cpu",
                         normalization="max_abs",
                     )
 
@@ -168,5 +192,8 @@ class PredictionCheckpointTests(unittest.TestCase):
         torch.save({"state_dict": {}}, self.path)
         with self.assertRaisesRegex(RuntimeError, "Missing key"):
             restore_prediction_model(
-                torch.nn.Conv2d(1, 1, 1, bias=False), self.path, "cpu", normalization="none",
+                torch.nn.Conv2d(1, 1, 1, bias=False),
+                self.path,
+                "cpu",
+                normalization="none",
             )

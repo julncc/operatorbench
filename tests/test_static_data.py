@@ -11,11 +11,15 @@ import torch
 
 from datum.records import Field, Record
 from datum.preparation import load_prepared
-from operatorbench.batches import TrajectoryLayout, make_loaders, make_trajectory_loaders
-from operatorbench.case_data import load_source_case
-from operatorbench.data import CaseData, RoleData
-from operatorbench.data_config import ForecastConfig, parse_case_config
-from operatorbench.trajectories import Channel, TrajectoryDataset, adapt_record
+from operatorbench.data.batches import (
+    TrajectoryLayout,
+    make_loaders,
+    make_trajectory_loaders,
+)
+from operatorbench.data.case_data import load_source_case
+from operatorbench.data.containers import CaseData, RoleData
+from operatorbench.data.data_config import ForecastConfig, parse_case_config
+from operatorbench.data.trajectories import Channel, TrajectoryDataset, adapt_record
 
 from test_case_data import generated_spec
 
@@ -41,13 +45,24 @@ def static_field(**changes):
 def record(number=0, **extra_fields):
     values = (np.arange(18).reshape(3, 2, 3) + number * 100).astype(np.float32)
     state = Field(
-        values, ("time", "x", "y"), evolution_axis="time",
-        coordinates={"time": np.array([0., 1., 2.]), "x": np.array([2, 4]), "y": np.array([1, 3, 6])},
+        values,
+        ("time", "x", "y"),
+        evolution_axis="time",
+        coordinates={
+            "time": np.array([0.0, 1.0, 2.0]),
+            "x": np.array([2, 4]),
+            "y": np.array([1, 3, 6]),
+        },
         coordinate_units={"time": "s", "x": "m", "y": "m"},
     )
     fields = {"state": state, "mask": static_field()}
     fields.update(extra_fields)
-    return Record(record_id=f"record-{number}", group_id=f"group-{number}", source_id="fixture", fields=fields)
+    return Record(
+        record_id=f"record-{number}",
+        group_id=f"group-{number}",
+        source_id="fixture",
+        fields=fields,
+    )
 
 
 def roles(forecast=None, records=None):
@@ -64,7 +79,9 @@ def roles(forecast=None, records=None):
 
 
 def lazy_loaders(datasets, layout):
-    return make_trajectory_loaders(**datasets, layout=layout, batch_size=1, workers=0, seed=11)
+    return make_trajectory_loaders(
+        **datasets, layout=layout, batch_size=1, workers=0, seed=11
+    )
 
 
 def eager_case():
@@ -74,10 +91,19 @@ def eager_case():
         adapted = adapt_record(item, task())
         converted[role] = RoleData(
             trajectories=torch.from_numpy(adapted.values).unsqueeze(0),
-            record_ids=(item.record_id,), group_ids=(item.group_id,), source_ids=(item.source_id,),
+            record_ids=(item.record_id,),
+            group_ids=(item.group_id,),
+            source_ids=(item.source_id,),
             static_fields=torch.from_numpy(adapted.static_values).unsqueeze(0),
         )
-    return CaseData("fixture", Path("/fixture"), 0, **converted, times=np.array([0., 1., 2.]), history=1)
+    return CaseData(
+        "fixture",
+        Path("/fixture"),
+        0,
+        **converted,
+        times=np.array([0.0, 1.0, 2.0]),
+        history=1,
+    )
 
 
 class StaticConfigTests(unittest.TestCase):
@@ -90,7 +116,9 @@ class StaticConfigTests(unittest.TestCase):
         Expect: static_fields is empty.
         Why: Existing generated configurations retain their model inputs.
         """
-        self.assertEqual(ForecastConfig(fields=("state",), history=1, frames=3).static_fields, ())
+        self.assertEqual(
+            ForecastConfig(fields=("state",), history=1, frames=3).static_fields, ()
+        )
 
     def test_static_field_order_is_owned(self):
         """This test aims to verify that ForecastConfig copies ordered static selections.
@@ -141,11 +169,24 @@ class StaticConfigTests(unittest.TestCase):
         Why: Conditioning is a shared record contract independent of source provider.
         """
         request = {
-            "name": "generated", "artifact_path": "/experiment/output",
-            "source": {"kind": "generated", "provider": "datum", "source_id": "fixture",
-                       "problem": "controlled_diffusion", "n_records": 3, "generation_seed": 1},
-            "split": {"policy": "group_kfold", "n_splits": 3, "seed": 1}, "folds": [0],
-            "task": {"fields": ["state"], "history": 1, "frames": 3, "static_fields": ["mask"]},
+            "name": "generated",
+            "artifact_path": "/experiment/output",
+            "source": {
+                "kind": "generated",
+                "provider": "datum",
+                "source_id": "fixture",
+                "problem": "controlled_diffusion",
+                "n_records": 3,
+                "generation_seed": 1,
+            },
+            "split": {"policy": "group_kfold", "n_splits": 3, "seed": 1},
+            "folds": [0],
+            "task": {
+                "fields": ["state"],
+                "history": 1,
+                "frames": 3,
+                "static_fields": ["mask"],
+            },
         }
         self.assertEqual(parse_case_config(request).task.static_fields, ("mask",))
 
@@ -162,7 +203,9 @@ class StaticAdapterTests(unittest.TestCase):
         """
         mask = static_field(values=np.arange(6).reshape(2, 3).T, axes=("y", "x"))
         result = adapt_record(record(mask=mask), task())
-        np.testing.assert_array_equal(result.static_values[..., 0], [[0, 1, 2], [3, 4, 5]])
+        np.testing.assert_array_equal(
+            result.static_values[..., 0], [[0, 1, 2], [3, 4, 5]]
+        )
         self.assertEqual(result.static_values.shape, (2, 3, 1))
 
     def test_static_field_and_component_order_are_explicit(self):
@@ -175,12 +218,23 @@ class StaticAdapterTests(unittest.TestCase):
         Why: The model input must match declared scientific channel meaning.
         """
         coefficient = static_field(
-            values=np.stack((np.full((2, 3), 8.), np.full((2, 3), 4.))),
-            axes=("component", "x", "y"), channel_axis="component", channel_names=("z", "x"),
+            values=np.stack((np.full((2, 3), 8.0), np.full((2, 3), 4.0))),
+            axes=("component", "x", "y"),
+            channel_axis="component",
+            channel_names=("z", "x"),
             channel_units=("m", None),
         )
-        result = adapt_record(record(coefficient=coefficient), task(static_fields=("coefficient", "mask")))
-        self.assertEqual(result.static_channels, (Channel("coefficient", "z", "m"), Channel("coefficient", "x", None), Channel("mask", None, None)))
+        result = adapt_record(
+            record(coefficient=coefficient), task(static_fields=("coefficient", "mask"))
+        )
+        self.assertEqual(
+            result.static_channels,
+            (
+                Channel("coefficient", "z", "m"),
+                Channel("coefficient", "x", None),
+                Channel("mask", None, None),
+            ),
+        )
         np.testing.assert_array_equal(result.static_values[1, 2], [8, 4, 5])
 
     def test_static_storage_is_owned_without_temporal_repetition(self):
@@ -211,9 +265,13 @@ class StaticAdapterTests(unittest.TestCase):
         Why: Geometry must never become a predicted output.
         """
         source = record()
-        plain, conditioned = adapt_record(source, task(static_fields=())), adapt_record(source, task())
+        plain, conditioned = adapt_record(source, task(static_fields=())), adapt_record(
+            source, task()
+        )
         for name in ("values", "context", "targets"):
-            np.testing.assert_array_equal(getattr(plain, name), getattr(conditioned, name))
+            np.testing.assert_array_equal(
+                getattr(plain, name), getattr(conditioned, name)
+            )
         self.assertEqual(plain.channels, conditioned.channels)
         self.assertEqual(plain.static_values.shape, (2, 3, 0))
 
@@ -253,7 +311,10 @@ class StaticAdapterTests(unittest.TestCase):
         Why: Future observations cannot leak into fixed model inputs.
         """
         with self.assertRaisesRegex(ValueError, "evolution axis"):
-            adapt_record(record(coefficient=record().fields["state"]), task(static_fields=("coefficient",)))
+            adapt_record(
+                record(coefficient=record().fields["state"]),
+                task(static_fields=("coefficient",)),
+            )
 
     def test_static_fields_require_complete_spatial_axes(self):
         """This test aims to verify that adapt_record rejects incomplete static geometry.
@@ -277,7 +338,9 @@ class StaticAdapterTests(unittest.TestCase):
         Expect: ValueError names the mismatched x coordinates.
         Why: Matching shapes alone cannot align physical geometry.
         """
-        mask = static_field(coordinates={"x": np.array([2, 5]), "y": np.array([1, 3, 6])})
+        mask = static_field(
+            coordinates={"x": np.array([2, 5]), "y": np.array([1, 3, 6])}
+        )
         with self.assertRaisesRegex(ValueError, "mismatched 'x' coordinates"):
             adapt_record(record(mask=mask), task())
 
@@ -291,7 +354,10 @@ class StaticAdapterTests(unittest.TestCase):
         Why: Equal coordinate numbers with different units are not the same grid.
         """
         with self.assertRaisesRegex(ValueError, "coordinate units"):
-            adapt_record(record(mask=static_field(coordinate_units={"x": "cm", "y": "m"})), task())
+            adapt_record(
+                record(mask=static_field(coordinate_units={"x": "cm", "y": "m"})),
+                task(),
+            )
 
     def test_static_float32_overflow_is_rejected(self):
         """This test aims to verify that adapt_record rejects static float32 overflow.
@@ -318,7 +384,9 @@ class StaticBatchTests(unittest.TestCase):
         Why: Replay metadata must not depend on later caller mutation.
         """
         channels = [Channel("mask", None, None)]
-        layout = TrajectoryLayout((3, 2, 3, 1), (Channel("state", None, None),), ("s", "m", "m"), channels)
+        layout = TrajectoryLayout(
+            (3, 2, 3, 1), (Channel("state", None, None),), ("s", "m", "m"), channels
+        )
         channels.clear()
         self.assertEqual(layout.static_channels, (Channel("mask", None, None),))
         self.assertEqual(layout.shape, (3, 2, 3, 1))
@@ -333,7 +401,12 @@ class StaticBatchTests(unittest.TestCase):
         Why: Shape metadata must preserve distinct fixed and predicted fields.
         """
         with self.assertRaisesRegex(ValueError, "overlap"):
-            TrajectoryLayout((3, 2, 3, 1), (Channel("state", None, None),), (None, None, None), (Channel("state", "x", None),))
+            TrajectoryLayout(
+                (3, 2, 3, 1),
+                (Channel("state", None, None),),
+                (None, None, None),
+                (Channel("state", "x", None),),
+            )
 
     def test_lazy_batch_carries_one_static_array_per_sample(self):
         """This test aims to verify that lazy batches append static inputs separately.
@@ -351,7 +424,9 @@ class StaticBatchTests(unittest.TestCase):
         self.assertEqual(tuple(context.shape), (1, 1, 2, 3, 1))
         self.assertEqual(tuple(targets.shape), (1, 2, 2, 3, 1))
         self.assertEqual(tuple(static.shape), (1, 2, 3, 1))
-        torch.testing.assert_close(static[0, ..., 0], torch.arange(6, dtype=torch.float32).reshape(2, 3))
+        torch.testing.assert_close(
+            static[0, ..., 0], torch.arange(6, dtype=torch.float32).reshape(2, 3)
+        )
         reader.assert_called_once_with("record-1")
 
     def test_unconditioned_lazy_batches_keep_pairs(self):
@@ -390,7 +465,9 @@ class StaticBatchTests(unittest.TestCase):
         Expect: ValueError names static channels.
         Why: A later record cannot change input units silently.
         """
-        datasets, _, layout = roles(records=[record(0), record(1, mask=static_field(unit="1")), record(2)])
+        datasets, _, layout = roles(
+            records=[record(0), record(1, mask=static_field(unit="1")), record(2)]
+        )
         with self.assertRaisesRegex(ValueError, "static channels"):
             next(iter(lazy_loaders(datasets, layout).val))
 
@@ -431,7 +508,10 @@ class StaticBatchTests(unittest.TestCase):
         Why: Conditioning tensors must match their trajectory pixels.
         """
         case = eager_case()
-        case = replace(case, val=replace(case.val, static_fields=case.val.static_fields.transpose(1, 2)))
+        case = replace(
+            case,
+            val=replace(case.val, static_fields=case.val.static_fields.transpose(1, 2)),
+        )
         with self.assertRaisesRegex(ValueError, "static fields must match"):
             make_loaders(case, batch_size=1, workers=0, seed=11)
 
@@ -458,7 +538,9 @@ class StaticBatchTests(unittest.TestCase):
         Expect: Every role preserves the exact mask and trajectory access shares tensor storage.
         Why: Generated experiments need the same fixed-input contract as external data.
         """
-        with tempfile.TemporaryDirectory(prefix="operatorbench-generated-static-") as directory:
+        with tempfile.TemporaryDirectory(
+            prefix="operatorbench-generated-static-"
+        ) as directory:
             spec = generated_spec(Path(directory))
             load_source_case(spec, 0)
             records, plan = load_prepared(spec.artifact_path)
@@ -466,26 +548,46 @@ class StaticBatchTests(unittest.TestCase):
             for number, item in enumerate(records):
                 state = item.fields["state"]
                 coordinates = {axis: state.coordinates[axis] for axis in ("x", "y")}
-                mask_values = np.arange(64, dtype=np.float32).reshape(8, 8) + 100 * number
-                mask = Field(
-                    mask_values, ("x", "y"), coordinates=coordinates,
-                    coordinate_units={axis: state.coordinate_units.get(axis) for axis in ("x", "y")},
+                mask_values = (
+                    np.arange(64, dtype=np.float32).reshape(8, 8) + 100 * number
                 )
-                enriched.append(Record(
-                    record_id=item.record_id, group_id=item.group_id, source_id=item.source_id,
-                    fields={**item.fields, "mask": mask}, provenance=item.provenance,
-                ))
+                mask = Field(
+                    mask_values,
+                    ("x", "y"),
+                    coordinates=coordinates,
+                    coordinate_units={
+                        axis: state.coordinate_units.get(axis) for axis in ("x", "y")
+                    },
+                )
+                enriched.append(
+                    Record(
+                        record_id=item.record_id,
+                        group_id=item.group_id,
+                        source_id=item.source_id,
+                        fields={**item.fields, "mask": mask},
+                        provenance=item.provenance,
+                    )
+                )
                 expected_masks[item.record_id] = mask_values
             spec = replace(spec, task=replace(spec.task, static_fields=("mask",)))
-            with patch("operatorbench.case_data.load_prepared", return_value=(enriched, plan)):
+            with patch(
+                "operatorbench.data.case_data.load_prepared",
+                return_value=(enriched, plan),
+            ):
                 case = load_source_case(spec, 0)
             for role in ("train", "val", "test"):
                 data = getattr(case, role)
                 for index, reference in enumerate(getattr(case.membership, role)):
                     values, static = case.trajectory(role, index)
-                    np.testing.assert_array_equal(static[..., 0].numpy(), expected_masks[reference.record_id])
-                    self.assertEqual(values.data_ptr(), data.trajectories[index].data_ptr())
-                    self.assertEqual(static.data_ptr(), data.static_fields[index].data_ptr())
+                    np.testing.assert_array_equal(
+                        static[..., 0].numpy(), expected_masks[reference.record_id]
+                    )
+                    self.assertEqual(
+                        values.data_ptr(), data.trajectories[index].data_ptr()
+                    )
+                    self.assertEqual(
+                        static.data_ptr(), data.static_fields[index].data_ptr()
+                    )
 
 
 class AdditionalStaticDeclarationTests(unittest.TestCase):
@@ -523,12 +625,25 @@ class AdditionalStaticDeclarationTests(unittest.TestCase):
         Why: Source cleaning must be explicit and replayable alongside model inputs.
         """
         request = {
-            "name": "well", "artifact_path": "/experiment/output",
-            "source": {"kind": "external", "provider": "the_well", "source_id": "fixture",
-                       "dataset_id": "release", "dataset_name": "helmholtz_staircase",
-                       "data_path": "/experiment/raw", "nonfinite_policy": "nan_to_num"},
-            "split": {"policy": "official"}, "folds": [0],
-            "task": {"fields": ["pressure_re", "pressure_im"], "history": 1, "frames": 3, "static_fields": ["mask"]},
+            "name": "well",
+            "artifact_path": "/experiment/output",
+            "source": {
+                "kind": "external",
+                "provider": "the_well",
+                "source_id": "fixture",
+                "dataset_id": "release",
+                "dataset_name": "helmholtz_staircase",
+                "data_path": "/experiment/raw",
+                "nonfinite_policy": "nan_to_num",
+            },
+            "split": {"policy": "official"},
+            "folds": [0],
+            "task": {
+                "fields": ["pressure_re", "pressure_im"],
+                "history": 1,
+                "frames": 3,
+                "static_fields": ["mask"],
+            },
         }
         result = parse_case_config(request)
         self.assertEqual(result.source.nonfinite_policy, "nan_to_num")

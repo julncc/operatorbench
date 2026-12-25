@@ -10,10 +10,10 @@ import numpy as np
 import torch
 
 from datum.splits import RecordRef, make_split_plan
-from operatorbench.batches import make_loaders
-from operatorbench.data import CaseData, RoleData
-from operatorbench.data_config import parse_case_config
-from operatorbench.case_data import load_source_case
+from operatorbench.data.batches import make_loaders
+from operatorbench.data.containers import CaseData, RoleData
+from operatorbench.data.data_config import parse_case_config
+from operatorbench.data.case_data import load_source_case
 
 
 def make_case(train=8, val=4, test=4):
@@ -57,7 +57,9 @@ class BatchTests(unittest.TestCase):
         Expect: Context and targets match the saved validation trajectories in order.
         Why: The batch API must consume actual Datum data without changing its roles or frames.
         """
-        example = Path(__file__).resolve().parent / "fixtures" / "single_experiment.json"
+        example = (
+            Path(__file__).resolve().parent / "fixtures" / "single_experiment.json"
+        )
         settings = json.loads(example.read_text(encoding="utf-8"))
         config = settings["data"]["cases"][0]
         config["split"]["n_splits"] = 3

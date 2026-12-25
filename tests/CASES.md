@@ -3,6 +3,2416 @@
 Each test checks one behavior; see the test file for its executable assertions.
 
 
+## test_well_full_pipeline.py
+
+### WellFullPipelineTests.test_cli_trains_six_independently_owned_models
+
+This test aims to verify that one CLI call trains all three models for both datasets.
+
+- **Test ID:** WFULL01
+- **Given:** Native scalar/vector flow and masked acoustic roles with one CPU epoch and one seed.
+- **When:** Run the actual CLI, replacing only model sizes with small real architectures.
+- **Expect:** Six distinct validation-best checkpoints and completed FNO/SNO/LSNO runs.
+- **Why:** Separate mocked physics and real training tests do not establish their complete connection.
+
+### WellFullPipelineTests.test_real_forecasts_score_every_test_trajectory_with_default_physics
+
+This test aims to verify that actual trained forecasts receive complete physical scoring.
+
+- **Test ID:** WFULL02
+- **Given:** Two native test records per problem, with all four acoustic defaults including harmonic.
+- **When:** Inspect reports and numeric arrays produced by the unmocked CLI pipeline.
+- **Expect:** Every model has all records and remaining steps, float64 finite physics and matching identities.
+- **Why:** A script must not stop at training or silently omit diagnostics when it evaluates real operators.
+
+### WellFullPipelineTests.test_cli_publishes_seed_comparisons_and_physical_result_tables
+
+This test aims to verify that the CLI aggregates its actual trained physical reports.
+
+- **Test ID:** WFULL03
+- **Given:** Completed one-seed flow and acoustic evaluations for all three models.
+- **When:** Inspect each dataset's final aggregate report.
+- **Expect:** The correct seed/model population, physical table metrics and zero single-seed uncertainty.
+- **Why:** Producing per-model metrics alone is insufficient for the requested experiment comparisons.
+
+### WellFullPipelineTests.test_cli_renders_individual_examples_and_dedicated_comparison_plots
+
+This test aims to verify that the complete CLI produces real forecast and metric images.
+
+- **Test ID:** WFULL04
+- **Given:** One requested field example per model with GIF stride one.
+- **When:** Complete actual training, test scoring and aggregation for both datasets.
+- **Expect:** Individual PNG/GIF forecasts, dedicated physical plots and aggregate rollout/loss figures.
+- **Why:** Existing report numbers do not prove that the script invokes its plotting and animation stages.
+
+### WellFullPipelineTests.test_full_training_and_reporting_preserve_every_native_file_byte
+
+This test aims to verify that complete CLI execution preserves its native inputs.
+
+- **Test ID:** WFULL05
+- **Given:** Exact bytes of all six official HDF5 role files before invoking the CLI.
+- **When:** Train six real operators and produce all reports, plots and animations.
+- **Expect:** Identical native filenames and bytes afterward.
+- **Why:** Reading fields, masks and frequency metadata must not mutate the authoritative source collection.
+
+## test_physics_selection.py
+
+### PhysicsSelectionTests.test_defaults_select_source_specific_diagnostics
+
+This test aims to verify that default profiles select source-specific physical quantities.
+
+- **Test ID:** PSEL01
+- **Given:** Both supported native Well problems.
+- **When:** Obtain default physical evaluation profiles.
+- **Expect:** Flow includes mass/enstrophy/positivity and acoustics has exactly amplitude/phase/harmonic/power.
+- **Why:** Fluid conservation metrics must not be assigned to a complex acoustic pressure field.
+
+### PhysicsSelectionTests.test_none_disables_physical_scoring
+
+This test aims to verify that None explicitly disables physical scoring.
+
+- **Test ID:** PSEL02
+- **Given:** A supported radiative source with no diagnostic selection.
+- **When:** Normalize its profile.
+- **Expect:** An empty metric list and empty options.
+- **Why:** Existing direct driver calls must retain ordinary error-only evaluation.
+
+### PhysicsSelectionTests.test_omitted_dataset_is_disabled
+
+This test aims to verify that an omitted source receives no unsolicited diagnostics.
+
+- **Test ID:** PSEL03
+- **Given:** An explicit file selecting only flow mass.
+- **When:** Normalize both dataset profiles.
+- **Expect:** The acoustic metric list is empty.
+- **Why:** A selective configuration must not silently enable defaults for an omitted experiment.
+
+### PhysicsSelectionTests.test_duplicate_metric_names_are_rejected
+
+This test aims to verify that physical metric selections reject duplicate names.
+
+- **Test ID:** PSEL04
+- **Given:** Two entries naming mass.
+- **When:** Normalize the flow profile.
+- **Expect:** A ValueError naming duplicates.
+- **Why:** Duplicate names cannot define two independently owned report columns.
+
+### PhysicsSelectionTests.test_metric_must_belong_to_the_selected_problem
+
+This test aims to verify that selections reject a quantity unavailable for the problem.
+
+- **Test ID:** PSEL05
+- **Given:** Acoustic phase requested for density/velocity flow.
+- **When:** Normalize the profile.
+- **Expect:** A ValueError identifying unsupported phase.
+- **Why:** A plausible metric name must not trigger an unrelated physical interpretation.
+
+### PhysicsSelectionTests.test_unknown_options_are_rejected
+
+This test aims to verify that option spelling errors are rejected.
+
+- **Test ID:** PSEL06
+- **Given:** A mass profile containing the misspelled option gama.
+- **When:** Normalize the profile.
+- **Expect:** A ValueError naming gama.
+- **Why:** Ignoring misspelled physical parameters would produce an unintended experiment.
+
+### PhysicsSelectionTests.test_internal_energy_requires_explicit_gamma
+
+This test aims to verify that thermal energy requires an explicit equation of state.
+
+- **Test ID:** PSEL07
+- **Given:** Internal or total energy without gamma.
+- **When:** Normalize each requested profile.
+- **Expect:** A ValueError naming gamma.
+- **Why:** Pressure cannot be converted to internal energy through an invented material parameter.
+
+### PhysicsSelectionTests.test_gamma_must_be_finite_and_greater_than_one
+
+This test aims to verify that gamma respects the ideal-gas thermal-energy domain.
+
+- **Test ID:** PSEL08
+- **Given:** Gamma values below or at one, infinite, or NaN.
+- **When:** Normalize a thermal-energy selection.
+- **Expect:** A ValueError before numerical scoring.
+- **Why:** The factor one over gamma minus one must have a finite positive meaning.
+
+### PhysicsSelectionTests.test_cold_fraction_requires_an_explicit_threshold
+
+This test aims to verify that phase fractions require a declared temperature threshold.
+
+- **Test ID:** PSEL09
+- **Given:** Cold mass fraction without cold_temperature.
+- **When:** Normalize the selection.
+- **Expect:** A ValueError naming cold_temperature.
+- **Why:** Test data must not be used to fit a favorable phase definition.
+
+### PhysicsSelectionTests.test_temperature_histogram_requires_explicit_edges
+
+This test aims to verify that histograms require declared bin edges.
+
+- **Test ID:** PSEL10
+- **Given:** Temperature histogram without temperature_bins.
+- **When:** Normalize the selection.
+- **Expect:** A ValueError naming temperature_bins.
+- **Why:** Every model and seed must use the same predeclared temperature intervals.
+
+### PhysicsSelectionTests.test_profile_copies_caller_owned_lists
+
+This test aims to verify that normalized profiles own their nested selection lists.
+
+- **Test ID:** PSEL11
+- **Given:** Caller-owned metric and temperature-edge lists.
+- **When:** Normalize then mutate both caller lists.
+- **Expect:** The normalized profile preserves its original metric and edges.
+- **Why:** Later caller mutation must not change the recorded scientific definition.
+
+### PhysicsSelectionTests.test_saved_profile_cannot_name_another_dataset
+
+This test aims to verify that saved profile identities match their requested source.
+
+- **Test ID:** PSEL12
+- **Given:** A flow request carrying the acoustic dataset identity.
+- **When:** Normalize its saved profile.
+- **Expect:** A ValueError naming the differing dataset.
+- **Why:** Report profiles must not be replayed against a different physical problem.
+
+### PhysicsSelectionTests.test_unknown_dataset_keys_are_rejected
+
+This test aims to verify that per-dataset files reject unknown source names.
+
+- **Test ID:** PSEL13
+- **Given:** A misspelled dataset key.
+- **When:** Normalize the complete profile file.
+- **Expect:** A ValueError naming the unknown dataset.
+- **Why:** A typo must not disable the intended diagnostics without notice.
+
+### PhysicsSelectionTests.test_histogram_edges_must_increase
+
+This test aims to verify that temperature bins form strictly increasing intervals.
+
+- **Test ID:** PSEL14
+- **Given:** Repeated or reversed positive temperature edges.
+- **When:** Normalize each histogram profile.
+- **Expect:** A ValueError identifying increasing edges.
+- **Why:** Overlapping or zero-width bins cannot define consistent phase fractions.
+
+### PhysicsSelectionTests.test_boolean_mask_option_is_not_an_integer_declaration
+
+This test aims to verify that mask convention uses an explicit integer declaration.
+
+- **Test ID:** PSEL15
+- **Given:** Boolean True as fluid_mask_value.
+- **When:** Normalize the acoustic profile.
+- **Expect:** A ValueError naming fluid_mask_value.
+- **Why:** Physical mask interpretation must be a declared zero or one, not an implicitly coerced flag.
+
+## test_physical_grid.py
+
+### PhysicalGridTests.test_cell_center_quadrature_keeps_full_endpoint_cell_areas
+
+This test aims to verify that coordinate_weights assigns every center its complete cell area.
+
+- **Test ID:** PGRID01
+- **Given:** Three x centers spaced two units and two y centers spaced three units.
+- **When:** Compute area weights and integrate a constant field of value four.
+- **Expect:** All six cells weigh six and the integral is 144.
+- **Why:** Cell centers are not endpoint samples of a trapezoid quadrature.
+
+### PhysicalGridTests.test_descending_coordinates_preserve_batched_complex_integrals
+
+This test aims to verify that integrate uses positive areas for descending physical axes.
+
+- **Test ID:** PGRID02
+- **Given:** Reversed centers with six-unit cell areas and two constant complex-valued frames.
+- **When:** Integrate the final x,y axes.
+- **Expect:** The leading frame axis remains and both complex integrals have their analytical values.
+- **Why:** Coordinate orientation must not reverse physical area or discard complex pressure information.
+
+### PhysicalGridTests.test_periodic_stencil_matches_a_physical_fourier_mode_on_both_orientations
+
+This test aims to verify that derivative applies the signed-spacing centered periodic stencil.
+
+- **Test ID:** PGRID03
+- **Given:** Eight centers spanning a periodic length four with a single sine mode.
+- **When:** Differentiate either ascending or reversed samples along x.
+- **Expect:** Cosine amplitudes equal sin(k*dx)/dx, the independent centered-stencil symbol.
+- **Why:** Unit-index spacing and a reversed-coordinate sign error both give incorrect physical vorticity.
+
+### PhysicalGridTests.test_two_cell_periodic_stencil_has_zero_nyquist_response
+
+This test aims to verify that a two-cell periodic derivative explicitly returns zero.
+
+- **Test ID:** PGRID04
+- **Given:** Two unequal periodic cell values.
+- **When:** Apply the centered periodic derivative.
+- **Expect:** Exactly zero because left and right neighbors coincide.
+- **Why:** The tiny-grid convention must not silently substitute a nonperiodic derivative.
+
+### PhysicalGridTests.test_nonperiodic_edges_differentiate_a_quadratic_without_wrapping
+
+This test aims to verify that nonperiodic derivative uses physical one-sided edge stencils.
+
+- **Test ID:** PGRID05
+- **Given:** A quadratic on four ascending or descending y centers.
+- **When:** Differentiate y with periodic=False.
+- **Expect:** The exact derivative 2*y at both boundaries and every interior center.
+- **Why:** Wrapping an open y boundary would create a spurious shear and enstrophy spike.
+
+### PhysicalGridTests.test_two_cell_open_axis_uses_the_linear_edge_stencil
+
+This test aims to verify that a two-cell nonperiodic axis retains its linear slope.
+
+- **Test ID:** PGRID06
+- **Given:** Values of 3*y+2 at two y centers separated by four physical units.
+- **When:** Differentiate without periodic wrapping.
+- **Expect:** Both edge derivatives equal three.
+- **Why:** Second-order edge stencils need three cells and cannot be used on the smallest supported grid.
+
+### PhysicalGridTests.test_nonuniform_coordinates_are_rejected
+
+This test aims to verify that uniform-grid operators reject genuinely unequal cell spacing.
+
+- **Test ID:** PGRID07
+- **Given:** Finite monotone centers with spacings one and two.
+- **When:** Request Cartesian cell weights.
+- **Expect:** A uniform-spacing ValueError rather than a fabricated constant area.
+- **Why:** Integrals and finite differences require an explicit shared discretization contract.
+
+### PhysicalGridTests.test_repeated_or_reordered_coordinates_are_rejected
+
+This test aims to verify that physical operators require strictly monotone centers.
+
+- **Test ID:** PGRID08
+- **Given:** A duplicate center or a center sequence that reverses direction.
+- **When:** Request Cartesian cell weights.
+- **Expect:** A monotonicity ValueError.
+- **Why:** Zero or ambiguous signed spacing does not define a physical derivative axis.
+
+### PhysicalGridTests.test_nonfinite_coordinates_are_rejected
+
+This test aims to verify that physical grid weights refuse nonfinite positions.
+
+- **Test ID:** PGRID09
+- **Given:** A coordinate vector containing NaN or infinity.
+- **When:** Request cell areas.
+- **Expect:** A finite-coordinate ValueError.
+- **Why:** Unknown physical locations cannot produce meaningful integral measures.
+
+### PhysicalGridTests.test_integral_rejects_a_mismatched_spatial_shape
+
+This test aims to verify that integrate matches its final axes to physical coordinates.
+
+- **Test ID:** PGRID10
+- **Given:** A 2x3 field and coordinate vectors declaring a 3x2 grid.
+- **When:** Integrate the field.
+- **Expect:** A coordinate-size ValueError instead of broadcasting or transposing silently.
+- **Why:** Native x/y identity must remain explicit on rectangular meshes.
+
+### PhysicalGridTests.test_native_float32_roundoff_does_not_reject_uniform_centers
+
+This test aims to verify that stored float32 coordinate roundoff preserves a uniform-grid declaration.
+
+- **Test ID:** PGRID11
+- **Given:** 384 nominally equally spaced centers stored as float32.
+- **When:** Compute Cartesian weights using their supplied precision.
+- **Expect:** Finite positive equal areas consistent with the declared endpoint span.
+- **Why:** Native single-precision coordinate rounding is not a scientifically nonuniform mesh.
+
+### PhysicalGridTests.test_grid_operations_leave_caller_arrays_unchanged
+
+This test aims to verify that derivative and integrate never mutate caller-owned fields or coordinates.
+
+- **Test ID:** PGRID12
+- **Given:** Read-only field and coordinate arrays with saved byte copies.
+- **When:** Evaluate a derivative and integral.
+- **Expect:** Operations succeed and every input remains byte-identical.
+- **Why:** Evaluation must not alter observations reused by another model or seed.
+
+### PhysicalGridTests.test_coordinate_vectors_require_at_least_two_cell_centers
+
+This test aims to verify that physical cell quadrature refuses an undetermined axis spacing.
+
+- **Test ID:** PGRID13
+- **Given:** A single spatial center without a declared cell width.
+- **When:** Request Cartesian area weights.
+- **Expect:** A minimum-coordinate-count ValueError.
+- **Why:** One location alone cannot determine a physical cell area.
+
+### PhysicalGridTests.test_nonfinite_field_values_are_rejected
+
+This test aims to verify that integrate refuses nonfinite spatial field values.
+
+- **Test ID:** PGRID14
+- **Given:** A correctly shaped field containing infinity.
+- **When:** Integrate the field.
+- **Expect:** A finite-array ValueError.
+- **Why:** A numerical failure must propagate instead of yielding an apparently valid physical integral.
+
+### PhysicalGridTests.test_derivative_requires_matching_coordinate_count
+
+This test aims to verify that derivative matches its selected axis to its coordinate vector.
+
+- **Test ID:** PGRID15
+- **Given:** A three-cell field axis with only two coordinates.
+- **When:** Differentiate along that axis.
+- **Expect:** A coordinate-count ValueError.
+- **Why:** A physical spacing cannot be applied to a different declared mesh silently.
+
+## test_flow_metrics.py
+
+### FlowMetricTests.test_mass_integral_uses_physical_cell_area
+
+This test aims to verify that evaluate_flow integrates density over complete physical cells.
+
+- **Test ID:** FLOW01
+- **Given:** Nine six-unit cells with reference density two and predicted density three.
+- **When:** Evaluate mass over both forecast frames.
+- **Expect:** Reference mass 108, prediction 162 and absolute discrepancy 54 at every step.
+- **Why:** A raw pixel sum would misstate physical mass and its forecast error.
+
+### FlowMetricTests.test_momentum_uses_channel_descriptors_instead_of_fixed_positions
+
+This test aims to verify that momentum components follow named channels after storage reordering.
+
+- **Test ID:** FLOW02
+- **Given:** Density two and velocity components three and minus four stored in a shuffled channel order.
+- **When:** Evaluate both Cartesian momentum integrals on a nine-unit domain.
+- **Expect:** Momentum x equals 54 and momentum y equals minus 72.
+- **Why:** Physical components must not be inferred from a hardcoded packed-channel offset.
+
+### FlowMetricTests.test_kinetic_energy_is_density_weighted_velocity_squared
+
+This test aims to verify that kinetic_energy is half the integral of density times speed squared.
+
+- **Test ID:** FLOW03
+- **Given:** Nine unit cells, density two and a constant velocity of (3,4).
+- **When:** Evaluate kinetic energy.
+- **Expect:** The physical integral is 225 rather than a channel-averaged mean square.
+- **Why:** Density, pressure and velocity have different meanings and cannot be pooled into energy.
+
+### FlowMetricTests.test_enstrophy_uses_open_y_shear_derivatives
+
+This test aims to verify that enstrophy differentiates the nonperiodic shear direction without wrapping.
+
+- **Test ID:** FLOW04
+- **Given:** A three-by-three unit grid with reference v_x=2*y and prediction v_x=3*y, both v_y=0.
+- **When:** Evaluate half the domain integral of squared vorticity.
+- **Expect:** Reference enstrophy 18, prediction 40.5 and discrepancy 22.5.
+- **Why:** Periodically joining the y endpoints would corrupt a laminar open-boundary shear profile.
+
+### FlowMetricTests.test_vorticity_error_compares_fields_even_when_rms_values_match
+
+This test aims to verify that vorticity error is field RMSE rather than the difference of RMS magnitudes.
+
+- **Test ID:** FLOW05
+- **Given:** Opposite linear shears with equal vorticity RMS magnitude two.
+- **When:** Evaluate vorticity diagnostics.
+- **Expect:** Both observable RMS curves equal two but their field RMSE equals four.
+- **Why:** Opposite rotational structure must not appear accurate merely because its magnitude matches.
+
+### FlowMetricTests.test_turbulent_rms_removes_the_density_weighted_mean_shear_profile
+
+This test aims to verify that turbulent_rms removes each y row's Favre mean along periodic x.
+
+- **Test ID:** FLOW06
+- **Given:** A laminar shear plus x fluctuations (-1,1,-1,1) weighted by densities (1,3,1,3).
+- **When:** Compare its turbulent RMS with a reference containing only the same laminar shear.
+- **Expect:** Reference turbulence is zero and prediction RMS is sqrt(3/4).
+- **Why:** A global mean would count mean shear as turbulence and an unweighted mean would give the wrong variance.
+
+### FlowMetricTests.test_positivity_reports_zero_and_negative_states_without_clipping
+
+This test aims to verify that positivity counts nonpositive density and pressure independently.
+
+- **Test ID:** FLOW07
+- **Given:** Nine cells with two nonpositive predicted densities and one zero predicted pressure.
+- **When:** Evaluate positivity fractions against a strictly positive reference.
+- **Expect:** Density fraction 2/9 and pressure fraction 1/9, with identical absolute discrepancies.
+- **Why:** Invalid physical states should remain visible instead of being silently clipped before diagnostics.
+
+### FlowMetricTests.test_temperature_proxy_is_mass_weighted_in_native_units
+
+This test aims to verify that temperature reports the mass-weighted native pressure/density proxy.
+
+- **Test ID:** FLOW08
+- **Given:** Four equal-area cells with densities (1,2,3,4) and proxy temperatures (.5,1.5,2.5,5).
+- **When:** Evaluate temperature without assuming Kelvin conversion.
+- **Expect:** The mass-weighted proxy is 31/10 rather than the arithmetic pixel average.
+- **Why:** Thermodynamic diagnostics must state their normalization and preserve source units.
+
+### FlowMetricTests.test_cold_fraction_uses_an_explicit_strict_temperature_threshold
+
+This test aims to verify that cold_mass_fraction counts density below the declared threshold.
+
+- **Test ID:** FLOW09
+- **Given:** Densities (1,2,3,4), proxy temperatures (.5,2,4,5) and threshold two.
+- **When:** Evaluate the cold mass fraction.
+- **Expect:** Only the first cell contributes, giving a fraction 1/10.
+- **Why:** Threshold equality and density weighting must not be inferred from plotting conventions.
+
+### FlowMetricTests.test_temperature_histogram_accounts_for_underflow_edges_and_overflow
+
+This test aims to verify that temperature_histogram retains all mass including outside explicit bin edges.
+
+- **Test ID:** FLOW10
+- **Given:** Densities (1,2,3,4), temperatures (.5,2,4,5) and edges (1,2,4).
+- **When:** Compute mass-weighted temperature bins.
+- **Expect:** Underflow/interior/interior/overflow fractions are (.1,0,.5,.4) and sum to one.
+- **Why:** Excluding out-of-range cells or misplacing edge-equal temperatures silently loses mass.
+
+### FlowMetricTests.test_internal_energy_uses_explicit_gamma
+
+This test aims to verify that internal_energy follows the declared ideal-gas gamma.
+
+- **Test ID:** FLOW11
+- **Given:** Nine unit cells with pressure six and gamma 5/3.
+- **When:** Evaluate pressure/(gamma-1) integrated over the domain.
+- **Expect:** Internal energy 81 at each forecast step.
+- **Why:** Guessing gamma changes the physical energy scale even when pressure predictions are identical.
+
+### FlowMetricTests.test_total_energy_adds_internal_and_kinetic_integrals
+
+This test aims to verify that total_energy sums physically distinct internal and kinetic energies.
+
+- **Test ID:** FLOW12
+- **Given:** Density two, pressure six, velocity (3,4), area nine and gamma 5/3.
+- **When:** Evaluate total energy.
+- **Expect:** 81 internal plus 225 kinetic gives 306.
+- **Why:** A mean square of all primitive channels is not a total-energy observable.
+
+### FlowMetricTests.test_mass_balance_uses_observed_anchor_actual_times_and_oriented_boundary_flux
+
+This test aims to verify that mass_balance integrates outward boundary flux from the observed history anchor.
+
+- **Test ID:** FLOW13
+- **Given:** Descending y, area 36, reference density two, predicted density three, v_y=y and target times two/four after anchor one.
+- **When:** Evaluate the stored-frame trapezoid boundary-flux balance.
+- **Expect:** Reference residuals (48,144), prediction residuals (96,240) and errors (48,96).
+- **Why:** Replacing physical times, reversing boundary signs or anchoring to predicted mass would change the budget.
+
+### FlowMetricTests.test_basic_kinetic_energy_does_not_clip_negative_density
+
+This test aims to verify that basic kinetic-energy reporting preserves signed invalid density states.
+
+- **Test ID:** FLOW14
+- **Given:** A positive reference and a prediction with uniform density minus two and velocity (3,4).
+- **When:** Request kinetic energy without requesting thermodynamic diagnostics.
+- **Expect:** Predicted energy is minus 225 and the physical discrepancy is 450.
+- **Why:** Clipping would hide invalid forecast states and alter the observable being measured.
+
+### FlowMetricTests.test_thermodynamic_metrics_reject_nonpositive_density
+
+This test aims to verify that thermodynamic metrics refuse undefined pressure/density proxies.
+
+- **Test ID:** FLOW15
+- **Given:** One predicted density equal to zero or below zero.
+- **When:** Request a mass-weighted temperature proxy.
+- **Expect:** A density ValueError explains that nonpositive states are not clipped.
+- **Why:** Dividing by or silently repairing invalid density would make thermodynamic results misleading.
+
+### FlowMetricTests.test_thermodynamic_metrics_reject_nonpositive_pressure
+
+This test aims to verify that thermodynamic diagnostics reject nonpositive pressure explicitly.
+
+- **Test ID:** FLOW16
+- **Given:** A positive density and one predicted pressure equal to zero.
+- **When:** Request internal energy with valid gamma.
+- **Expect:** A pressure ValueError before an invalid physical thermodynamic result is reported.
+- **Why:** Positive internal-energy assumptions must not silently be applied to an invalid forecast.
+
+### FlowMetricTests.test_energy_rejects_missing_or_invalid_gamma
+
+This test aims to verify that internal-energy conversion requires a finite explicit gamma above one.
+
+- **Test ID:** FLOW17
+- **Given:** Valid positive states and missing, boolean, nonfinite or nonphysical gamma declarations.
+- **When:** Request internal energy.
+- **Expect:** A gamma ValueError for each declaration.
+- **Why:** Thermodynamic constants must remain explicit scientific inputs rather than guessed defaults.
+
+### FlowMetricTests.test_cold_fraction_rejects_missing_or_nonpositive_threshold
+
+This test aims to verify that cold_mass_fraction requires an explicit positive finite threshold.
+
+- **Test ID:** FLOW18
+- **Given:** Valid positive states and no threshold, zero, a negative number or NaN.
+- **When:** Request cold mass fraction.
+- **Expect:** A cold_temperature ValueError.
+- **Why:** The definition of cold gas must not depend on an implicit dataset-specific guess.
+
+### FlowMetricTests.test_histogram_rejects_nonincreasing_or_missing_edges
+
+This test aims to verify that temperature_histogram uses only explicit positive increasing bin edges.
+
+- **Test ID:** FLOW19
+- **Given:** Missing, repeated, reversed, zero-valued or nonfinite edges.
+- **When:** Request mass-weighted temperature histograms.
+- **Expect:** A temperature_bins ValueError.
+- **Why:** Ambiguous histogram bins would make cross-model distributions incomparable.
+
+### FlowMetricTests.test_every_descriptor_has_finite_float64_step_curves_and_explicit_error_units
+
+This test aims to verify that every flow diagnostic follows the common numerical report contract.
+
+- **Test ID:** FLOW20
+- **Given:** Valid positive states and explicit gamma, cold threshold and histogram bins.
+- **When:** Evaluate every supported flow diagnostic together.
+- **Expect:** Every observable and error is a finite float64 forecast-step vector with labels and units.
+- **Why:** Reports must aggregate signed observables and nonnegative discrepancies without retaining spatial fields.
+
+### FlowMetricTests.test_unrequested_channels_are_not_required
+
+This test aims to verify that mass-only scoring requires only a named density channel.
+
+- **Test ID:** FLOW21
+- **Given:** A single-channel density trajectory with no pressure or velocity.
+- **When:** Request only mass.
+- **Expect:** Density is integrated successfully without requiring unrelated fields.
+- **Why:** Generated problems and reduced field selections should retain reusable independent diagnostics.
+
+### FlowMetricTests.test_flow_scoring_preserves_caller_arrays
+
+This test aims to verify that flow diagnostics do not mutate source observations or predictions.
+
+- **Test ID:** FLOW22
+- **Given:** Read-only prediction and reference arrays with recorded bytes.
+- **When:** Evaluate vorticity, kinetic energy and mass balance.
+- **Expect:** Every input field remains byte-identical.
+- **Why:** The same physical states are reused by independent metrics and model comparisons.
+
+### FlowMetricTests.test_unknown_metric_selection_is_rejected
+
+This test aims to verify that evaluate_flow refuses undeclared diagnostic names.
+
+- **Test ID:** FLOW23
+- **Given:** A valid trajectory and the misspelled metric kenetic_energy.
+- **When:** Evaluate the selected diagnostics.
+- **Expect:** An unknown-metric ValueError names the unsupported request.
+- **Why:** A typo must not silently omit a scientific result from a comparison.
+
+### FlowMetricTests.test_empty_selection_does_not_require_flow_metadata
+
+This test aims to verify that an empty flow selection performs no unrelated data validation.
+
+- **Test ID:** FLOW24
+- **Given:** No requested flow diagnostics and an object without flow channels or coordinates.
+- **When:** Evaluate the empty selection.
+- **Expect:** An empty result without reading fields.
+- **Why:** Optional physical evaluation must leave unrelated generated experiments usable.
+
+### FlowMetricTests.test_prediction_shape_must_match_the_complete_target
+
+This test aims to verify that flow scoring refuses a truncated forecast trajectory.
+
+- **Test ID:** FLOW25
+- **Given:** Two target frames and only the first predicted frame.
+- **When:** Evaluate mass.
+- **Expect:** A target-shape ValueError.
+- **Why:** Comparing different horizons would silently omit part of the declared test forecast.
+
+### FlowMetricTests.test_required_missing_velocity_component_is_not_inferred
+
+This test aims to verify that momentum scoring requires explicit Cartesian velocity descriptors.
+
+- **Test ID:** FLOW26
+- **Given:** A density-only trajectory and a request for vector momentum.
+- **When:** Evaluate physical diagnostics.
+- **Expect:** A missing velocity-x channel ValueError.
+- **Why:** Density, array shape and source aliases do not identify an unstored physical vector.
+
+### FlowMetricTests.test_nonfinite_prediction_is_rejected_without_replacement
+
+This test aims to verify that flow scoring refuses nonfinite forecast values.
+
+- **Test ID:** FLOW27
+- **Given:** One predicted density equal to NaN.
+- **When:** Evaluate physical mass.
+- **Expect:** A finite-prediction ValueError.
+- **Why:** Evaluation cannot hide failed model predictions by replacing them with a valid physical state.
+
+### FlowMetricTests.test_favre_turbulent_rms_rejects_nonpositive_density_weights
+
+This test aims to verify that Favre turbulent RMS requires positive physical mass weights.
+
+- **Test ID:** FLOW28
+- **Given:** A predicted zero-density cell and otherwise finite velocity fields.
+- **When:** Evaluate turbulent RMS.
+- **Expect:** A Favre-density ValueError rather than clipping or signed variance weights.
+- **Why:** A mass-weighted RMS requires valid physical weights even without a pressure diagnostic.
+
+### FlowMetricTests.test_mass_balance_rejects_nonincreasing_observation_times
+
+This test aims to verify that mass_balance requires an increasing physical integration coordinate.
+
+- **Test ID:** FLOW29
+- **Given:** Valid fields with a repeated target observation time.
+- **When:** Evaluate the approximate stored-frame mass budget.
+- **Expect:** An observation-time ValueError.
+- **Why:** Flux accumulation cannot invent elapsed time from frame indices or repeated timestamps.
+
+## test_acoustic_metrics.py
+
+### AcousticMetricTests.test_amplitude_error_retains_spatial_discrepancies
+
+This test aims to verify that amplitude error compares spatial amplitudes before averaging.
+
+- **Test ID:** ACOU01
+- **Given:** Three fluid amplitudes [1,2,3] and predictions [3,2,1] with equal spatial RMS.
+- **When:** Evaluate amplitude measurements.
+- **Expect:** Both RMS values are sqrt(14/3), while amplitude RMS error is sqrt(8/3) Pa.
+- **Why:** Comparing only aggregate RMS amplitudes would hide incorrect spatial structure.
+
+### AcousticMetricTests.test_phase_uses_reference_amplitude_weighted_wrapped_angles
+
+This test aims to verify that phase errors wrap at pi and weight by reference amplitude squared.
+
+- **Test ID:** ACOU02
+- **Given:** Fluid amplitudes [1,2,3] and phase differences [0.2,0.3,-0.5], crossing the phase branch cut.
+- **When:** Evaluate wrapped phase RMS error.
+- **Expect:** sqrt((0.04+4*0.09+9*0.25)/14) radians and a zero reference diagnostic.
+- **Why:** Unwrapped angles and unweighted phase averages give different scientific measurements.
+
+### AcousticMetricTests.test_phase_floor_selects_reference_support_in_native_units
+
+This test aims to verify that a fixed phase amplitude floor selects reference support.
+
+- **Test ID:** ACOU03
+- **Given:** Reference amplitudes [1,2,3], phase errors [0.2,0.3,-0.5], and a floor of 2.5 Pa.
+- **When:** Evaluate the phase diagnostic.
+- **Expect:** Only amplitude three contributes, yielding 0.5 radians.
+- **Why:** Undefined or low-amplitude reference phases require an explicit fixed support threshold.
+
+### AcousticMetricTests.test_harmonic_residual_anchors_to_observed_pressure_and_fixed_scale
+
+This test aims to verify that harmonic residuals use the observed anchor and fixed reference RMS.
+
+- **Test ID:** ACOU04
+- **Given:** Analytic exp(-it) fields at irregular times and forecasts twice the reference amplitude.
+- **When:** Evaluate harmonic residuals starting from the final observed frame.
+- **Expect:** The first normalized residual and error are one; subsequent residuals vanish.
+- **Why:** Rescaling by predicted amplitude or omitting the observed anchor would conceal the first-step violation.
+
+### AcousticMetricTests.test_harmonic_reference_baseline_is_measured
+
+This test aims to verify that harmonic diagnostics retain reference discretization residuals.
+
+- **Test ID:** ACOU05
+- **Given:** The last reference frame is scaled by 1.1 and predictions equal those supplied references.
+- **When:** Evaluate normalized harmonic residuals.
+- **Expect:** Prediction and reference residuals both reach 0.1, with zero residual error.
+- **Why:** A nonzero numerical reference baseline must not be mislabeled as a model-only physical violation.
+
+### AcousticMetricTests.test_pressure_power_integrates_only_fluid_cell_areas
+
+This test aims to verify that pressure power uses the physical masked cell-center quadrature.
+
+- **Test ID:** ACOU06
+- **Given:** Three fluid amplitudes [1,2,3], cell area six square meters, and doubled forecasts.
+- **When:** Integrate squared pressure amplitudes.
+- **Expect:** Reference 84, prediction 336, and absolute error 252 Pa squared times square meters.
+- **Why:** Including the solid sentinel or treating coordinates as endpoint nodes changes the integral.
+
+### AcousticMetricTests.test_solid_nonfinite_values_do_not_enter_measurements
+
+This test aims to verify that nonfinite solid values are excluded by the exact fluid mask.
+
+- **Test ID:** ACOU07
+- **Given:** NaN reference and infinite predicted pressure inside the solid cell only.
+- **When:** Evaluate every supported acoustic diagnostic.
+- **Expect:** Every fluid measurement is finite and all prediction errors vanish.
+- **Why:** A viewport contains nonphysical solid samples that must not contaminate fluid diagnostics.
+
+### AcousticMetricTests.test_pressure_channels_are_selected_by_exact_field_name
+
+This test aims to verify that acoustic components follow field descriptors instead of channel order.
+
+- **Test ID:** ACOU08
+- **Given:** Pressure imaginary and real channels are swapped in values and matching descriptors.
+- **When:** Evaluate amplitudes against a reordered exact forecast.
+- **Expect:** The same sqrt(14/3) reference RMS and zero error.
+- **Why:** An experiment's field ordering must not redefine the real and imaginary pressure components.
+
+### AcousticMetricTests.test_fluid_mask_polarity_is_explicit
+
+This test aims to verify that fluid_mask_value controls which exact binary value is fluid.
+
+- **Test ID:** ACOU09
+- **Given:** A zero-valued cell has pressure amplitude 1000 and all one-valued cells have smaller amplitudes.
+- **When:** Request amplitude with fluid_mask_value zero.
+- **Expect:** A reference RMS of 1000 and zero forecast error.
+- **Why:** Mask polarity must be declared rather than inferred from pressure magnitudes.
+
+### AcousticMetricTests.test_zero_fields_have_defined_amplitude_and_power_measurements
+
+This test aims to verify that absolute amplitude and pressure-power errors remain defined at zero.
+
+- **Test ID:** ACOU10
+- **Given:** Zero reference pressure and forecasts of unit real pressure over three fluid cells.
+- **When:** Evaluate amplitude and power measurements.
+- **Expect:** Amplitude error one Pa and pressure-power error 18, without a reference division.
+- **Why:** Relative normalizations must not fabricate finite ratios for zero physical references.
+
+### AcousticMetricTests.test_phase_rejects_zero_predicted_pressure_on_reference_support
+
+This test aims to verify that zero forecasts cannot obtain a phase score through missing support.
+
+- **Test ID:** ACOU11
+- **Given:** Nonzero reference amplitudes and a forecast zero at one valid fluid cell.
+- **When:** Evaluate wrapped phase error.
+- **Expect:** A useful ValueError identifying zero predicted pressure.
+- **Why:** Dropping predicted zeros or interpreting angle zero as a phase would reward an undefined prediction.
+
+### AcousticMetricTests.test_phase_rejects_empty_reference_support
+
+This test aims to verify that phase diagnostics require a defined reference phase support.
+
+- **Test ID:** ACOU12
+- **Given:** The fixed amplitude floor exceeds every reference fluid amplitude.
+- **When:** Evaluate phase error.
+- **Expect:** A ValueError identifies the absence of reference amplitude above the floor.
+- **Why:** An empty phase comparison cannot be reported as perfect prediction.
+
+### AcousticMetricTests.test_harmonic_rejects_zero_observed_normalization
+
+This test aims to verify that normalized harmonic residuals require nonzero observed pressure.
+
+- **Test ID:** ACOU13
+- **Given:** A zero observed anchor with nonzero later reference pressure.
+- **When:** Evaluate harmonic diagnostics.
+- **Expect:** A ValueError identifies the undefined observed RMS normalization.
+- **Why:** Normalization must not use a model-dependent amplitude or an arbitrary hidden epsilon.
+
+### AcousticMetricTests.test_harmonic_omega_override_is_explicit
+
+This test aims to verify that an explicit frequency supports records without omega metadata.
+
+- **Test ID:** ACOU14
+- **Given:** Analytic unit-frequency pressure with an empty scalar provenance mapping.
+- **When:** Evaluate harmonic residuals with omega one supplied explicitly.
+- **Expect:** Exact forecasts have zero residual within floating-point precision.
+- **Why:** Frequency must come from declared metadata or options rather than being fitted to predictions.
+
+### AcousticMetricTests.test_harmonic_requires_declared_frequency
+
+This test aims to verify that harmonic diagnostics do not infer missing emission frequency.
+
+- **Test ID:** ACOU15
+- **Given:** Pressure data with neither omega provenance nor an explicit frequency override.
+- **When:** Request harmonic residuals.
+- **Expect:** A ValueError names the missing omega declaration.
+- **Why:** Inferring frequency from a model forecast would hide temporal prediction errors.
+
+### AcousticMetricTests.test_harmonic_requires_finite_positive_frequency
+
+This test aims to verify that emission frequency is finite and positive.
+
+- **Test ID:** ACOU16
+- **Given:** Zero, negative, infinite or NaN omega overrides.
+- **When:** Request harmonic residuals.
+- **Expect:** A ValueError rejects each frequency before producing a diagnostic.
+- **Why:** The declared rotating complex-pressure convention requires a valid positive frequency.
+
+### AcousticMetricTests.test_harmonic_requires_increasing_physical_times
+
+This test aims to verify that harmonic rotation uses strictly increasing physical observations.
+
+- **Test ID:** ACOU17
+- **Given:** The final physical time precedes the previous observation.
+- **When:** Evaluate a harmonic residual.
+- **Expect:** A ValueError identifies nonincreasing time coordinates.
+- **Why:** Forecast frame indices cannot replace invalid physical phase increments.
+
+### AcousticMetricTests.test_rejects_nonfinite_fluid_pressure
+
+This test aims to verify that finite-value validation applies to declared fluid pressure.
+
+- **Test ID:** ACOU18
+- **Given:** A NaN forecast component at a fluid location.
+- **When:** Evaluate amplitude measurements.
+- **Expect:** A ValueError identifies predicted pressure on fluid cells.
+- **Why:** Masked physical diagnostics cannot accept invalid values within their own integration domain.
+
+### AcousticMetricTests.test_rejects_missing_exact_mask_field
+
+This test aims to verify that acoustic geometry is selected by its declared scalar mask name.
+
+- **Test ID:** ACOU19
+- **Given:** An otherwise valid static channel named geometry instead of mask.
+- **When:** Request an acoustic metric.
+- **Expect:** A ValueError requires exactly one scalar field named mask.
+- **Why:** Silently guessing a static channel could integrate an entirely wrong domain.
+
+### AcousticMetricTests.test_rejects_nonbinary_geometry
+
+This test aims to verify that fluid masks use exact binary geometry values.
+
+- **Test ID:** ACOU20
+- **Given:** A mask value of 0.5 at one viewport location.
+- **When:** Evaluate an acoustic measurement.
+- **Expect:** A ValueError identifies the nonbinary mask.
+- **Why:** A geometric mask must not be silently thresholded into different boundary membership.
+
+### AcousticMetricTests.test_rejects_mismatched_pressure_units
+
+This test aims to verify that complex pressure components share the same physical unit.
+
+- **Test ID:** ACOU21
+- **Given:** Real pressure in Pa and imaginary pressure in bar.
+- **When:** Combine the components for an acoustic diagnostic.
+- **Expect:** A ValueError requires matching units.
+- **Why:** Adding unlike component units would produce a physically meaningless complex pressure.
+
+### AcousticMetricTests.test_rejects_unsupported_acoustic_metric
+
+This test aims to verify that unimplemented acoustic diagnostics are never silently skipped.
+
+- **Test ID:** ACOU22
+- **Given:** A requested acoustic_flux diagnostic without verified geometry and source handling.
+- **When:** Evaluate the selected metrics.
+- **Expect:** A ValueError lists supported acoustic selections.
+- **Why:** A missing conservation diagnostic must not be mistaken for a completed physical evaluation.
+
+### AcousticMetricTests.test_rejects_unimplemented_acoustic_options
+
+This test aims to verify that unsupported geometry options do not imply a flux implementation.
+
+- **Test ID:** ACOU23
+- **Given:** A source_position option outside the supported basic acoustic option set.
+- **When:** Evaluate pressure amplitude.
+- **Expect:** A ValueError names the unsupported option.
+- **Why:** Ignoring an option silently would misrepresent the scope of the computed physical diagnostics.
+
+### AcousticMetricTests.test_empty_metric_selection_performs_no_physical_evaluation
+
+This test aims to verify that an explicit empty metric selection returns no measurements.
+
+- **Test ID:** ACOU24
+- **Given:** No selected acoustic diagnostic and no trajectory to inspect.
+- **When:** Evaluate the empty selection.
+- **Expect:** An empty result without reading trajectory attributes.
+- **Why:** Disabling optional physical metrics must not introduce new source requirements or computation.
+
+## test_physical_reports.py
+
+### PhysicalReductionTests.test_single_run_retains_signed_observables
+
+This test aims to verify that physical summaries retain signed momentum values.
+
+- **Test ID:** PHYR01
+- **Given:** Two trajectories with negative and positive prediction/reference momentum.
+- **When:** Summarize their two forecast steps.
+- **Expect:** Prediction means [1,2], trajectory SD [2,5] and final error 2 ± 1.
+- **Why:** Observable signs must survive reporting while errors remain nonnegative.
+
+### PhysicalReductionTests.test_caller_data_is_copied
+
+This test aims to verify that physical reports own copied selection and arrays.
+
+- **Test ID:** PHYR02
+- **Given:** Mutable selection and per-trajectory curve lists.
+- **When:** Summarize, then change both original containers.
+- **Expect:** The saved selection and numerical arrays retain their supplied values.
+- **Why:** Later caller mutation must not change a report's scientific declaration.
+
+### PhysicalReductionTests.test_disabled_selection_has_no_report
+
+This test aims to verify that an empty physical selection creates no summary.
+
+- **Test ID:** PHYR03
+- **Given:** A normalized selection with no metrics and no records.
+- **When:** Request a physical summary.
+- **Expect:** None and an empty array mapping.
+- **Why:** Existing field-only experiments should retain their report format.
+
+### PhysicalReductionTests.test_seed_reductions_separate_scalar_and_trajectory_variation
+
+This test aims to verify that physical seed summaries use two distinct populations.
+
+- **Test ID:** PHYR04
+- **Given:** Two seeds with trajectory errors [[1,1],[1,3]] and [[5,3],[7,9]].
+- **When:** Aggregate their physical reports.
+- **Expect:** Curve mean [3.5,4], trajectory SD [.5,2], seed SD [2.5,2].
+- **Why:** Pooling seed/trajectory samples would misstate both uncertainty measures.
+
+### PhysicalReductionTests.test_rejects_changed_selection
+
+This test aims to verify that physical seed aggregation requires an exact selection.
+
+- **Test ID:** PHYR05
+- **Given:** Matching observations with different declared physical options.
+- **When:** Aggregate those seed reports.
+- **Expect:** A ValueError identifies physical metric selection differences.
+- **Why:** Different physical conventions cannot become training repetitions.
+
+### PhysicalReductionTests.test_rejects_changed_descriptors
+
+This test aims to verify that units remain identical between physical seed reports.
+
+- **Test ID:** PHYR06
+- **Given:** A second seed labels momentum error in different units.
+- **When:** Aggregate otherwise equal physical reports.
+- **Expect:** A ValueError names the differing metric descriptors.
+- **Why:** Equally shaped curves do not establish compatible physical units.
+
+### PhysicalReductionTests.test_rejects_changed_references
+
+This test aims to verify that repeated physical reports preserve each reference curve.
+
+- **Test ID:** PHYR07
+- **Given:** Two valid summaries whose first trajectory reference differs.
+- **When:** Aggregate those physical reports.
+- **Expect:** A ValueError names differing references.
+- **Why:** Training seeds may change predictions but never official test fields.
+
+### PhysicalReductionTests.test_rejects_invalid_error_values
+
+This test aims to verify that physical errors must be finite and nonnegative.
+
+- **Test ID:** PHYR08
+- **Given:** One trajectory error contains a negative value, NaN or infinity.
+- **When:** Summarize its physical metric.
+- **Expect:** A ValueError before a summary is returned.
+- **Why:** Invalid norm values must never enter aggregate scientific results.
+
+### PhysicalReductionTests.test_rejects_summary_array_disagreement
+
+This test aims to verify that physical summary curves agree with saved arrays.
+
+- **Test ID:** PHYR09
+- **Given:** A valid summary whose reported error mean is changed afterward.
+- **When:** Validate the report against its original per-trajectory arrays.
+- **Expect:** A ValueError names error_mean disagreement.
+- **Why:** Stale scalar JSON cannot silently override numerical trajectory errors.
+
+### PhysicalReductionTests.test_saved_npz_contains_only_numeric_arrays
+
+This test aims to verify that physical array files load without pickle permission.
+
+- **Test ID:** PHYR10
+- **Given:** Signed observable and nonnegative error arrays.
+- **When:** Save and reopen physical_metrics.npz with allow_pickle=False.
+- **Expect:** Exactly the metric's float64 (3,2,2) array with unchanged bytes.
+- **Why:** Portable numeric reports must not require object deserialization.
+
+### PhysicalReductionTests.test_rejects_nonfinite_signed_observables
+
+This test aims to verify that signed physical observables remain finite.
+
+- **Test ID:** PHYR17
+- **Given:** Prediction or reference momentum contains NaN or infinity.
+- **When:** Summarize that trajectory's physical curves.
+- **Expect:** A ValueError identifying nonfinite curves.
+- **Why:** Allowing negative observables must not permit invalid numerical values.
+
+### PhysicalReductionTests.test_rejects_non_float64_saved_arrays
+
+This test aims to verify that persisted physical arrays retain float64 precision.
+
+- **Test ID:** PHYR18
+- **Given:** A valid summary paired with downcast float32 trajectory arrays.
+- **When:** Validate the saved physical report.
+- **Expect:** A ValueError requiring float64 arrays.
+- **Why:** Report validation must enforce the declared numerical storage contract.
+
+### PhysicalReductionTests.test_rejects_incomplete_record_metric_set
+
+This test aims to verify that every trajectory supplies every selected observable.
+
+- **Test ID:** PHYR19
+- **Given:** The second trajectory omits the momentum metric from the first.
+- **When:** Summarize physical trajectory records.
+- **Expect:** A ValueError identifies trajectory one's differing metric names.
+- **Why:** Missing physical diagnostics must not silently reduce the test population.
+
+### PhysicalReductionTests.test_rejects_truncated_forecast_axis
+
+This test aims to verify that physical arrays retain the full declared horizon.
+
+- **Test ID:** PHYR20
+- **Given:** A valid two-step physical report and a declared three-step forecast.
+- **When:** Validate the saved report against that forecast length.
+- **Expect:** A ValueError requiring three forecast steps.
+- **Why:** Physical curves cannot silently exclude a difficult final rollout step.
+
+### PhysicalReductionTests.test_observable_and_error_plots_have_separate_units
+
+This test aims to verify that physical plots separate signed observables and errors.
+
+- **Test ID:** PHYR11
+- **Given:** Signed momentum predictions with physical-unit absolute errors.
+- **When:** Render a comparison using a capturing figure saver.
+- **Expect:** Reference and model curves share the first axis and errors use the second.
+- **Why:** Observable disagreement and field prediction error need distinct readable axes.
+
+### PhysicalReductionTests.test_long_physical_labels_fit_inside_figure
+
+This test aims to verify that physical plot labels remain visible for long diagnostic names.
+
+- **Test ID:** PHYR31
+- **Given:** A stored-frame mass-balance diagnostic with long observable and error units.
+- **When:** Lay out its physical comparison figure.
+- **Expect:** Both vertical labels and subplot titles remain inside the rendered canvas.
+- **Why:** Scientific labels and units must remain readable in exported comparisons.
+
+### PhysicalReductionTests.test_aggregate_table_keeps_many_long_physical_rows_visible
+
+This test aims to verify that aggregate physical tables preserve every row and title.
+
+- **Test ID:** PHYR32
+- **Given:** Three models with ordinary field errors and the default flow diagnostic rows.
+- **When:** Lay out the table with long mass-balance labels and native physical units.
+- **Expect:** Every cell and text lies inside the figure, with no table/title overlap.
+- **Why:** Seed comparisons must retain readable metrics when physical diagnostics add many rows.
+
+### PhysicalSeedPublicationTests.test_aggregate_includes_physical_seed_metrics_and_arrays
+
+This test aims to verify that seed reports publish physical metrics with field errors.
+
+- **Test ID:** PHYR12
+- **Given:** Two seeds and three models with known amplitude errors and fixed references.
+- **When:** Publish aggregate seed reports.
+- **Expect:** Final-error mean eight, seed SD two, physical NPZ files and comparison PNG.
+- **Why:** Physical diagnostics must receive the same repeated-run treatment as field norms.
+
+### PhysicalSeedPublicationTests.test_rejects_missing_physical_report_for_one_model
+
+This test aims to verify that model comparisons cannot mix selected and absent physics.
+
+- **Test ID:** PHYR13
+- **Given:** LSNO omits the physical summary retained by FNO and SNO.
+- **When:** Aggregate the otherwise completed repeated experiments.
+- **Expect:** A ValueError before creating aggregate output.
+- **Why:** Physical comparisons must include the same observables for every model and seed.
+
+### PhysicalSeedPublicationTests.test_rejects_wrong_physical_trajectory_count
+
+This test aims to verify that physical arrays cover the exact saved test population.
+
+- **Test ID:** PHYR14
+- **Given:** A model's physical NPZ omits one of its two test trajectories.
+- **When:** Aggregate seed reports.
+- **Expect:** A ValueError requiring two ordered test trajectories.
+- **Why:** Valid curve dimensions alone cannot permit dropping an official test member.
+
+### PhysicalSeedPublicationTests.test_rejects_physical_output_symlink_into_input_report
+
+This test aims to verify that physical array output paths protect source reports.
+
+- **Test ID:** PHYR15
+- **Given:** The aggregate FNO NPZ path aliases an input model's physical array file.
+- **When:** Aggregate all seed reports.
+- **Expect:** A ValueError before replacing the aliased input bytes.
+- **Why:** Newly added physical artifacts need the same input protection as scalar JSON.
+
+### PhysicalSeedPublicationTests.test_rejects_physical_plot_symlink_into_raw_data
+
+This test aims to verify that physical PNG output paths protect native collections.
+
+- **Test ID:** PHYR16
+- **Given:** The aggregate physics folder aliases the native raw collection.
+- **When:** Aggregate all seed reports.
+- **Expect:** A ValueError before writing any physical PNG into that collection.
+- **Why:** Report path safety must also cover newly introduced observable plots.
+
+### PhysicalSeedPublicationTests.test_rejects_profile_for_different_source_dataset
+
+This test aims to verify that physical profiles describe the saved Well dataset.
+
+- **Test ID:** PHYR21
+- **Given:** A Helmholtz model and matching campaign/model summaries declaring a flow profile.
+- **When:** Aggregate its completed seed reports.
+- **Expect:** A ValueError identifies the profile/source dataset mismatch before publication.
+- **Why:** Consistent numerical arrays cannot establish the correct scientific problem alone.
+
+### PhysicalSeedPublicationTests.test_rejects_manifest_output_aliasing_input_report
+
+This test aims to verify that seed aggregation guards the physical ownership manifest path.
+
+- **Test ID:** PHYR27
+- **Given:** The aggregate physics manifest path aliases an input model's metrics JSON.
+- **When:** Aggregate physical seed reports.
+- **Expect:** A ValueError before either source bytes or aggregate metrics are written.
+- **Why:** New manifest publication must protect authoritative reports just like NPZ outputs.
+
+### PhysicalSeedPublicationTests.test_disabled_aggregate_clears_owned_physical_artifacts
+
+This test aims to verify that disabling aggregated physics clears its owned arrays and figures.
+
+- **Test ID:** PHYR29
+- **Given:** A completed physical aggregate followed by field-only source summaries.
+- **When:** Regenerate the aggregate from the same explicit seed reports.
+- **Expect:** All three aggregate physical NPZs and owned amplitude PNG are removed.
+- **Why:** A disabled scientific selection must not leave artifacts suggesting it was evaluated.
+
+### PhysicalSeedPublicationTests.test_disabled_npz_cleanup_still_guards_input_aliases
+
+This test aims to verify that disabled aggregate NPZ cleanup retains path protection.
+
+- **Test ID:** PHYR30
+- **Given:** Field-only summaries and an aggregate NPZ path aliasing an old input physical file.
+- **When:** Aggregate without physical diagnostics.
+- **Expect:** A ValueError before deleting the symlink or changing linked source bytes.
+- **Why:** Disabled-output cleanup must not bypass authoritative input protection.
+
+### PhysicalPlotOwnershipTests.test_reselection_removes_only_obsolete_owned_pngs
+
+This test aims to verify that physical plot reruns retire obsolete owned observables.
+
+- **Test ID:** PHYR22
+- **Given:** A momentum plot owned by the renderer and an unrelated user PNG.
+- **When:** Render a replacement metric selection.
+- **Expect:** The momentum PNG disappears, the replacement exists, and the user PNG remains.
+- **Why:** Changing a scientific profile must not leave misleading plots or erase unrelated work.
+
+### PhysicalPlotOwnershipTests.test_disabled_physics_removes_owned_plots
+
+This test aims to verify that disabling physical diagnostics clears their owned figures.
+
+- **Test ID:** PHYR23
+- **Given:** A previous physical report containing one owned momentum PNG.
+- **When:** Render an empty model selection.
+- **Expect:** That PNG is removed and the manifest records no owned plots.
+- **Why:** Disabled diagnostics must not retain visible outputs from an older selection.
+
+### PhysicalPlotOwnershipTests.test_rejects_manifest_names_outside_owned_png_contract
+
+This test aims to verify that physical plot manifests cannot name arbitrary deletion paths.
+
+- **Test ID:** PHYR24
+- **Given:** A manifest naming traversal paths, nested paths or nonconforming extensions.
+- **When:** Disable physical figures and request owned-file cleanup.
+- **Expect:** Every malformed name raises before the outside sentinel changes.
+- **Why:** Cleanup ownership must be confined to simple renderer-generated PNG filenames.
+
+### PhysicalPlotOwnershipTests.test_obsolete_owned_symlink_is_unlinked_without_changing_target
+
+This test aims to verify that obsolete owned PNG symlinks are removed without following them.
+
+- **Test ID:** PHYR25
+- **Given:** An owned momentum PNG path symlinks to an unrelated target file.
+- **When:** Disable physical diagnostics.
+- **Expect:** The symlink disappears and its target bytes remain unchanged.
+- **Why:** Cleaning generated artifact paths must never delete the linked external content.
+
+### PhysicalPlotOwnershipTests.test_rejects_symlinked_ownership_manifest
+
+This test aims to verify that physical cleanup refuses a symlinked ownership manifest.
+
+- **Test ID:** PHYR26
+- **Given:** physics/manifest.json aliases another report's JSON file.
+- **When:** Request disabled-plot cleanup.
+- **Expect:** A ValueError before the linked manifest changes.
+- **Why:** Ownership instructions and publication must remain inside the intended report.
+
+### PhysicalPlotOwnershipTests.test_rejects_malformed_ownership_manifest_schema
+
+This test aims to verify that physical plot ownership has one explicit JSON schema.
+
+- **Test ID:** PHYR28
+- **Given:** Missing fields, a boolean schema version or a string instead of plot names.
+- **When:** Request disabled-plot cleanup.
+- **Expect:** A ValueError before modifying the malformed manifest.
+- **Why:** Ambiguous ownership declarations must not authorize artifact deletion.
+
+## test_well_physics_driver.py
+
+### WellPhysicalReportingTests.test_only_selected_physical_diagnostics_are_saved
+
+This test aims to verify that the native report path computes only its selected diagnostics.
+
+- **Test ID:** WPHY01
+- **Given:** Real Helmholtz HDF5 roles and an amplitude/pressure-power selection without omega metadata.
+- **When:** Inspect every mocked-model report after genuine physical scoring.
+- **Expect:** Exactly those two observables cover both official test records and all three forecast steps.
+- **Why:** Optional diagnostics must not silently invoke unselected metadata-dependent computations.
+
+### WellPhysicalReportingTests.test_saved_physical_arrays_match_independent_native_unit_calculations
+
+This test aims to verify that native pressure measurements are saved in physical units.
+
+- **Test ID:** WPHY02
+- **Given:** Real native pressure, its exact binary mask, and an FNO predictor multiplying targets by 1.25.
+- **When:** Compare saved prediction/reference/error arrays with direct NumPy area-weighted calculations.
+- **Expect:** Amplitude and pressure-power curves match native units despite a deliberately unrelated restored scale.
+- **Why:** Reporting must not normalize fields again or include sanitized solid cells in fluid integrals.
+
+### WellPhysicalReportingTests.test_selected_physics_have_dedicated_plots_and_main_csv_rows
+
+This test aims to verify that selected physical diagnostics appear in ordinary report artifacts.
+
+- **Test ID:** WPHY03
+- **Given:** Completed native amplitude and pressure-power reports.
+- **When:** Inspect dedicated PNGs and the main per-model metric CSV.
+- **Expect:** Both selected plots and final/rollout error rows exist without unselected physics rows.
+- **Why:** Physical computations must be visible in the same reviewable outputs as forecast errors.
+
+### WellPhysicalReportingTests.test_main_metric_figure_contains_the_selected_physical_table_rows
+
+This test aims to verify that the actual main metric renderer includes physical measurements.
+
+- **Test ID:** WPHY04
+- **Given:** An FNO report whose metric figure is captured immediately before genuine PNG publication.
+- **When:** Inspect the plotted table text.
+- **Expect:** Amplitude and pressure-power final-error labels appear in the ordinary metric figure.
+- **Why:** CSV integration alone does not establish that the requested comparison tables show physical errors.
+
+### WellPhysicalReportingTests.test_native_files_remain_unchanged_after_physical_reports_and_comparisons
+
+This test aims to verify that native HDF5 data remain unchanged during physical evaluation.
+
+- **Test ID:** WPHY05
+- **Given:** Original bytes recorded before evaluating all three model labels and their comparison.
+- **When:** Read the same native collection after report publication.
+- **Expect:** Every original native filename and byte is identical.
+- **Why:** Sanitization, masking and diagnostic integration are runtime operations, never source edits.
+
+### WellPhysicalReportingTests.test_comparison_reports_include_every_models_selected_physics
+
+This test aims to verify that model comparisons retain matching physical metrics for all models.
+
+- **Test ID:** WPHY06
+- **Given:** Real native reports for FNO, SNO and LSNO with three distinct deterministic forecast factors.
+- **When:** Inspect combined summaries, metric CSVs and physical comparison plots.
+- **Expect:** All three models retain both observables and corresponding final/rollout errors.
+- **Why:** Physical diagnostics must support complete model comparisons on the same official population.
+
+### WellPhysicalReportingTests.test_mismatched_physics_selection_fails_before_comparison_publication
+
+This test aims to verify that model comparisons reject mismatched physical selections before writes.
+
+- **Test ID:** WPHY07
+- **Given:** FNO/LSNO reports select amplitude and power while a separate SNO report selects amplitude alone.
+- **When:** Request their combined comparison.
+- **Expect:** A selection error before the output directory or partial CSV/JSON files are created.
+- **Why:** Publishing partial comparisons would make incompatible scientific evaluations appear complete.
+
+### WellPhysicalReportingTests.test_selected_harmonic_metric_requires_frequency_from_the_native_record
+
+This test aims to verify that metadata-dependent physics failures remain explicit in the driver.
+
+- **Test ID:** WPHY08
+- **Given:** Legacy Helmholtz HDF5 fixtures without omega and an explicitly selected harmonic diagnostic.
+- **When:** Run the physical evaluation path using the deterministic forecast.
+- **Expect:** A useful error requires provenance omega or an explicit override.
+- **Why:** The driver must not silently skip an unavailable physical diagnostic or infer its frequency.
+
+### WellPhysicalReportingTests.test_disabling_physics_removes_owned_artifacts_and_preserves_unrelated_plots
+
+This test aims to verify that disabling physics removes its stale owned report artifacts.
+
+- **Test ID:** WPHY14
+- **Given:** An enabled amplitude/power report and an unrelated genuine PNG copied into its physics directory.
+- **When:** Evaluate the same model artifact path again with physical diagnostics disabled.
+- **Expect:** Owned physical PNGs and NPZ disappear, the unrelated PNG survives, and ordinary metrics remain.
+- **Why:** Stale physical outputs must not misrepresent a disabled evaluation or erase user-owned files.
+
+### WellPhysicsConfigurationTests.test_cli_persists_explicit_per_dataset_physics_profile
+
+This test aims to verify that configuration-only mode saves the declared physical profile.
+
+- **Test ID:** WPHY09
+- **Given:** A profile selecting only Helmholtz amplitude and omitting the radiative problem.
+- **When:** Generate server configurations without training.
+- **Expect:** The saved sidecar retains amplitude and explicitly disables the omitted dataset.
+- **Why:** Selected physical quantities and options must be reproducible independently of model configurations.
+
+### WellPhysicsConfigurationTests.test_cli_can_disable_all_physical_diagnostics
+
+This test aims to verify that --no-physics explicitly disables both problem profiles.
+
+- **Test ID:** WPHY10
+- **Given:** Both native collections and the physical-diagnostic disabling flag.
+- **When:** Generate server configurations.
+- **Expect:** The saved profile contains no selected metric for either dataset.
+- **Why:** Ordinary forecast experiments must remain runnable without additional physical computations.
+
+### WellPhysicsConfigurationTests.test_cli_rejects_invalid_physics_before_creating_output
+
+This test aims to verify that invalid physical selections fail before configuration publication.
+
+- **Test ID:** WPHY11
+- **Given:** A profile requests the unavailable Helmholtz acoustic_flux metric.
+- **When:** Generate configuration files.
+- **Expect:** A supported-selection error without creating the chosen output root.
+- **Why:** Rejected diagnostics must not leave a partially configured experiment behind.
+
+### WellPhysicsConfigurationTests.test_cli_reuses_saved_profile_when_no_new_selection_is_given
+
+This test aims to verify that restarting configuration mode preserves the saved physical selection.
+
+- **Test ID:** WPHY12
+- **Given:** Existing model configurations and a saved amplitude-only physical profile.
+- **When:** Invoke the same configuration command without new physics flags.
+- **Expect:** The original sidecar bytes and amplitude-only selection remain unchanged.
+- **Why:** Replays must not silently replace the original scientific metrics with newly chosen defaults.
+
+### RadiativePhysicalReportingTests.test_native_radiative_mass_and_kinetic_energy_reach_physical_reports
+
+This test aims to verify that scalar/vector radiative fields reach physical-unit diagnostics.
+
+- **Test ID:** WPHY13
+- **Given:** Real native HDF5 density/pressure/velocity on descending uniform y coordinates and a 1.25 forecast factor.
+- **When:** Evaluate mass and kinetic energy through the same driver used for Helmholtz.
+- **Expect:** Saved arrays equal direct area-weighted NumPy integrals of each complete test trajectory.
+- **Why:** Acoustic integration alone cannot establish that the independent fluid problem selects its physical fields correctly.
+
+## test_seed_reports.py
+
+### SeedReportTests.test_scalar_metrics_average_seed_means
+
+This test aims to verify that scalar metrics report mean and SD of seed means.
+
+- **Test ID:** SMET01
+- **Given:** Seed trajectory means two and six with equally sized official test roles.
+- **When:** Aggregate both explicit seed reports.
+- **Expect:** Full-rollout relative L2 has mean four and seed SD two for every model.
+- **Why:** Trajectory variation must not be mistaken for variation between training repetitions.
+
+### SeedReportTests.test_rollout_uncertainty_uses_seed_averaged_trajectory_errors
+
+This test aims to verify that rollout SD describes test trajectories after seed averaging.
+
+- **Test ID:** SMET02
+- **Given:** Two-seed errors whose trajectory SD differs from seed SD and pooled SD.
+- **When:** Aggregate rollout error matrices.
+- **Expect:** Means are [4,5,7.5], trajectory SD [1,2,3] and seed SD [2,1,1.5].
+- **Why:** Pooling repetitions and trajectories would describe a different uncertainty population.
+
+### SeedReportTests.test_single_seed_has_zero_seed_sd_and_retains_trajectory_sd
+
+This test aims to verify that a configured single seed remains a defined population.
+
+- **Test ID:** SMET03
+- **Given:** Only seed 17 is explicitly selected while a second report exists nearby.
+- **When:** Aggregate that one report.
+- **Expect:** Seed SD is zero and trajectory SD is [1,2,3].
+- **Why:** Explicit selection must not discover other runs or replace trajectory variability.
+
+### SeedReportTests.test_loss_curves_average_matching_epochs_over_seeds
+
+This test aims to verify that loss CSVs and comparison figures include seed uncertainty.
+
+- **Test ID:** SMET04
+- **Given:** Two matching epoch axes with training losses [1,2] and [5,6].
+- **When:** Aggregate saved losses and render report artifacts.
+- **Expect:** Training means [3,4], SD [2,2] and individual plus combined PNGs.
+- **Why:** Model comparisons need the same repeated-run reduction as scalar summaries.
+
+### SeedReportTests.test_rejects_noninteger_seed_keys
+
+This test aims to verify that report seeds require Python integer identities.
+
+- **Test ID:** SMET05
+- **Given:** Boolean, string or floating-point seed keys.
+- **When:** Request aggregation.
+- **Expect:** A ValueError before any aggregate files are created.
+- **Why:** Coercible values must not silently alias explicitly configured integer repetitions.
+
+### SeedReportTests.test_rejects_missing_model
+
+This test aims to verify that every selected seed contains all three compared models.
+
+- **Test ID:** SMET06
+- **Given:** Seed 29 has no LSNO report.
+- **When:** Aggregate both repetitions.
+- **Expect:** A ValueError identifying incomplete model coverage before publication.
+- **Why:** Different seed populations across models make their averages incomparable.
+
+### SeedReportTests.test_rejects_different_experiment_settings
+
+This test aims to verify that aggregation refuses changed training settings across seeds.
+
+- **Test ID:** SMET07
+- **Given:** Seed 29 changes the FNO learning rate while retaining the same official data.
+- **When:** Aggregate repetitions.
+- **Expect:** A ValueError identifies differing experiment settings.
+- **Why:** Architectural or optimization changes are separate experiments, not seed repetitions.
+
+### SeedReportTests.test_rejects_different_saved_membership
+
+This test aims to verify that seed comparisons use identical saved official identities.
+
+- **Test ID:** SMET08
+- **Given:** Seed 29 swaps the order of its two saved FNO test records.
+- **When:** Aggregate repetitions.
+- **Expect:** A ValueError identifies a saved membership mismatch.
+- **Why:** Elementwise averaging must align scientific trajectories exactly.
+
+### SeedReportTests.test_rejects_misordered_metric_identities
+
+This test aims to verify that metric rows retain the saved trajectory order.
+
+- **Test ID:** SMET09
+- **Given:** The CSV rows are reversed while the saved source membership stays unchanged.
+- **When:** Aggregate FNO reports.
+- **Expect:** A ValueError identifies differing ordered test identities.
+- **Why:** A correctly shaped error matrix cannot establish record alignment by itself.
+
+### SeedReportTests.test_rejects_wrong_error_matrix_shape
+
+This test aims to verify that all rollout matrices cover every declared forecast step.
+
+- **Test ID:** SMET10
+- **Given:** A float64 error matrix omits the final forecast step.
+- **When:** Aggregate saved reports.
+- **Expect:** A ValueError gives the required (two trajectories, three steps) shape.
+- **Why:** Truncated rollout errors must not be averaged into a full-horizon result.
+
+### SeedReportTests.test_rejects_nonfinite_or_negative_errors
+
+This test aims to verify that rollout error arrays contain finite nonnegative norms.
+
+- **Test ID:** SMET11
+- **Given:** A correctly shaped matrix containing NaN, infinity or a negative norm.
+- **When:** Aggregate saved reports.
+- **Expect:** Each invalid matrix raises before report publication.
+- **Why:** Invalid norms must not silently corrupt seed and trajectory summaries.
+
+### SeedReportTests.test_rejects_different_epoch_axes
+
+This test aims to verify that seed loss curves share exact recorded epoch axes.
+
+- **Test ID:** SMET12
+- **Given:** Seed 29 records only epoch zero while the other run records zero and one.
+- **When:** Aggregate repeated training curves.
+- **Expect:** A ValueError identifies differing loss epoch axes.
+- **Why:** Missing epochs must not be interpolated or excluded to fabricate comparable curves.
+
+### SeedReportTests.test_rejects_output_overlapping_raw_data
+
+This test aims to verify that aggregate publication cannot write into native data.
+
+- **Test ID:** SMET13
+- **Given:** A valid repeated experiment and a destination inside its raw collection.
+- **When:** Publish aggregated metrics and figures.
+- **Expect:** A ValueError before creating the requested destination.
+- **Why:** Analysis artifacts must not contaminate an external authoritative source.
+
+### SeedReportTests.test_rejects_incomplete_saved_run
+
+This test aims to verify that stale reports cannot make a failed run count as completed.
+
+- **Test ID:** SMET14
+- **Given:** A failed FNO run still has scalar and rollout reports from an earlier attempt.
+- **When:** Aggregate repetitions.
+- **Expect:** A ValueError requires a completed model run.
+- **Why:** Every requested model and seed must finish before publishing its comparison.
+
+### SeedReportTests.test_rejects_different_reference_statistics
+
+This test aims to verify that fixed official test fields retain identical reference metrics.
+
+- **Test ID:** SMET15
+- **Given:** Seed 29 claims a different reference mean square in matching campaign and model reports.
+- **When:** Aggregate repetitions with otherwise identical source declarations.
+- **Expect:** A ValueError identifies the differing reference statistic.
+- **Why:** Repetitions change trained predictions, not the physical test reference values.
+
+### SeedReportTests.test_rejects_output_inside_input_seed_report
+
+This test aims to verify that aggregate files cannot be nested in an input seed report.
+
+- **Test ID:** SMET16
+- **Given:** The aggregate destination is inside seed 17's authoritative report directory.
+- **When:** Request report publication.
+- **Expect:** A ValueError before the nested destination is created.
+- **Why:** Aggregated products must not be mistaken for an individual repetition's outputs.
+
+### SeedReportTests.test_rollout_renderer_draws_trajectory_standard_deviation
+
+This test aims to verify that rollout error bars draw trajectory SD rather than seed SD.
+
+- **Test ID:** SMET17
+- **Given:** Mean errors [4,5], trajectory SD [1,2] and deliberately different seed SD [20,30].
+- **When:** Render the aggregate FNO rollout curve in percentage coordinates.
+- **Expect:** Centers [400,500], lower bounds [300,300] and upper bounds [500,700].
+- **Why:** Correct stored statistics are insufficient if comparison figures draw the wrong uncertainty.
+
+### SeedReportTests.test_rejects_output_at_input_model_report
+
+This test aims to verify that aggregate publication cannot replace a model report.
+
+- **Test ID:** SMET18
+- **Given:** The output directory is seed 17's existing FNO evaluation directory.
+- **When:** Request repeated-run aggregation.
+- **Expect:** A ValueError before writing, with every input report byte unchanged.
+- **Why:** Protecting only campaign reports would allow overwriting their referenced model inputs.
+
+### SeedReportTests.test_rejects_output_file_symlink_into_input_model_report
+
+This test aims to verify that each aggregate filename resolves outside input reports.
+
+- **Test ID:** SMET19
+- **Given:** A separate output directory has metrics.json linked to seed 29's LSNO metric input.
+- **When:** Request aggregation with otherwise valid independent output paths.
+- **Expect:** A ValueError before writing, with every input report byte unchanged.
+- **Why:** Validating only the output directory misses individual symlinks that overwrite source reports.
+
+### SeedReportTests.test_rejects_empty_seed_selection
+
+This test aims to verify that aggregation requires at least one explicitly selected seed.
+
+- **Test ID:** SMET20
+- **Given:** An empty seed-to-report mapping despite nearby saved repetitions.
+- **When:** Request aggregation.
+- **Expect:** A ValueError before any aggregate files are created.
+- **Why:** Missing selection must not trigger implicit discovery or publish an empty comparison.
+
+### SeedReportTests.test_rejects_seed_keys_outside_supported_range
+
+This test aims to verify that seed identities fit the configured unsigned 32-bit range.
+
+- **Test ID:** SMET21
+- **Given:** Integer seed keys below zero or above 4294967295.
+- **When:** Request aggregation.
+- **Expect:** A ValueError before any aggregate files are created.
+- **Why:** An aggregate seed must be a valid reproducible training seed in the experiment pipeline.
+
+### SeedReportTests.test_rollout_error_bars_clip_only_the_lower_bound_at_zero
+
+This test aims to verify that rollout SD error bars stop at zero for nonnegative norms.
+
+- **Test ID:** SMET22
+- **Given:** Mean errors [0.1,0.2], trajectory SD [0.3,0.05] and smaller seed SD.
+- **When:** Render the aggregate comparison in percentage coordinates.
+- **Expect:** Error-bar bounds are [0,40] at step one and [15,25] at step two.
+- **Why:** A negative lower statistical bound should not distort the nonnegative relative-error axis.
+
+## test_well_seeds.py
+
+### WellSeedConfigurationTests.test_explicit_seeds_create_independent_configurations_for_both_datasets
+
+This test aims to verify that requested Well seeds own separate campaign configurations.
+
+- **Test ID:** WSEED01
+- **Given:** Complete five-frame headers for both problems and explicit seeds 5 and 11.
+- **When:** Generate configurations while training and aggregation deliberately fail if called.
+- **Expect:** Four configurations record the selected seed and a distinct dataset/seed artifact root.
+- **Why:** Repeated training must not overwrite another seed's weights, statistics or saved membership.
+
+### WellSeedConfigurationTests.test_default_seeds_prepare_three_repeated_runs
+
+This test aims to verify that the default Well command declares three independent seeds.
+
+- **Test ID:** WSEED02
+- **Given:** Native Helmholtz headers and no explicit seed argument.
+- **When:** Generate that dataset's configurations without running models.
+- **Expect:** Seeds 17, 29 and 43 are present in their own configuration files.
+- **Why:** The documented default must perform repeated trials rather than a single unlabelled fit.
+
+### WellSeedConfigurationTests.test_duplicate_seeds_fail_before_output_is_created
+
+This test aims to verify that repeated seed identities are rejected before configuration writes.
+
+- **Test ID:** WSEED03
+- **Given:** Valid Helmholtz headers, a new output root and requested seeds 17, 17.
+- **When:** Request configuration-only preparation.
+- **Expect:** Duplicate-seed validation fails and the output root remains absent.
+- **Why:** Counting the same fitted model twice would distort seed averages and their variability.
+
+### WellSeedConfigurationTests.test_seed_range_failures_precede_all_configuration_writes
+
+This test aims to verify that out-of-range Well seeds cannot leave partial configurations.
+
+- **Test ID:** WSEED04
+- **Given:** Valid headers, a valid first seed and a second seed below zero or above uint32 range.
+- **When:** Prepare configurations for the requested seed sequence.
+- **Expect:** The invalid seed raises before any output directory is created.
+- **Why:** Multi-seed preflight must reject a bad later trial before persisting earlier trials.
+
+### WellSeedConfigurationTests.test_partial_seed_resume_aggregates_only_after_all_requested_runs
+
+This test aims to verify that interrupted repeated trials resume before their aggregate is published.
+
+- **Test ID:** WSEED05
+- **Given:** Helmholtz headers, an existing seed-17 campaign and an untouched seed-29 destination.
+- **When:** Resume seeds 17 and 29 with execution and aggregation replaced by ordered observers.
+- **Expect:** Seed 17 resumes, seed 29 starts, then aggregation receives exactly their two reports.
+- **Why:** A partially completed command must finish its requested trials before reporting seed averages.
+
+### WellSeedConfigurationTests.test_unselected_seed_cannot_satisfy_resume_requirement
+
+This test aims to verify that an unrelated existing seed is not silently included in a resume.
+
+- **Test ID:** WSEED06
+- **Given:** An existing seed-17 directory but a command selecting only seed 29.
+- **When:** Request resume while training deliberately fails if invoked.
+- **Expect:** Missing selected campaigns raise without changing the existing directory tree.
+- **Why:** Seed discovery must follow the explicit request instead of sweeping unrelated saved trials into results.
+
+### WellSeedWorkflowTests.test_repeated_trials_train_six_independently_owned_checkpoints
+
+This test aims to verify that both seeds independently train all three native masked models.
+
+- **Test ID:** WSEED07
+- **Given:** Two actual one-epoch CPU campaigns on the same official two-record Helmholtz test population.
+- **When:** Inspect each model's saved seed, checkpoint ownership and learned lifting weights.
+- **Expect:** Six distinct checkpoints exist and each architecture has different lifting weights across seeds.
+- **Why:** A seed comparison requires independent fits while preserving one shared scientific data task.
+
+### WellSeedWorkflowTests.test_aggregate_scalar_metrics_equal_actual_seed_mean_and_variability
+
+This test aims to verify that actual three-model reports average the complete-test metric over seeds.
+
+- **Test ID:** WSEED08
+- **Given:** Completed seed-17 and seed-29 model reports with two complete three-step test trajectories each.
+- **When:** Compare aggregate scalar metrics with NumPy reductions of the individual seed reports.
+- **Expect:** Every architecture's full relative L2, L1 and L2 have the exact seed mean and population std.
+- **Why:** The public comparison must summarize independent trials rather than report only the last trial.
+
+### WellSeedWorkflowTests.test_repeated_training_and_aggregation_preserve_all_native_bytes
+
+This test aims to verify that repeated Well training and aggregate reports leave native data immutable.
+
+- **Test ID:** WSEED09
+- **Given:** A byte snapshot taken before either seeded three-model campaign.
+- **When:** Compare native filenames and contents after both fits and their aggregate evaluation.
+- **Expect:** Every raw filename and byte is unchanged.
+- **Why:** Repeated runs must store their derived artifacts independently from authoritative external data.
+
+### WellSeedWorkflowTests.test_rollout_comparison_retains_trajectory_and_seed_variation_separately
+
+This test aims to verify that full rollout curves average seeds before measuring test-trajectory spread.
+
+- **Test ID:** WSEED10
+- **Given:** Each fitted seed retains an independent two-trajectory by three-step relative-error matrix.
+- **When:** Compare saved curves with direct NumPy reductions of all six model/seed matrices.
+- **Expect:** The mean averages both axes, trajectory std uses seed-averaged records, and seed std uses record-averaged trials.
+- **Why:** Variation across scientific test trajectories and variation across training seeds describe different outcomes.
+
+### WellSeedWorkflowTests.test_aggregate_publishes_all_model_and_combined_curve_artifacts
+
+This test aims to verify that repeated Well campaigns publish individual and combined comparison plots.
+
+- **Test ID:** WSEED11
+- **Given:** Completed two-seed FNO, SNO and LSNO reports with saved training and test curves.
+- **When:** Inspect the aggregate directory's curve figures and machine-readable tables.
+- **Expect:** Every model has a rollout PNG alongside combined metrics/loss PNGs and seed-aware metric/curve CSVs.
+- **Why:** Averaged scientific comparisons must remain available both visually and as reusable numerical results.
+
+### WellSeedWorkflowTests.test_campaign_rejects_a_model_saved_under_another_seed
+
+This test aims to verify that campaign discovery checks the seed recorded in every model run.
+
+- **Test ID:** WSEED12
+- **Given:** A seed-17 campaign whose saved FNO configuration is temporarily relabelled seed 29.
+- **When:** Resolve that campaign's explicit model run list.
+- **Expect:** Seed selection mismatch raises instead of accepting the relabelled weights.
+- **Why:** Directory names alone cannot establish which independent trial produced a checkpoint.
+
+## test_train_well_script.py
+
+### WellDriverConfigurationTests.test_dataset_inputs_preserve_native_channel_meaning
+
+This test aims to verify that each Well configuration has its native fields.
+
+- **Test ID:** WRUN01
+- **Given:** Five-frame native headers for each supported physical problem and history two.
+- **When:** Build the two independent three-model campaigns with one-step training.
+- **Expect:** TRL selects density/pressure/velocity and Helmholtz selects pressure plus its static mask.
+- **Why:** Every compared model must forecast the same declared native physical fields.
+
+### WellDriverConfigurationTests.test_later_test_shard_cannot_silently_shorten_the_forecast
+
+This test aims to verify that configuration checks every native test shard length.
+
+- **Test ID:** WRUN02
+- **Given:** Five-frame role headers and an additional six-frame shard in the test role.
+- **When:** Build the Helmholtz configuration for complete native trajectories.
+- **Expect:** A ValueError identifies incompatible native frame lengths.
+- **Why:** Choosing the first shard's length would silently truncate part of the evaluation population.
+
+### WellDriverConfigurationTests.test_cli_rejects_raw_output_overlap_before_creating_artifacts
+
+This test aims to verify that CLI path validation precedes every artifact write.
+
+- **Test ID:** WRUN11
+- **Given:** Complete native headers and an output root nested inside the selected raw collection.
+- **When:** Request configuration generation without training.
+- **Expect:** Path overlap raises and every native filename and byte remains unchanged.
+- **Why:** Invalid artifact destinations must not contaminate authoritative external data before failing.
+
+### WellDriverConfigurationTests.test_cli_rejects_invalid_settings_before_persisting_configuration
+
+This test aims to verify that invalid CLI settings do not persist unusable configs.
+
+- **Test ID:** WRUN12
+- **Given:** Complete native headers, a new output destination and an impossible zero-epoch request.
+- **When:** Request configuration generation without training.
+- **Expect:** Epoch validation raises before creating the output destination.
+- **Why:** A rejected configuration must not prevent a corrected command from reusing its chosen path.
+
+### WellDriverConfigurationTests.test_cli_writes_two_independent_configs_without_starting_training
+
+This test aims to verify that configuration-only CLI mode prepares both problems.
+
+- **Test ID:** WRUN13
+- **Given:** Five-frame native headers for both supported datasets and a new output root.
+- **When:** Invoke the default both-dataset CLI with configuration-only mode.
+- **Expect:** Two valid three-model single-case campaigns are saved without starting training.
+- **Why:** A server command must be reviewable before either problem consumes compute.
+
+### WellDriverConfigurationTests.test_cli_rejects_config_directory_symlink_into_raw_before_writing
+
+This test aims to verify that CLI raw-data separation resolves config symlinks.
+
+- **Test ID:** WRUN14
+- **Given:** An external output root whose existing configs symlink points into the raw collection.
+- **When:** Request configuration-only generation for Helmholtz.
+- **Expect:** Resolved-path overlap raises and every native filename and byte remains unchanged.
+- **Why:** Checking only the output root would allow configuration writes to follow a link into raw data.
+
+### WellDriverConfigurationTests.test_cli_resumes_existing_campaign_then_starts_unreached_dataset
+
+This test aims to verify that CLI resume starts a dataset whose campaign was never reached.
+
+- **Test ID:** WRUN26
+- **Given:** Native headers for both problems and only the first problem's campaign directory exists.
+- **When:** Invoke the default two-dataset resume command with model execution replaced by an observer.
+- **Expect:** The first campaign receives resume=True and the second receives resume=False.
+- **Why:** An interrupted two-problem command must continue into a previously unstarted problem.
+
+### WellDriverConfigurationTests.test_cli_resume_requires_existing_campaign_before_creating_output
+
+This test aims to verify that CLI resume fails before writing when no campaign exists.
+
+- **Test ID:** WRUN27
+- **Given:** Native headers for both problems and a nonexistent output root.
+- **When:** Request two-dataset resume while execution deliberately fails if invoked.
+- **Expect:** FileNotFoundError identifies missing campaigns without creating output or starting training.
+- **Why:** A mistaken resume destination must not become a silently new experiment.
+
+### WellDriverWorkflowTests.test_evaluation_preserves_every_test_identity
+
+This test aims to verify that bounded plots do not bound any model's official test evaluation.
+
+- **Test ID:** WRUN03
+- **Given:** Two official test trajectories and only one plotted example per model.
+- **When:** Read each actual CPU run's per-trajectory evaluation table and native-read trace.
+- **Expect:** FNO, SNO and LSNO each evaluate both test identities exactly once.
+- **Why:** A figure limit must not turn the complete benchmark into a sampled evaluation.
+
+### WellDriverWorkflowTests.test_metrics_use_complete_physical_forecasts
+
+This test aims to verify that every model's complete test metrics use physical values.
+
+- **Test ID:** WRUN04
+- **Given:** Three validation-best models trained on one-step windows with three test target frames.
+- **When:** Independently restore each model, forecast both records and compute NumPy norms.
+- **Expect:** Complete and per-step errors plus final-frame population diagnostics match all reports.
+- **Why:** Short training windows must not shorten testing or change the units used for comparison.
+
+### WellDriverWorkflowTests.test_field_figures_and_gifs_are_limited_to_selected_examples
+
+This test aims to verify that every model saves bounded field figures and GIFs.
+
+- **Test ID:** WRUN05
+- **Given:** Two pressure channels, two test records and plot_count one for all three models.
+- **When:** Inspect the actual evaluation images and saved per-run loss plots.
+- **Expect:** Each model has two PNGs and two GIFs for only trajectory zero plus its metric/loss plots.
+- **Why:** Complete metric evaluation must remain independent of expensive example rendering.
+
+### WellDriverWorkflowTests.test_native_inputs_remain_unchanged_through_training_and_evaluation
+
+This test aims to verify that three-model training never rewrites native input data.
+
+- **Test ID:** WRUN06
+- **Given:** Exact native HDF5 bytes captured before the actual three-model campaign.
+- **When:** Compare the collection after training, testing and all comparisons.
+- **Expect:** Every original native filename and byte remains identical.
+- **Why:** Runtime sanitization and normalization must not mutate authoritative external data.
+
+### WellDriverWorkflowTests.test_configuration_uses_official_membership_without_cross_validation
+
+This test aims to verify that all compared models retain the official role policy.
+
+- **Test ID:** WRUN07
+- **Given:** Three resolved model runs from a script-generated native Well campaign.
+- **When:** Read their saved role declarations and source snapshots.
+- **Expect:** Every run selects only official fold zero and has the identical native membership.
+- **Why:** Independently trained models must compare the same original training and held-out records.
+
+### WellDriverWorkflowTests.test_test_forecasts_select_the_validation_best_checkpoint
+
+This test aims to verify that every model evaluates its validation-selected checkpoint.
+
+- **Test ID:** WRUN08
+- **Given:** Three completed CPU model runs declared by the server campaign.
+- **When:** Read each selection policy and evaluation checkpoint path.
+- **Expect:** All three reports identify their own best checkpoint.
+- **Why:** Test data must not select weights or silently replace validation selection with last state.
+
+### WellDriverWorkflowTests.test_driver_saves_only_training_extrema_for_normalization
+
+This test aims to verify that every model fits only dynamic training extrema.
+
+- **Test ID:** WRUN09
+- **Given:** Training pressure extrema [38,76], a stationary mask and much larger held-out values.
+- **When:** Read each actual run's normalization and checkpoint scale artifacts.
+- **Expect:** All three save max-absolute scale [38,76] and only training record identities.
+- **Why:** Held-out values and static geometry must not enter dynamic normalization fitting.
+
+### WellDriverWorkflowTests.test_z_requested_prediction_export_keeps_every_full_forecast
+
+This test aims to verify that optional export saves every model's complete physical predictions.
+
+- **Test ID:** WRUN10
+- **Given:** A completed three-model campaign with two official test records and three target frames.
+- **When:** Explicitly resume the driver with zero plots and prediction export enabled.
+- **Expect:** Each model writes both physical forecast arrays matching independently restored predictions.
+- **Why:** Exporting results must remain optional without sampling records or saving scaled outputs.
+
+### WellDriverWorkflowTests.test_three_native_models_finish_with_distinct_run_owned_checkpoints
+
+This test aims to verify that native masked training creates three independently owned models.
+
+- **Test ID:** WRUN15
+- **Given:** FNO, SNO and LSNO trained for one CPU epoch on the same 2x3 pressure-and-mask task.
+- **When:** Inspect their completed run status, architecture declarations and best checkpoint paths.
+- **Expect:** Three separate completed runs predict two dynamic channels with one static input channel.
+- **Why:** A comparison must train the requested architectures rather than reuse or substitute one model.
+
+### WellDriverWorkflowTests.test_comparison_tables_cover_each_model_and_identical_test_population
+
+This test aims to verify that combined reports compare every model on the same complete population.
+
+- **Test ID:** WRUN16
+- **Given:** Three complete two-record model reports and their combined evaluation directory.
+- **When:** Read the combined summary, trajectory CSV and per-step CSV.
+- **Expect:** All three models contribute two ordered official records and all three forecast steps.
+- **Why:** Aggregate comparison figures must be backed by the same auditable test populations.
+
+### WellDriverWorkflowTests.test_matched_comparison_figures_and_gifs_use_all_three_predictions
+
+This test aims to verify that comparison PNGs and GIFs receive matched predictions from all models.
+
+- **Test ID:** WRUN17
+- **Given:** One selected two-channel official test record and three completed per-model forecasts.
+- **When:** Inspect recorded rendering inputs and the actual combined image files.
+- **Expect:** The same record and predictions feed a three-model comparison with two PNGs and GIFs.
+- **Why:** Side-by-side comparisons must not mix trajectory identities or regenerate different forecasts.
+
+### WellDriverWorkflowTests.test_comparison_loss_curves_include_each_model_and_metric
+
+This test aims to verify that loss comparison artifacts include every trained model.
+
+- **Test ID:** WRUN18
+- **Given:** Three actual one-epoch runs with saved training and validation histories.
+- **When:** Read the combined loss curve table and PNG.
+- **Expect:** All nine model/metric combinations have finite epoch-zero values and a valid loss image.
+- **Why:** Training behavior must be compared alongside final held-out prediction metrics.
+
+### WellDriverWorkflowTests.test_default_run_removes_example_cache_without_exporting_forecasts
+
+This test aims to verify that the default driver removes temporary full prediction caches.
+
+- **Test ID:** WRUN19
+- **Given:** A completed run that rendered matched examples without requesting prediction exports.
+- **When:** Inspect its initial saved array list and remaining temporary cache directories.
+- **Expect:** No prediction arrays or .plot-predictions directories remain.
+- **Why:** Comparing native full fields must not silently accumulate large forecast exports.
+
+### WellDriverWorkflowTests.test_completed_driver_resume_reuses_checkpoints_and_training_scales
+
+This test aims to verify that completed driver resume never launches training or refits scales.
+
+- **Test ID:** WRUN20
+- **Given:** A completed real three-model campaign with saved checkpoints and train-only scales.
+- **When:** Resume with worker launches and normalization fitting deliberately failing if invoked.
+- **Expect:** Resume succeeds while saved source, architecture, scale and checkpoint bytes are identical.
+- **Why:** Generating fresh comparisons from completed runs must retain the original fitted models.
+
+### WellDriverWorkflowTests.test_resume_rejects_changed_training_plan_before_evaluating
+
+This test aims to verify that driver resume rejects a different saved training plan.
+
+- **Test ID:** WRUN21
+- **Given:** A completed one-epoch campaign and a declaration changing its training epochs to two.
+- **When:** Resume that declaration while test-report evaluation deliberately fails if reached.
+- **Expect:** The saved comparison plan mismatch raises before any report evaluation.
+- **Why:** Reusing checkpoints under changed hyperparameters would misrepresent the trained experiment.
+
+### WellDriverWorkflowTests.test_comparison_rejects_report_with_different_test_identity
+
+This test aims to verify that combined comparison rejects a report for different test records.
+
+- **Test ID:** WRUN22
+- **Given:** Valid model reports and a copied FNO table whose first record ID is changed.
+- **When:** Combine the reports against the original authoritative membership.
+- **Expect:** ValueError identifies different ordered test records before any metrics are combined.
+- **Why:** Compatible counts alone do not establish comparable scientific test populations.
+
+### WellDriverWorkflowTests.test_prediction_cache_is_removed_after_report_failure
+
+This test aims to verify that temporary comparison caches are removed after evaluation failure.
+
+- **Test ID:** WRUN23
+- **Given:** An existing campaign and a report writer that creates a cache then deliberately fails.
+- **When:** Invoke the driver while reusing the completed campaign path.
+- **Expect:** The report error propagates and no .plot-predictions directory remains.
+- **Why:** Failed comparisons must not leave large hidden full-trajectory caches behind.
+
+### WellDriverWorkflowTests.test_individual_metric_figures_keep_the_architecture_label
+
+This test aims to verify that each model's metric figure uses its architecture label.
+
+- **Test ID:** WRUN24
+- **Given:** A real FNO, SNO and LSNO evaluation that also computes L1 and L2 summary columns.
+- **When:** Observe the result keys supplied to each individual metric figure renderer.
+- **Expect:** The three singleton figure labels are FNO, SNO and LSNO in model order.
+- **Why:** Scalar metric names must not replace the trained model's name in saved figures.
+
+### RadiativeWellDriverWorkflowTests.test_radiative_scalar_vector_task_trains_all_three_native_models
+
+This test aims to verify that the radiative scalar/vector selection trains every model.
+
+- **Test ID:** WRUN25
+- **Given:** Official two-record 2x3 TRL roles storing density, pressure and two velocity components.
+- **When:** Run the real three-model CPU driver on reversed native spatial axes without a static field.
+- **Expect:** All architectures predict four channels, report every two-step test forecast and preserve raw bytes.
+- **Why:** Successful masked Helmholtz training alone cannot establish the radiative problem's independent workflow.
+
+## test_rectangular_shearlets.py
+
+### GridShapeTests.test_square_integer_becomes_two_axes
+
+This test aims to verify that grid_shape expands a square integer.
+
+- **Test ID:** RSH01
+- **Given:** A square size of eight.
+- **When:** Resolve its two-axis grid shape.
+- **Expect:** The immutable tuple (8, 8).
+- **Why:** Existing square configurations must retain their spatial meaning.
+
+### GridShapeTests.test_pair_is_copied_to_immutable_axes
+
+This test aims to verify that grid_shape copies a mutable grid pair.
+
+- **Test ID:** RSH02
+- **Given:** A caller-owned list [8, 14].
+- **When:** Resolve the shape and then change the caller's first axis.
+- **Expect:** The returned tuple remains (8, 14).
+- **Why:** Model grids cannot change through later configuration mutation.
+
+### GridShapeTests.test_pair_requires_exactly_two_axes
+
+This test aims to verify that grid_shape rejects a pair with wrong length.
+
+- **Test ID:** RSH03
+- **Given:** Empty, one-axis and three-axis sequences.
+- **When:** Resolve each as a two-dimensional grid.
+- **Expect:** ValueError names grid_size and the two-dimension requirement.
+- **Why:** Extra or missing dimensions cannot be silently interpreted.
+
+### GridShapeTests.test_axes_require_nonboolean_python_integers
+
+This test aims to verify that grid_shape rejects noninteger grid axes.
+
+- **Test ID:** RSH04
+- **Given:** A float, string or boolean as either axis or the square size.
+- **When:** Resolve each proposed grid.
+- **Expect:** TypeError names grid_size.
+- **Why:** Grid dimensions must not rely on implicit numerical conversion.
+
+### GridShapeTests.test_each_axis_has_at_least_two_points
+
+This test aims to verify that grid_shape rejects a spatial axis below two.
+
+- **Test ID:** RSH05
+- **Given:** A square or rectangular grid with an axis of minus one, zero or one.
+- **When:** Resolve each proposed grid.
+- **Expect:** ValueError names grid_size and the minimum of two points.
+- **Why:** Every represented spatial direction needs a nontrivial grid.
+
+### RectangularShearletTests.test_default_schedule_uses_largest_axis
+
+This test aims to verify that default_shears uses the largest grid axis.
+
+- **Test ID:** RSH06
+- **Given:** Rectangles spanning sizes 128 and 129 in either orientation.
+- **When:** Choose the default shear schedules.
+- **Expect:** Each includes the seventh scale used for size 129.
+- **Why:** The longer grid axis must retain the large-grid directional schedule.
+
+### RectangularShearletTests.test_windows_cover_all_rectangular_frequencies
+
+This test aims to verify that rectangular shearlet_windows has unit power coverage.
+
+- **Test ID:** RSH07
+- **Given:** Even 8x14 and odd 9x7 native grids with shear counts (1, 2).
+- **When:** Sum the squared windows over all bands.
+- **Expect:** A value of one at every stored rFFT frequency.
+- **Why:** Rectangular Fourier corners and edge modes must not lose amplitude.
+
+### RectangularShearletTests.test_rectangular_dc_remains_in_lowpass
+
+This test aims to verify that rectangular shearlet_windows assigns DC to lowpass.
+
+- **Test ID:** RSH08
+- **Given:** An 8x14 rectangle with shear counts (1, 2).
+- **When:** Inspect the zero frequency in every ordered band.
+- **Expect:** Only the first band equals one; the other twelve equal zero.
+- **Why:** Constant fields require an unchanged explicit low-frequency component.
+
+### RectangularShearletTests.test_square_pair_preserves_exact_bank_and_basis
+
+This test aims to verify that square-pair shearlets preserve integer-grid values.
+
+- **Test ID:** RSH09
+- **Given:** Equivalent square declarations eight and (8, 8).
+- **When:** Construct their windows and four-term bases on the native grid.
+- **Expect:** Every CPU float32 and complex64 entry is exactly equal.
+- **Why:** Rectangular support must not alter generated square experiments.
+
+### RectangularShearletTests.test_transfer_cutoff_uses_both_reference_axes
+
+This test aims to verify that rectangular shearlet_basis limits each reference axis.
+
+- **Test ID:** RSH10
+- **Given:** A 16x28 evaluation grid referencing an 8x14 training grid.
+- **When:** Sum its first basis terms across bands.
+- **Expect:** Unit coverage only at |ky| < 4 and kx < 7, with zero elsewhere.
+- **Why:** Resolution transfer cannot use the height cutoff for both directions.
+
+### RectangularShearletTests.test_same_reference_shape_keeps_native_edges
+
+This test aims to verify that equivalent rectangular references keep native edge modes.
+
+- **Test ID:** RSH11
+- **Given:** A tuple current shape (8, 14) and a list reference shape [8, 14].
+- **When:** Sum the first basis terms over bands.
+- **Expect:** Unit coverage at every stored native frequency including Nyquist edges.
+- **Why:** Representation differences must not accidentally activate transfer cutoffs.
+
+### RectangularConvolutionTests.test_band_identity_reconstructs_rectangular_fields
+
+This test aims to verify that ShearletConv2d reconstructs a rectangular identity multiplier.
+
+- **Test ID:** RSH12
+- **Given:** A two-channel rectangular field and unit first-term diagonal band weights.
+- **When:** Convolve both even-width and odd-width fields.
+- **Expect:** The output equals the supplied native field within FFT roundoff.
+- **Why:** Both native axis sizes must reach irfft2 without padding or resampling.
+
+### RectangularConvolutionTests.test_rectangular_input_gradient_matches_pointwise_mixer
+
+This test aims to verify that rectangular ShearletConv2d differentiates a known channel mixer.
+
+- **Test ID:** RSH13
+- **Given:** All first-term bands use the matrix [[2, -1], [0.5, 3]] on an 8x14 field.
+- **When:** Backpropagate the squared output sum.
+- **Expect:** Its input gradient matches the analytical pointwise matrix derivative.
+- **Why:** Rectangular FFT shapes must preserve training gradients as well as predictions.
+
+### RectangularConvolutionTests.test_rectangular_checkpoint_round_trip
+
+This test aims to verify that rectangular ShearletConv2d checkpoints restore predictions.
+
+- **Test ID:** RSH14
+- **Given:** Equivalent tuple/list 8x14 layers with the same shear schedule.
+- **When:** Load one layer's state into the other and predict the same field.
+- **Expect:** Both predictions are exactly equal on CPU.
+- **Why:** JSON list shapes and Python tuple shapes describe the same saved basis.
+
+### RectangularConvolutionTests.test_reference_width_mismatch_rejects_checkpoint
+
+This test aims to verify that ShearletConv2d rejects a checkpoint with a different reference width.
+
+- **Test ID:** RSH15
+- **Given:** Two 16x28 layers referencing 8x14 and 8x12 training grids.
+- **When:** Load weights learned for the first reference into the second.
+- **Expect:** RuntimeError identifies incompatible reference_size and shears.
+- **Why:** Matching heights and parameter shapes do not imply matching reference statistics.
+
+
+## test_native_models.py
+
+### NativeSNOTests.test_rectangular_conditioned_output_shape
+
+This test aims to verify that SNO predicts dynamic channels on a rectangle.
+
+- **Test ID:** NMOD01
+- **Given:** Two two-channel frames and one static channel on an 8x12 grid.
+- **When:** Apply a conditioned SNO to all five input channels.
+- **Expect:** A float32 next frame with two channels on the same 8x12 grid.
+- **Why:** A geometry input must not become a predicted field or force resampling.
+
+### NativeSNOTests.test_static_channel_receives_gradient
+
+This test aims to verify that SNO uses static conditioning differentiably.
+
+- **Test ID:** NMOD02
+- **Given:** A seeded SNO and a five-channel rectangular input requiring gradients.
+- **When:** Backpropagate the squared prediction sum.
+- **Expect:** Finite, nonzero gradients in the final static input channel.
+- **Why:** Accepting the extra width alone must not leave the mask disconnected.
+
+### NativeLSNOTests.test_transport_predictor_receives_static_conditioning
+
+This test aims to verify that LSNO conditions its flow predictor on the mask.
+
+- **Test ID:** NMOD03
+- **Given:** Four dynamic channels followed by a distinct stationary mask.
+- **When:** Observe the tensor entering the real transport predictor.
+- **Expect:** Exactly the full five-channel supplied input.
+- **Why:** Geometry must inform the learned transport as well as the correction.
+
+### NativeLSNOTests.test_core_receives_transported_dynamics_and_stationary_mask
+
+This test aims to verify that LSNO preserves the mask in its native frame.
+
+- **Test ID:** NMOD04
+- **Given:** Distinct dynamics and mask, with transport fixed to one horizontal pixel.
+- **When:** Observe the tensor entering the correction core.
+- **Expect:** Shifted dynamic channels followed by the original unshifted mask.
+- **Why:** Stationary geometry must not move with the transported physical state.
+
+### NativeLSNOTests.test_prediction_and_alignment_use_latest_dynamic_frame
+
+This test aims to verify that LSNO excludes masks from its residual frame.
+
+- **Test ID:** NMOD05
+- **Given:** Two dynamic fields, one mask and a known one-pixel transport map.
+- **When:** Apply LSNO with its initially zero correction projection.
+- **Expect:** Prediction and z_last equal the shifted latest two dynamic fields.
+- **Why:** Taking the final input channels would silently predict a mask as state.
+
+### NativeLSNOTests.test_conditioned_transport_only_output_excludes_mask
+
+This test aims to verify that LSNO transport-only mode predicts dynamic fields.
+
+- **Test ID:** NMOD06
+- **Given:** A masked LSNO with identity transport and warp_only enabled.
+- **When:** Replace the core with a failing dependency and predict a frame.
+- **Expect:** The latest two dynamic fields without evaluating the core.
+- **Why:** A conditioning channel must not change the transport-only output contract.
+
+### NativeLSNOTests.test_static_correction_receives_gradient
+
+This test aims to verify that LSNO learns corrections from static conditioning.
+
+- **Test ID:** NMOD07
+- **Given:** A seeded LSNO with a nonzero correction projection and a masked input.
+- **When:** Backpropagate the squared prediction sum.
+- **Expect:** Finite, nonzero gradients in the static input channel.
+- **Why:** The fixed mask must remain connected to the correction model.
+
+### NativeLSNOTests.test_scalar_smoothing_transfers_independently_per_axis
+
+This test aims to verify that LSNO scales Gaussian widths per spatial axis.
+
+- **Test ID:** NMOD08
+- **Given:** Scalar training sigma 1 on an 8x24 grid and inference on 16x24.
+- **When:** Construct the transferred model.
+- **Expect:** Height sigma 2 and width sigma 1 in inference pixels.
+- **Why:** A change of height must not change the physical smoothing along width.
+
+### NativeLSNOTests.test_default_smoothing_uses_each_native_axis
+
+This test aims to verify that LSNO defaults Gaussian widths per native axis.
+
+- **Test ID:** NMOD09
+- **Given:** A 16x24 inference grid without a requested Gaussian width.
+- **When:** Construct LSNO.
+- **Expect:** Pixel sigmas 16/64 and 24/64 along height and width.
+- **Why:** Defaults must preserve the same domain-relative scale on a rectangle.
+
+### NativeLSNOTests.test_pair_smoothing_transfers_each_training_scale
+
+This test aims to verify that LSNO transfers separately supplied Gaussian widths.
+
+- **Test ID:** NMOD10
+- **Given:** Training sigmas (0.5, 4) on 8x48 and inference on 16x24.
+- **When:** Construct LSNO with the explicit pair.
+- **Expect:** Inference sigmas (1, 2).
+- **Why:** Anisotropic smoothing settings must retain their per-axis meaning.
+
+### AnisotropicWarpTests.test_gaussian_matches_independent_periodic_impulse
+
+This test aims to verify that Gaussian smoothing uses both requested pixel widths.
+
+- **Test ID:** NMOD11
+- **Given:** An impulse on an 8x12 grid and Gaussian sigmas (0.5, 1).
+- **When:** Apply the separable circular Gaussian.
+- **Expect:** The independently normalized two-dimensional discrete Gaussian wraps at seams.
+- **Why:** A shape test cannot detect exchanged or accidentally isotropic kernels.
+
+### AnisotropicWarpTests.test_kernel_fit_checks_the_corresponding_axis
+
+This test aims to verify that StreamWarp accepts kernels fitting each separate axis.
+
+- **Test ID:** NMOD12
+- **Given:** A 4x16 grid and sigmas (0.5, 4), with radii (2, 12).
+- **When:** Predict velocities using one Fourier mode.
+- **Expect:** A finite velocity field retaining the 4x16 native shape.
+- **Why:** Comparing both radii with the shorter axis would reject a valid rectangle.
+
+### AnisotropicWarpTests.test_kernel_exceeding_one_axis_is_rejected
+
+This test aims to verify that StreamWarp rejects a Gaussian radius exceeding its axis.
+
+- **Test ID:** NMOD13
+- **Given:** A 4x16 grid and height sigma 2 requiring radius 6.
+- **When:** Predict velocities.
+- **Expect:** ValueError identifies the Gaussian sigma.
+- **Why:** Circular padding cannot wrap more than one complete height.
+
+### AnisotropicWarpTests.test_sigma_pair_requires_two_values
+
+This test aims to verify that StreamWarp requires exactly two anisotropic widths.
+
+- **Test ID:** NMOD14
+- **Given:** Empty, one-value and three-value sigma sequences.
+- **When:** Construct the warp.
+- **Expect:** ValueError names sigma for every malformed pair.
+- **Why:** Per-axis interpretation must be explicit and unambiguous.
+
+### AnisotropicWarpTests.test_sigma_pair_requires_real_nonboolean_values
+
+This test aims to verify that StreamWarp requires real numeric Gaussian widths.
+
+- **Test ID:** NMOD15
+- **Given:** A sigma pair containing True, a string or None.
+- **When:** Construct the warp.
+- **Expect:** TypeError identifies sigma.
+- **Why:** Kernel widths must not depend on implicit numeric conversion.
+
+### AnisotropicWarpTests.test_sigma_pair_requires_finite_values
+
+This test aims to verify that StreamWarp rejects nonfinite anisotropic widths.
+
+- **Test ID:** NMOD16
+- **Given:** A sigma pair containing infinity or NaN.
+- **When:** Construct the warp.
+- **Expect:** ValueError requires finite sigma.
+- **Why:** Nonfinite Gaussian widths cannot produce a valid smoothing kernel.
+
+### AnisotropicWarpTests.test_sigma_pair_requires_positive_values
+
+This test aims to verify that StreamWarp rejects nonpositive anisotropic widths.
+
+- **Test ID:** NMOD17
+- **Given:** A sigma pair containing zero or a negative width.
+- **When:** Construct the warp.
+- **Expect:** ValueError requires positive sigma.
+- **Why:** Gaussian normalization divides by both pixel widths.
+
+### ConditioningCountTests.test_static_channel_count_requires_integer
+
+This test aims to verify that SNO and LSNO require integer conditioning widths.
+
+- **Test ID:** NMOD18
+- **Given:** Static channel counts True, 1.0 or None.
+- **When:** Construct either model.
+- **Expect:** TypeError names static_channels.
+- **Why:** The declared lifting width must not use implicit channel-count conversion.
+
+### ConditioningCountTests.test_static_channel_count_requires_nonnegative_value
+
+This test aims to verify that SNO and LSNO reject negative conditioning widths.
+
+- **Test ID:** NMOD19
+- **Given:** Static channel count -1.
+- **When:** Construct either model.
+- **Expect:** ValueError names static_channels.
+- **Why:** Zero means absent conditioning; negative channel counts have no meaning.
+
+
+## test_native_comparison.py
+
+### NativeComparisonSettingsTests.test_in_memory_campaign_resolution_matches_file_loading
+
+This test aims to verify that campaign validation needs no saved JSON file.
+
+- **Test ID:** NC01
+- **Given:** One native campaign declaring FNO, SNO and LSNO in that order.
+- **When:** Resolve its in-memory declaration and then load its equivalent JSON.
+- **Expect:** Both canonical plans match and validation leaves its input unchanged.
+- **Why:** Configuration writers need complete validation before publishing files.
+
+### NativeComparisonSettingsTests.test_shearlet_config_resolves_rectangular_training_grid
+
+This test aims to verify that shearlet configuration preserves both grid axes.
+
+- **Test ID:** NC02
+- **Given:** A native 2-by-3 grid with one selected mask and no training-grid override.
+- **When:** Resolve separate SNO and LSNO declarations.
+- **Expect:** Both the inference and training grids remain [2,3], with one static channel.
+- **Why:** Deriving a square from the first axis would change the native field shape.
+
+### NativeComparisonSettingsTests.test_shearlet_config_rejects_malformed_grid_shapes
+
+This test aims to verify that grid declarations contain two valid dimensions.
+
+- **Test ID:** NC03
+- **Given:** Scalar or axis-pair grids with missing, extra, boolean or sub-two dimensions.
+- **When:** Resolve SNO and LSNO settings for each malformed grid.
+- **Expect:** A TypeError or ValueError names model.parameters.grid_size.
+- **Why:** Invalid rectangular settings must fail before allocating model parameters.
+
+### NativeComparisonSettingsTests.test_shearlet_config_rejects_malformed_training_grid
+
+This test aims to verify that the reference grid obeys the same axis contract.
+
+- **Test ID:** NC04
+- **Given:** A valid rectangular inference grid with train_grid_size=[2,0].
+- **When:** Resolve SNO and LSNO settings.
+- **Expect:** A ValueError names model.parameters.train_grid_size.
+- **Why:** Shear schedules and transport scaling must not derive from invalid reference axes.
+
+### NativeComparisonSettingsTests.test_shearlet_config_requires_declared_static_input_capacity
+
+This test aims to verify that selected static fields have declared input channels.
+
+- **Test ID:** NC05
+- **Given:** One selected native mask and static_channels=0.
+- **When:** Resolve SNO and LSNO settings without reading the native channel layout.
+- **Expect:** A ValueError identifies the omitted selected static fields.
+- **Why:** A geometry mask must not be silently discarded from a conditioned experiment.
+
+### NativeComparisonSettingsTests.test_shearlet_config_rejects_static_channels_without_static_selection
+
+This test aims to verify that static input channels require selected source fields.
+
+- **Test ID:** NC06
+- **Given:** No static field selection and static_channels=1.
+- **When:** Resolve SNO and LSNO settings.
+- **Expect:** A ValueError explains that static_channels requires selected static fields.
+- **Why:** Extra channels must describe actual source data rather than a hidden model input.
+
+### NativeComparisonSettingsTests.test_loaded_layout_requires_exact_shearlet_static_channel_count
+
+This test aims to verify that runtime static inputs match inspected channel metadata.
+
+- **Test ID:** NC07
+- **Given:** One selected scalar mask but a declaration reserving two static channels.
+- **When:** Build SNO and LSNO against the loaded native layout.
+- **Expect:** A ValueError identifies the mismatch with the actual static channels.
+- **Why:** A selected field may have several components, so exact equality needs native metadata.
+
+### NativeComparisonSettingsTests.test_loaded_layout_requires_both_shearlet_spatial_axes
+
+This test aims to verify that runtime grids match the entire native spatial shape.
+
+- **Test ID:** NC08
+- **Given:** Native 2-by-3 fields and a model declaring a 2-by-4 grid.
+- **When:** Build SNO and LSNO against the loaded native layout.
+- **Expect:** A ValueError identifies the grid mismatch.
+- **Why:** Matching only the height would allow a rectangular width to be silently lost.
+
+### NativeComparisonSettingsTests.test_campaign_derives_native_dimensions_and_static_channels_for_every_model
+
+This test aims to verify that campaigns construct all models on one native layout.
+
+- **Test ID:** NC09
+- **Given:** Two pressure channels, history two, a 2-by-3 grid and one scalar mask.
+- **When:** Derive and build FNO, SNO and LSNO settings for the same official case.
+- **Expect:** FNO has five inputs/two outputs; shearlet models have [2,3] and one static input.
+- **Why:** Model comparisons must keep every native dynamic and conditioning component aligned.
+
+
+
 ## test_prediction.py
 
 ### PredictionTests.test_future_frames_do_not_enter_the_forecast
@@ -621,15 +3031,15 @@ This test aims to verify that model construction enforces exact static channel c
 - **Expect:** Parsing succeeds but construction requires exactly five actual input channels.
 - **Why:** A static field can have multiple components, so exact counts require inspected layout.
 
-### WellBaselineSourceTests.test_non_fno_config_rejects_static_inputs
+### WellBaselineSourceTests.test_non_fno_config_records_static_inputs
 
-This test aims to verify that experiment configuration rejects unsupported static models.
+This test aims to verify that experiment configuration records shearlet conditioning.
 
 - **Test ID:** WB15
-- **Given:** SNO or LSNO configured with a selected static mask field.
+- **Given:** SNO or LSNO configured for a 2-by-3 pressure grid and one static mask channel.
 - **When:** Parse the experiment without reading data or constructing a model.
-- **Expect:** ValueError explains that static input fields currently require FNO.
-- **Why:** Transport/history models must not interpret final static channels as dynamic state.
+- **Expect:** The resolved declaration preserves one static channel and the rectangular grid.
+- **Why:** Conditioning must remain distinct from the two predicted dynamic pressure channels.
 
 ### WellBaselineCampaignTests.test_real_fno_fit_and_test_complete_with_masked_native_nans
 
@@ -690,6 +3100,7 @@ This test aims to verify that baseline source conversion never rewrites raw HDF5
 - **When:** Compare the collection after the complete campaign.
 - **Expect:** Every native file remains byte-identical, including its NaNs and boolean mask.
 - **Why:** Runtime sanitization must be an explicit interpretation, not a destructive data edit.
+
 
 ## test_trajectory_normalization.py
 
@@ -2549,6 +4960,16 @@ This test aims to verify that independent evaluation rejects external Well popul
 
 ## test_model_comparison.py
 
+### ModelComparisonTests.test_repeated_model_labels_preserve_saved_run_order
+
+This test aims to verify that repeated model labels follow saved-run order.
+
+- **Test ID:** MC22
+- **Given:** Saved runs ordered FNO, SNO, FNO and FNO.
+- **When:** Derive display labels and model occurrence indexes.
+- **Expect:** FNO labels have suffixes 1, 2 and 3 while the unique SNO label has none.
+- **Why:** Saved-test and independent comparisons must identify the same model consistently.
+
 ### ModelComparisonTests.test_final_statistics_report_mean_square
 
 This test aims to verify that final statistics report the prediction mean square.
@@ -2759,6 +5180,7 @@ This test aims to verify that comparison output aliases cannot write raw Well da
 - **Expect:** Path overlap is rejected before evaluating models or writing an image.
 - **Why:** Disjoint declared artifact roots do not make symlinked output children safe.
 
+
 ## test_all_experiments.py
 
 ### AllExperimentsTests.test_campaign_uses_mse_for_training
@@ -2871,35 +5293,35 @@ This test aims to verify that every case requests the same trajectory and time s
 - **Expect:** Each requests 1,280 trajectories and 50 frames.
 - **Why:** All comparisons must use the requested sample count and frame count.
 
-### AllExperimentsTests.test_deferred_recipe_retains_its_numerical_declaration
+### AllExperimentsTests.test_forced_recipe_retains_its_numerical_declaration
 
-This test aims to verify that case parsing retains a deferred recipe's numerical settings.
+This test aims to verify that case parsing retains forced-flow numerical settings.
 
 - **Test ID:** AE16
-- **Given:** An explicit forced_navier_stokes declaration for a recipe that is not implemented.
+- **Given:** An explicit forced_navier_stokes source declaration.
 - **When:** Parse the canonical case without invoking a solver.
 - **Expect:** It uses a 256-point solve grid, 64-point output, unit observations and 1e-4 integration steps.
-- **Why:** Configuration validation must preserve numerical intent while recipe availability remains a generation check.
+- **Why:** Preparation must retain the intended PDE, solve resolution and integration settings.
 
 ### AllExperimentsTests.test_unimplemented_recipe_is_rejected_by_generation
 
 This test aims to verify that generation rejects a declared recipe without a solver.
 
 - **Test ID:** AE18
-- **Given:** A forced_navier_stokes declaration reduced to a small numerical request.
+- **Given:** An unknown_recipe declaration reduced to a small numerical request.
 - **When:** Invoke the generated-source dispatcher.
 - **Expect:** A ValueError identifies the unsupported recipe.
 - **Why:** A valid declaration must not silently substitute another PDE implementation.
 
-### AllExperimentsTests.test_source_loader_reports_unimplemented_recipe
+### AllExperimentsTests.test_source_loader_prepares_forced_flow_with_saved_roles
 
-This test aims to verify that source-case preparation propagates an unavailable recipe.
+This test aims to verify that source-case preparation supports forced-flow records.
 
 - **Test ID:** AE17
 - **Given:** A small forced_navier_stokes declaration with a valid generated split.
-- **When:** Load it through the runner's source-case API.
-- **Expect:** A ValueError identifies the unsupported recipe before a preparation is published.
-- **Why:** The runner must preserve generation failures instead of training on a substitute.
+- **When:** Load it through the runner's source-case API and replay its saved preparation.
+- **Expect:** Six training, two validation and two test trajectories retain all twelve physical observations.
+- **Why:** The implemented recipe must reach training through public generation and saved membership.
 
 ### AllExperimentsTests.test_each_case_can_generate_its_declared_field
 
@@ -4970,7 +7392,7 @@ This test aims to verify that omitted training settings use the full-protocol de
 - **Test ID:** EC03
 - **Given:** Training settings containing only the relative L2 loss.
 - **When:** Load the configuration.
-- **Expect:** Epoch, optimizer, scheduler, batch and clipping settings are present.
+- **Expect:** Epoch, optimizer, scheduler, batch, clipping and window defaults are present.
 - **Why:** A saved resolved configuration must show the settings used by training.
 
 ### ExperimentConfigTests.test_lsno_pretraining_defaults_to_tenth_of_joint_epochs
@@ -5463,6 +7885,66 @@ This test aims to verify that cross-case raw-path protection resolves symlink al
 - **Expect:** A ValueError identifies the cross-case overlap and the output child remains absent.
 - **Why:** Different path spellings must not bypass raw source isolation.
 
+### ExperimentConfigTests.test_explicit_training_window_policy_is_saved
+
+This test aims to verify that resolved settings retain the training window policy.
+
+- **Test ID:** EC53
+- **Given:** Fifty selected frames, history ten, rollout length ten and stride three.
+- **When:** Load the experiment and load its resolved settings again.
+- **Expect:** Both loads retain rollout_steps ten and window_stride three.
+- **Why:** Workers and resume verification must use the exact requested window starts.
+
+### ExperimentConfigTests.test_training_rollout_length_requires_positive_integer_or_none
+
+This test aims to verify that training rollout length rejects unusable horizons.
+
+- **Test ID:** EC54
+- **Given:** Rollout lengths zero, negative one, true, 1.5 and the string ten.
+- **When:** Load each experiment.
+- **Expect:** Each fails with an error naming training.rollout_steps.
+- **Why:** Every training window must predict a positive integral number of frames.
+
+### ExperimentConfigTests.test_training_window_stride_requires_positive_integer
+
+This test aims to verify that training window stride rejects invalid starts.
+
+- **Test ID:** EC55
+- **Given:** Strides zero, negative one, true, 1.5 and None.
+- **When:** Load each experiment.
+- **Expect:** Each fails with an error naming training.window_stride.
+- **Why:** A deterministic window sequence needs a positive integral start increment.
+
+### ExperimentConfigTests.test_training_rollout_may_equal_all_remaining_frames
+
+This test aims to verify that a full-prefix training horizon remains valid.
+
+- **Test ID:** EC56
+- **Given:** Fifty selected frames, history ten and rollout length forty.
+- **When:** Load the experiment.
+- **Expect:** The explicit forty-step horizon is retained.
+- **Why:** Configurable windows must still support one complete trajectory forecast.
+
+### ExperimentConfigTests.test_training_rollout_must_fit_every_declared_case
+
+This test aims to verify that every case can supply the shared training horizon.
+
+- **Test ID:** EC57
+- **Given:** Selected diffusion has forty targets and an unselected Well case has five.
+- **When:** Load a global ten-step training horizon with pretraining disabled.
+- **Expect:** A ValueError names the Well case and its available five frames.
+- **Why:** A campaign must reject incompatible later cases before starting any source work.
+
+### ExperimentConfigTests.test_comparison_rollout_must_fit_every_declared_case
+
+This test aims to verify that comparison loading validates training horizon capacity.
+
+- **Test ID:** EC58
+- **Given:** A model comparison with fifty frames, history ten and rollout forty-one.
+- **When:** Load its configuration without preparing data.
+- **Expect:** A ValueError identifies diffusion and its forty available target frames.
+- **Why:** Comparison campaigns must enforce the same window contract as single-model runs.
+
 ## test_pretraining.py
 
 ### WindowTests.test_pretraining_rejects_invalid_batch_size
@@ -5594,6 +8076,16 @@ This test aims to verify that pretraining rejects a train group shared with vali
 - **When:** Set up pretraining data.
 - **Expect:** A ValueError identifies the overlapping groups.
 - **Why:** A held-out fragment of a training trajectory is data leakage.
+
+### PretrainingTests.test_nonfinite_backward_stops_before_optimizer_update
+
+This test aims to verify that transport pretraining rejects nonfinite gradients before updating weights.
+
+- **Test ID:** PT41
+- **Given:** A real LSNO with finite predictions and a warp gradient hook returning NaN or infinity.
+- **When:** Fit one transport-pretraining batch with Adam.
+- **Expect:** A gradient error identifies the warp projection and every model parameter remains unchanged.
+- **Why:** A finite forward loss must not allow a bad backward pass to corrupt the checkpoint or joint model.
 
 ### PretrainingTests.test_pretraining_logs_each_objective_component
 
@@ -5864,7 +8356,6 @@ This test aims to verify that two-rank pretraining matches single-rank predictio
 - **When:** Train for two epochs with one rank and with two CPU ranks.
 - **Expect:** Their transported predictions agree within float32 tolerance.
 - **Why:** Distributed gradient reductions should produce an equivalent learned transport.
-
 
 ## test_training.py
 
@@ -8315,6 +10806,46 @@ This test aims to verify that LSNO rejects a nonfinite velocity coefficient.
 - **Expect:** ValueError requires a finite coefficient.
 - **Why:** An infinite coefficient would make the returned regularization nonfinite.
 
+### LSNOTests.test_negative_velocity_weight_is_rejected
+
+This test aims to verify that LSNO rejects a negative velocity coefficient.
+
+- **Test ID:** LM26
+- **Given:** A velocity coefficient of -0.001.
+- **When:** Construct a model.
+- **Expect:** ValueError names w_v and requires a nonnegative coefficient.
+- **Why:** A negative penalty rewards increasing velocity instead of regularizing it.
+
+### LSNOTests.test_negative_alignment_weight_is_rejected
+
+This test aims to verify that LSNO rejects a negative alignment coefficient.
+
+- **Test ID:** LM27
+- **Given:** An alignment coefficient of -0.2.
+- **When:** Construct a model.
+- **Expect:** ValueError names w_align and requires a nonnegative coefficient.
+- **Why:** An invalid alignment objective must fail before launching training.
+
+### LSNOTests.test_zero_velocity_weight_is_accepted
+
+This test aims to verify that LSNO accepts a disabled velocity penalty.
+
+- **Test ID:** LM28
+- **Given:** A velocity coefficient of zero.
+- **When:** Construct a model.
+- **Expect:** Its velocity coefficient remains zero.
+- **Why:** Turning off regularization is a valid experiment setting.
+
+### LSNOTests.test_zero_alignment_weight_is_accepted
+
+This test aims to verify that LSNO accepts a disabled alignment loss.
+
+- **Test ID:** LM29
+- **Given:** An alignment coefficient of zero.
+- **When:** Construct a model.
+- **Expect:** Its alignment coefficient remains zero.
+- **Why:** Joint training can use prediction loss without an alignment term.
+
 ### LSNOTests.test_cuda_prediction_matches_cpu
 
 This test aims to verify that LSNO produces matching predictions on CPU and CUDA.
@@ -10487,9 +13018,9 @@ This test aims to verify that TrajectoryData setup does not read lazy records.
 This test aims to verify that TrajectoryData forwards eager loader controls.
 
 - **Test ID:** TS05
-- **Given:** Explicit pinned memory, persistence, prefetch and worker-context settings.
+- **Given:** Explicit loader execution settings, one-step rollouts and stride two.
 - **When:** Set up a generated SourceCase with a captured batch-builder call.
-- **Expect:** Every supplied control and Lightning rank reaches make_loaders unchanged.
+- **Expect:** Execution controls, window policy and Lightning rank reach make_loaders unchanged.
 - **Why:** Data-module defaults must not override requested execution or sharding settings.
 
 ### TrainingSourceTests.test_execution_controls_reach_lazy_batch_builder
@@ -10497,10 +13028,60 @@ This test aims to verify that TrajectoryData forwards eager loader controls.
 This test aims to verify that TrajectoryData forwards lazy loader controls.
 
 - **Test ID:** TS06
-- **Given:** A Well SourceCase and explicit loader execution controls.
+- **Given:** A Well SourceCase, explicit loader controls, one-step rollouts and stride two.
 - **When:** Set up the data module with a captured lazy batch-builder call.
 - **Expect:** Its exact role objects, layout and controls reach make_trajectory_loaders.
 - **Why:** Lazy loading must preserve both declared membership and execution choices.
+
+### TrainingSourceTests.test_joint_worker_receives_training_window_policy
+
+This test aims to verify that joint worker setup retains configured windows.
+
+- **Test ID:** TS07
+- **Given:** A generated source and resolved rollout length one with stride two.
+- **When:** Build its joint data module through the experiment worker helper.
+- **Expect:** TrajectoryData retains both window controls unchanged.
+- **Why:** Configured windows must reach worker batching instead of reverting to full rollouts.
+
+### TrainingSourceTests.test_pretraining_does_not_receive_joint_window_policy
+
+This test aims to verify that transport pretraining keeps its separate pairing policy.
+
+- **Test ID:** TS08
+- **Given:** A generated source and settings containing joint rollout controls.
+- **When:** Build the pretraining data module through the experiment worker helper.
+- **Expect:** Its constructor receives only eager data, batch size, workers and seed.
+- **Why:** Transport one-step pairs must not accidentally adopt the joint forecast horizon.
+
+### TrainingSourceTests.test_eager_preflight_receives_training_window_policy
+
+This test aims to verify that eager preflight uses the worker training windows.
+
+- **Test ID:** TS09
+- **Given:** A generated source and one-step windows with stride two.
+- **When:** Check batching before starting a worker with a captured eager builder.
+- **Expect:** The builder receives rollout_steps one and window_stride two.
+- **Why:** Preflight coverage checks must describe the batches actually used by training.
+
+### TrainingSourceTests.test_lazy_preflight_receives_training_window_policy
+
+This test aims to verify that lazy preflight uses the worker training windows.
+
+- **Test ID:** TS10
+- **Given:** An official Well source and one-step windows with stride two.
+- **When:** Check batching before starting a worker with a captured lazy builder.
+- **Expect:** The builder receives rollout_steps one and window_stride two.
+- **Why:** Lazy source coverage must be validated with the requested training horizon.
+
+### TrainingSourceTests.test_pretraining_preflight_checks_its_own_window_count
+
+This test aims to verify that preflight checks transport windows independently.
+
+- **Test ID:** TS11
+- **Given:** One four-frame training trajectory, history one, two devices and joint horizon two.
+- **When:** Preflight a case with two validation/test trajectories and pretraining enabled.
+- **Expect:** Joint two-window coverage is accepted but three pretraining windows are rejected.
+- **Why:** Valid joint sharding must not defer an incompatible transport phase to worker startup.
 
 ## test_well_runner.py
 
@@ -10747,3 +13328,359 @@ This test aims to verify that the comparison path guard rejects a linked named o
 - **When:** Resolve the campaign output path.
 - **Expect:** A symbolic-link error occurs and the linked target stays empty.
 - **Why:** Checking only the parent would still allow a campaign name to redirect writes.
+
+## test_windows.py
+
+### WindowTests.test_hundred_frames_produce_eighty_one_ten_step_windows
+
+This test aims to verify that sliding forecasts include every complete start.
+
+- **Test ID:** SW01
+- **Given:** One trajectory stores frames 0 through 99 with history 10 and rollout 10.
+- **When:** Iterate its training windows.
+- **Expect:** Exactly 81 starts, each context s..s+9 followed by targets s+10..s+19.
+- **Why:** Both history and targets consume frames and the last complete start is 80.
+
+### WindowTests.test_stride_selects_only_its_declared_start_positions
+
+This test aims to verify that window_stride spaces complete forecast starts.
+
+- **Test ID:** SW02
+- **Given:** One hundred frames, ten history and target frames, and stride 30.
+- **When:** Iterate the training role.
+- **Expect:** Starts are exactly 0, 30 and 60; off-stride start 80 is not added.
+- **Why:** Stride defines exposure without inventing a special final window.
+
+### WindowTests.test_last_partial_model_batch_is_retained
+
+This test aims to verify that batch_size counts forecast windows.
+
+- **Test ID:** SW03
+- **Given:** Eighty-one windows and batch size seven.
+- **When:** Inspect loader length and consume an epoch.
+- **Expect:** Twelve model batches contain eleven groups of seven and a final four.
+- **Why:** Training step counts must reflect the real samples without dropping a remainder.
+
+### WindowTests.test_validation_and_test_keep_their_full_fixed_forecast
+
+This test aims to verify that sliding windows affect training membership only.
+
+- **Test ID:** SW04
+- **Given:** Three separate hundred-frame trajectories and ten-step training forecasts.
+- **When:** Consume validation and test roles.
+- **Expect:** Each has one sample, history 0..9 and all ninety remaining targets.
+- **Why:** Evaluation coverage and scientific split assignments must stay fixed.
+
+### WindowTests.test_omitting_horizon_keeps_one_full_forecast
+
+This test aims to verify that rollout_steps=None preserves full-trajectory training.
+
+- **Test ID:** SW05
+- **Given:** A hundred selected frames and ten history frames.
+- **When:** Build training with no explicit rollout horizon.
+- **Expect:** One sample has ninety forecast targets.
+- **Why:** Existing experiment configurations must retain their training interval.
+
+### WindowTests.test_windows_are_views_of_eager_trajectory_storage
+
+This test aims to verify that indexing eager windows avoids dataset expansion.
+
+- **Test ID:** SW06
+- **Given:** A caller-owned hundred-frame training tensor.
+- **When:** Access the final training window before batch collation.
+- **Expect:** Context storage starts at source frame 80 and targets at frame 90.
+- **Why:** Overlapping windows must not multiply retained source-array memory.
+
+### WindowTests.test_static_inputs_follow_each_eager_window_without_time_repetition
+
+This test aims to verify that every window keeps its trajectory's static input.
+
+- **Test ID:** SW07
+- **Given:** Two source trajectories have distinct constant conditioning values.
+- **When:** Iterate all their training windows.
+- **Expect:** Each Bx1x1x1 static tensor identifies the source of its context.
+- **Why:** Conditioning must neither shift with time nor become a forecast target.
+
+### WindowTests.test_nonpositive_and_noninteger_horizons_are_rejected
+
+This test aims to verify that training horizons require positive Python integers.
+
+- **Test ID:** SW08
+- **Given:** Zero, negative, boolean, fractional and NumPy-integer horizons.
+- **When:** Construct loaders with each horizon.
+- **Expect:** TypeError or ValueError names rollout_steps.
+- **Why:** Forecast lengths need exact nonempty frame counts.
+
+### WindowTests.test_horizon_must_fit_after_history
+
+This test aims to verify that every declared horizon fits its selected observations.
+
+- **Test ID:** SW09
+- **Given:** A hundred frames, ten history frames and 91 forecast steps.
+- **When:** Construct loaders.
+- **Expect:** ValueError explains that rollout_steps must fit after history.
+- **Why:** A partial target must never silently shorten the requested training task.
+
+### WindowTests.test_stride_requires_a_positive_python_integer
+
+This test aims to verify that sliding stride requires a positive exact frame count.
+
+- **Test ID:** SW10
+- **Given:** Zero, negative, boolean, fractional and NumPy-integer strides.
+- **When:** Construct loaders with each stride.
+- **Expect:** TypeError or ValueError names window_stride.
+- **Why:** Invalid strides cannot define an unambiguous ordered set of starts.
+
+### LazyWindowTests.test_window_setup_performs_no_source_reads
+
+This test aims to verify that lazy window indexing uses declared metadata only.
+
+- **Test ID:** SW11
+- **Given:** A lazy trajectory reader and known hundred-frame layout.
+- **When:** Build loaders and inspect training dataset and batch counts.
+- **Expect:** Eighty-one windows, twelve batches and no reader calls.
+- **Why:** Dataset construction must not scan large external collections.
+
+### LazyWindowTests.test_one_batch_reads_each_source_once
+
+This test aims to verify that lazy batched window fetching groups source reads.
+
+- **Test ID:** SW12
+- **Given:** Two hundred-frame sources provide 162 training windows in one batch.
+- **When:** Consume that model batch.
+- **Expect:** Each source is read once and all encoded source/start pairs appear.
+- **Why:** Reading HDF5 once per overlapping window would dominate training cost.
+
+### LazyWindowTests.test_consecutive_window_batches_reuse_one_recent_source
+
+This test aims to verify that lazy windows reuse a source between model batches.
+
+- **Test ID:** SW13
+- **Given:** One source has 81 windows spread across twelve batches with workers zero.
+- **When:** Consume a whole epoch.
+- **Expect:** All windows are emitted with exactly one source read.
+- **Why:** A bounded recent-trajectory cache avoids repeating expensive HDF5 reads.
+
+### LazyWindowTests.test_cache_moves_forward_when_a_batch_crosses_sources
+
+This test aims to verify that mixed-source batches retain locality across batches.
+
+- **Test ID:** SW14
+- **Given:** Two sources each have 81 windows and model batches contain sixty windows.
+- **When:** Consume three model batches, including one source transition.
+- **Expect:** Both sources are read exactly once and 162 windows are retained.
+- **Why:** Batch boundaries must not defeat reuse of the last trajectory tensor.
+
+### LazyWindowTests.test_lazy_static_mask_is_reused_for_every_window
+
+This test aims to verify that batched lazy windows preserve static geometry.
+
+- **Test ID:** SW15
+- **Given:** One three-frame source declares a fixed two-by-three mask.
+- **When:** Batch its two history-one and target-one windows.
+- **Expect:** One source read supplies both unchanged masks and both target starts.
+- **Why:** Static inputs belong to the trajectory and do not vary with window position.
+
+### LazyWindowTests.test_spawn_worker_reuses_one_source_across_window_batches
+
+This test aims to verify that window caching remains local to a real worker.
+
+- **Test ID:** SW23
+- **Given:** A picklable reader logs calls from one spawned loader worker.
+- **When:** Consume 81 windows across twelve model batches and release the worker.
+- **Expect:** Every start is covered and the worker logs exactly one source read.
+- **Why:** Multiprocessing must retain efficient source reuse and return tensor batches.
+
+### WindowSamplerTests.test_epoch_order_is_reproducible_and_changes_between_epochs
+
+This test aims to verify that window permutations are seeded independently per epoch.
+
+- **Test ID:** SW16
+- **Given:** Two loaders share seed 17 and contain two trajectories with 81 starts each.
+- **When:** Compare sampler orders at epochs zero and one.
+- **Expect:** Orders agree within each epoch, change across epochs and cover all 162 IDs.
+- **Why:** Reproducible training needs fresh ordering without omissions or duplicates.
+
+### WindowSamplerTests.test_shuffling_does_not_consume_global_torch_rng
+
+This test aims to verify that window sampling uses only local random generators.
+
+- **Test ID:** SW17
+- **Given:** A saved global Torch random state before loader construction.
+- **When:** Construct and consume a windowed training epoch.
+- **Expect:** The global random state remains unchanged.
+- **Why:** Data order must not perturb model initialization or unrelated stochastic work.
+
+### WindowSamplerTests.test_sampler_keeps_each_trajectorys_windows_in_one_block
+
+This test aims to verify that shuffled windows retain source locality.
+
+- **Test ID:** SW18
+- **Given:** Three trajectories each contribute 81 windows.
+- **When:** Inspect the seeded training permutation.
+- **Expect:** The source index changes only twice, with every source covered once.
+- **Why:** Grouping starts allows source reads to be reused between model batches.
+
+### WindowSamplerTests.test_distributed_ranks_partition_windows_with_equal_step_counts
+
+This test aims to verify that distributed window training has exact equal coverage.
+
+- **Test ID:** SW19
+- **Given:** Three four-frame training sources each supply two windows and two ranks.
+- **When:** Iterate both ranks with batch size two.
+- **Expect:** Rank ID sets are disjoint, cover all six windows and each has two steps.
+- **Why:** Training may divide by window count even when trajectory count does not divide.
+
+### WindowSamplerTests.test_distributed_training_rejects_nondivisible_window_count
+
+This test aims to verify that distributed windows are never padded or dropped.
+
+- **Test ID:** SW20
+- **Given:** One source contributes 81 training windows and evaluation roles divide by two.
+- **When:** Build loaders for two ranks.
+- **Expect:** ValueError identifies 81 train windows and world_size two.
+- **Why:** Equal rank steps must not duplicate or silently omit scientific observations.
+
+### WindowSamplerTests.test_evaluation_still_requires_divisible_trajectory_counts
+
+This test aims to verify that windowing does not weaken held-out coverage checks.
+
+- **Test ID:** SW21
+- **Given:** Six training windows divide by two ranks but validation has three trajectories.
+- **When:** Build loaders for two ranks.
+- **Expect:** ValueError identifies the validation trajectory count.
+- **Why:** Evaluation must retain exact complete trajectory membership without padding.
+
+### WindowSamplerTests.test_lazy_distributed_shards_cover_windows_before_any_reads
+
+This test aims to verify that lazy rank setup partitions starts using metadata.
+
+- **Test ID:** SW22
+- **Given:** Three four-frame training sources contribute six windows over two ranks.
+- **When:** Construct each rank and inspect its training sampler.
+- **Expect:** The ranks cover all six window IDs once without reading any source.
+- **Why:** Distributed preparation must remain inexpensive for external collections.
+
+## test_window_workflow.py
+
+### WindowWorkflowTests.test_fno_optimizer_sees_all_training_windows
+
+This test aims to verify that the FNO worker optimizes every training window.
+
+- **Test ID:** WW01
+- **Given:** Two five-frame native trajectories, history two, rollout one and batch four.
+- **When:** Run one real CPU FNO training epoch and its separate test worker.
+- **Expect:** Six windows produce two optimizer steps and a finite saved test metric.
+- **Why:** Passing a short horizon through configuration must change actual training batches.
+
+### WindowWorkflowTests.test_saved_test_score_uses_full_fixed_physical_forecast
+
+This test aims to verify that windowed training retains full physical test forecasts.
+
+- **Test ID:** WW02
+- **Given:** A real one-step-trained checkpoint with scales [38,76] and three held-out targets.
+- **When:** Restore its FNO and calculate full-trajectory relative errors independently in NumPy.
+- **Expect:** The mean of both three-step physical errors equals the saved worker test metric.
+- **Why:** Training horizon must not shorten evaluation or move reported errors to scaled units.
+
+### WindowWorkflowTests.test_windowed_training_scale_includes_late_training_frames
+
+This test aims to verify that short training windows preserve full train-only scales.
+
+- **Test ID:** WW03
+- **Given:** Training extrema [38,76] occur in the last frame, beyond the first training window.
+- **When:** Inspect the statistics fitted before the actual windowed FNO run.
+- **Expect:** Both complete-training extrema are saved and membership excludes held-out records.
+- **Why:** Window length must not truncate normalization fitting or include validation/test values.
+
+### WindowWorkflowTests.test_saved_configuration_records_training_window_policy
+
+This test aims to verify that saved experiments declare the training window policy.
+
+- **Test ID:** WW04
+- **Given:** Explicit training rollout one, stride one and an available five-frame task prefix.
+- **When:** Inspect the actual run's saved resolved configuration and source snapshot.
+- **Expect:** Horizon and stride remain training controls while the task retains all five frames.
+- **Why:** Replaying a run needs both available observations and the distinct optimization horizon.
+
+### WindowWorkflowTests.test_completed_resume_preserves_windows_without_refitting
+
+This test aims to verify that completed windowed runs resume their saved policy.
+
+- **Test ID:** WW05
+- **Given:** A completed FNO experiment with its exact configuration and normalization bytes.
+- **When:** Resume while worker launches and normalization fitting deliberately fail if called.
+- **Expect:** Resume succeeds without launching or refitting and both saved files remain unchanged.
+- **Why:** Completed resume must replay scientific controls without changing data interpretation.
+
+### WindowWorkflowTests.test_resume_rejects_changed_window_horizon
+
+This test aims to verify that resume rejects a changed training forecast horizon.
+
+- **Test ID:** WW06
+- **Given:** A completed rollout-one experiment and a new declaration requesting rollout two.
+- **When:** Resume using that changed configuration while source loading deliberately fails if called.
+- **Expect:** Configuration verification rejects the change before reading source values.
+- **Why:** A resumed optimizer must not silently change which training windows it fits.
+
+### WindowWorkflowTests.test_native_window_batch_reads_once_per_trajectory_and_keeps_final_start
+
+This test aims to verify that native window batching reuses complete source reads.
+
+- **Test ID:** WW07
+- **Given:** Six pressure windows from two native trajectories and one geometry mask per trajectory.
+- **When:** Assemble all six windows in one actual source-backed training batch while counting reads.
+- **Expect:** Exactly two reads supply starts 0,1,2 for each identity and the unchanged float masks.
+- **Why:** The last legal start must be trained without rereading HDF5 for every overlapping window.
+
+### WindowWorkflowTests.test_native_heldout_roles_keep_initial_history_and_full_targets
+
+This test aims to verify that native validation and test roles do not become windows.
+
+- **Test ID:** WW08
+- **Given:** A rollout-one training declaration and two native trajectories in each held-out role.
+- **When:** Assemble validation and test loaders through the experiment data-module factory.
+- **Expect:** Each role has two samples with original two-frame histories and all three targets.
+- **Why:** Overlapping optimization windows must not change official held-out forecast definitions.
+
+### WindowWorkflowTests.test_windowed_campaign_preserves_native_files
+
+This test aims to verify that windowed optimization leaves the raw collection unchanged.
+
+- **Test ID:** WW09
+- **Given:** Exact native file bytes captured before actual sliding-window FNO training.
+- **When:** Compare the HDF5 collection after fitting, test evaluation and source-backed batching.
+- **Expect:** Every raw file remains byte-identical.
+- **Why:** Window creation must select views rather than rewrite or preprocess native files in place.
+
+### GeneratedWindowWorkflowTests.test_generated_source_module_uses_windows_and_keeps_fixed_holdouts
+
+This test aims to verify that generated experiments share the sliding-window strategy.
+
+- **Test ID:** WW10
+- **Given:** Two generated training trajectories with three frames, history one and rollout one.
+- **When:** Build and iterate the eager SourceCase Lightning data module.
+- **Expect:** Four training windows preserve every consecutive frame pair and test stays two samples.
+- **Why:** Native-source integration must not leave generated experiments on a different training policy.
+
+### DistributedWindowWorkflowTests.test_two_rank_training_consumes_every_window_and_advances_sampler_epochs
+
+This test aims to verify that two Lightning ranks train exact epoch-aware window shards.
+
+- **Test ID:** WW11
+- **Given:** Three five-frame trajectories, history one, rollout one, two CPU ranks and batch four.
+- **When:** Train a scalar model for two epochs while recording actual consumed windows on both ranks.
+- **Expect:** Each epoch consumes all twelve windows once, sampler epochs advance and both ranks take four updates.
+- **Why:** Window sharding must use sample counts, preserve partial batches and follow Lightning's epoch control.
+
+## test_audit_execution.py
+
+### CompletedResumeArtifactTests.test_completed_resume_requires_its_selected_checkpoint
+
+This test aims to verify that completed resume rejects a missing checkpoint.
+
+- **Test ID:** RA01
+- **Given:** A completed run has a saved test result but its selected checkpoint is absent.
+- **When:** Resume with either last or best checkpoint selection after successful data verification.
+- **Expect:** An error identifies the missing checkpoint before the run is reported reusable.
+- **Why:** A completed result must not hide deletion of the model artifact it identifies.

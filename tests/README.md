@@ -13,6 +13,380 @@ test and why it matters. The two-worker training checks also need local
 networking; a sandbox that blocks socket creation must run those checks with
 local IPC permitted.
 
+## Complete train_well command — 25 December 2026
+
+The driver help and progress messages describe training, complete-test scoring,
+model comparisons and seed aggregation as one command. WFULL01–WFULL05 run the
+actual `main()` entry point on both native problems with default physical
+metrics enabled, including the acoustic harmonic diagnostic. Only model sizes
+are reduced; training, checkpoint restoration, prediction, physics, plots/GIFs
+and aggregation all use the real implementations.
+
+The fixture uses one seed, one CPU epoch and six independently trained
+FNO/SNO/LSNO models. The flow grid has descending uniform y coordinates; the
+acoustic file includes constant frequency metadata. Checks cover completed
+validation-best checkpoints, every official test trajectory and remaining
+forecast step, physical arrays and result tables, PNG/GIF output, aggregate
+comparisons and unchanged native file bytes.
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q operatorbench/tests/test_well_full_pipeline.py
+```
+
+This test closes the gap between separate real-training tests and physical
+report tests with deterministic prediction mocks. Its small synthetic native
+collections establish pipeline correctness, not production GPU throughput or
+native-resolution memory requirements.
+
+The complete CLI check passed **five tests and 24 subtests in 114.28 seconds**,
+including all six real fitted models with default physical diagnostics and
+rendered forecast/metric output. The existing physical-driver integration
+checks also passed **14 tests and three subtests in 10.28 seconds**. The revised
+CLI help, source syntax and changed-file whitespace checks passed. No
+production training or data downloads were performed.
+
+## Selectable physical diagnostics — 25 December 2026
+
+The Well server driver selects diagnostics through a per-dataset JSON profile,
+records the resolved selection, and evaluates the physical-unit forecasts from
+the existing test pass. Numerical computation, metric selection, reporting and
+plotting have focused modules. The profiles do not participate in training,
+normalization or checkpoint selection. Existing direct calls can disable
+physical scoring; generated experiments retain their ordinary evaluation path.
+
+| Test IDs | Scope |
+| --- | --- |
+| PGRID01–PGRID15 | Physical cell areas, ascending/descending axes, uniform-grid validation, periodic/open derivative stencils and explicit two-cell behavior |
+| FLOW01–FLOW29 | Independent mass/momentum/energy integrals, vorticity/enstrophy, Favre mean-shear removal, positivity, thermodynamic parameters and complete temperature bins |
+| ACOU01–ACOU24 | Complex amplitude/weighted wrapped phase, fluid masks, pressure-power integrals and analytic harmonic residuals with native time intervals |
+| PSEL01–PSEL15 | Explicit selections, source-specific defaults, disabled profiles, parameter requirements, copying and typo rejection |
+| PHYR01–PHYR32 | Signed observables, nonnegative errors, scalar/curve seed reductions, units, saved-array validation, source identity, owned-output cleanup and readable plot/table labels |
+| WPHY01–WPHY14 | Real native HDF5 reads through the driver, independent physical-unit arrays, selection persistence, model comparisons, result tables, PNGs and disabled reruns |
+
+Run the focused unit and integration checks from the workspace root:
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q \
+  operatorbench/tests/test_physics_selection.py \
+  operatorbench/tests/test_physical_grid.py \
+  operatorbench/tests/test_flow_metrics.py \
+  operatorbench/tests/test_acoustic_metrics.py \
+  operatorbench/tests/test_physical_reports.py \
+  operatorbench/tests/test_well_physics_driver.py \
+  operatorbench/tests/test_seed_reports.py
+```
+
+The numerical oracles include density two over nine six-unit cells (mass 108),
+velocity `(3,4)` at density two (kinetic energy 225 over nine unit cells),
+linear shears with enstrophies 18 and 40.5, signed momentum and open-boundary
+transport with unequal observation intervals. Acoustic checks use analytic
+complex rotations, wrapped phases across the branch cut and independent
+reference-amplitude-squared weights. Reporting distinguishes per-trajectory
+seed averages from seed-level scalar means. Tests also verify that changing or
+disabling a selection removes owned artifacts and preserves unrelated files.
+
+The native driver checks mock model restoration and prediction, while retaining
+actual HDF5 reading, physical calculations, arrays, JSON/CSV output and PNG
+rendering. Existing driver regressions separately exercise real CPU fits for
+both problems and multiple seeds. Tests use the temporary Python 3.12.16 CPU
+environment described below. Production Well data, native GPU performance and
+exact solver-level flux budgets are outside this validation. Boundary-row mass
+flux is an explicitly approximate stored-frame diagnostic. Source coordinates,
+cell sampling, gamma, cooling laws and masks must support any physical
+interpretation; sanitized source arrays do not prove the original data were
+finite on fluid cells. Acoustic spatial/boundary/flux residuals and cooling
+energy budgets remain outside the implemented metric set.
+
+The combined physical selection/numerical/reporting/driver suite passed
+**150 tests and 78 subtests in 20.63 seconds**. The existing complete Well
+driver and multi-seed checks passed **39 tests and 34 subtests in 181.31
+seconds**, including actual fitted FNO/SNO/LSNO checkpoints. The generated
+model-comparison regressions passed **22 tests in 25.88 seconds**. These are
+focused runs for this change; the complete package suite was not repeated.
+The driver CLI help and Python/JSON syntax checks also passed. Table and
+dedicated metric figures were rendered and visually inspected for long labels.
+After the final table layout adjustment, the reporting/seed regression passed
+**54 tests and 22 subtests in 15.03 seconds**. PHYR32 verifies that all 108 cells
+and labels in the many-metric comparison fit inside the canvas and clear the
+title; its final completeness assertion also passed separately. These checks
+cover 151 distinct physical/seed cases, plus the 39 driver and 22 generated
+comparison cases above.
+
+## Repeated Well seeds — 25 December 2026
+
+The Well driver accepts `--seeds 17 29 43` and creates an independent campaign
+for every selected dataset/seed pair. Model reports retain the ordered
+`(trajectory, forecast_step)` error matrix; aggregation reads these small
+matrices without repeating inference. Seed metrics and trajectory variation
+have distinct definitions and explicitly named output columns.
+
+| Test IDs | Scope |
+| --- | --- |
+| WSEED01–WSEED06 | Explicit/default seed configurations, validation before writes, partial-seed resume and exact requested-seed selection |
+| WSEED07–WSEED12 | Six real checkpoints from two seeds and three models, different learned lifting weights, exact aggregate metrics/curves, plots, native byte preservation and seed ownership |
+| SMET01–SMET04 | Independent scalar/curve/loss reductions, including a single seed with zero seed SD and nonzero trajectory SD |
+| SMET05–SMET16 | Complete matching experiments, official identities, finite full-horizon matrices, epoch axes and protected output paths |
+| SMET17 | Actual plotted centers and error-bar endpoints use trajectory SD rather than seed SD |
+| SMET18–SMET19 | Aggregate destinations and symlinked output files cannot overwrite input model reports |
+| SMET20–SMET21 | Empty seed selections and seeds outside the supported integer range are rejected independently |
+| SMET22 | Error bars stop at zero while retaining the complete upper standard deviation |
+
+Run the focused checks from the workspace root:
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q \
+  operatorbench/tests/test_seed_reports.py \
+  operatorbench/tests/test_well_seeds.py \
+  operatorbench/tests/test_train_well_script.py
+```
+
+The independent error-matrix oracle has rollout means `[4, 5, 7.5]`, trajectory
+SD after seed averaging `[1, 2, 3]`, and SD of seed-mean curves `[2, 1, 1.5]`.
+Pooling seeds and trajectories would give different values. Renderer tests
+check the actual percent-scaled lines and error-bar endpoints with deliberately
+different seed SDs, including clipping a negative lower endpoint at zero.
+The comparison figure contains only curves, markers, error bars and a legend;
+the metric table remains a separate output. All standard deviations use `ddof=0`.
+
+The driver and repeated-seed integration checks passed **39 tests and 34
+subtests in 181.64 seconds**, including actual two-seed FNO/SNO/LSNO fits and
+their six independently learned checkpoints. The aggregation checks passed
+**22 tests and eight subtests in 9.04 seconds** after updating the comparison
+curves to use error bars. Together these focused runs passed **61 tests and
+42 subtests**, with no failures, skips or warnings. The
+driver's `--help` and changed Python files also passed syntax checks.
+
+The temporary CPU environment was rebuilt with Python 3.12.16, PyTorch
+2.9.1+cpu, Lightning 2.6.6, neuraloperator 2.0.0, NumPy 2.5.5, Matplotlib 3.11.2,
+h5py 3.16.0 and pytest 9.2.0. These checks use small synthetic native HDF5
+collections. Production data, download completeness, native-resolution GPU
+performance and multi-GPU seed campaigns remain outside this focused run.
+The earlier complete-package results below predate this seed-only extension.
+
+## Complete Well training/report driver — 24 December 2026
+
+[train_well.py](../examples/train_well.py) creates independent FNO/SNO/LSNO
+campaigns for both supported native collections, trains on sliding windows,
+selects each model's best validation checkpoint and reports every official test
+trajectory over its complete remaining horizon. Rectangular model grids and
+static conditioning are now supported without resampling. Existing generated
+square-grid experiments remain supported.
+
+The focused [catalog](CASES.md#test_train_well_scriptpy) covers the driver and
+the required native model/layer contracts:
+
+| Test IDs | Scope |
+| --- | --- |
+| WRUN01–WRUN02 | Native fields/model channels and every shard's full stored length |
+| WRUN03–WRUN04 | Every test identity and independent NumPy physical-unit full/per-step errors and final diagnostics |
+| WRUN05–WRUN06 | Actual PNG/GIF/loss output and unchanged native input bytes |
+| WRUN07–WRUN09 | Official membership, validation-best weights and train-only extrema |
+| WRUN10 | Optional export of every full physical-unit forecast |
+| WRUN11–WRUN14 | CLI configuration generation, validation before writes and resolved path separation |
+| WRUN15–WRUN19 | Three distinct native model runs, identical-population comparison tables, matched PNG/GIF inputs, loss curves and temporary-cache cleanup |
+| WRUN20–WRUN24 | Resume without refitting, changed-plan/report rejection, cache cleanup on failure and correctly named individual metric figures |
+| WRUN25 | Actual radiative-layer scalar/vector training and full-test reports for all three models |
+| WRUN26–WRUN27 | Partial two-dataset resume starts the unreached campaign; an empty resume fails before writes |
+| RSH01–RSH15 | Rectangular shearlet coverage, per-axis transfer cutoffs, square equality, analytic multipliers/gradients and checkpoint metadata |
+| NMOD01–NMOD19 | Rectangular conditioned models, stationary LSNO masks, dynamic residual/alignment, per-axis Gaussian smoothing and validation |
+| NC01–NC09 | Native grid/static configuration, exact inspected layout and automatic campaign model derivation |
+
+Run from the workspace root:
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q \
+  operatorbench/tests/test_train_well_script.py \
+  operatorbench/tests/test_rectangular_shearlets.py \
+  operatorbench/tests/test_native_models.py \
+  operatorbench/tests/test_native_comparison.py
+```
+
+The driver checks use actual one-epoch CPU fits on small synthetic native HDF5
+files, complete official test forecasts, training and validation inspection,
+rendered individual/comparison PNGs/GIFs, CSV/JSON reports and optional full
+prediction exports. Independent NumPy calculations check all three models over
+three Helmholtz forecast steps even though the training rollout is one step,
+dynamic scales `[38, 76]`, equal trajectory weighting and population standard
+deviations. The radiative task adds scalar pressure/density and two velocity
+components on a native rectangular grid. CLI-only tests prepare both campaigns
+without starting training. WB15 now verifies supported native static inputs
+rather than the removed FNO-only rejection.
+
+All **25 driver tests and 32 subtests passed in 107.14 seconds**, including real
+three-model campaigns for both native problems. The SNO/LSNO/StreamWarp/new
+native-model regression passed **111 tests and 52 subtests** in **6.25 seconds**,
+with three CUDA-only skips; distributed CPU worker checks ran with local IPC
+enabled. Seven experiment/campaign JSON examples parsed without loading data,
+and the revised driver's `--help` passed. The remaining layer/config/campaign
+regressions are included in the complete-suite result recorded below.
+
+The complete Operatorbench regression passed **1,145 tests and 880 subtests**,
+with **six CUDA-only skips**, in **469.14 seconds** with local IPC enabled.
+The 64 warnings concern small test loaders/logging intervals, a deliberately
+absent validation loader and the existing multithreaded-fork deprecation.
+That run collected the first 23 driver cases. The final metric-label and
+radiative-task cases passed in the 25-case run above; the final CLI class,
+including WRUN26–WRUN27, passed **eight tests and two subtests in 3.93 seconds**.
+Together these checks cover all 27 current driver cases and the complete
+package behavior without rerunning unaffected training tests for the last CLI
+and figure-label corrections.
+
+The evaluation reduces final fields to scalar diagnostics immediately, rather
+than retaining a population of spatial arrays. Only per-step error vectors and
+small per-record report rows accumulate across trajectories. Only selected plot
+forecasts are cached on disk, then removed on success or failure. Model reports
+and comparison tables must have identical ordered records and saved source,
+task and layout; unrelated older runs are excluded by explicit campaign paths.
+Production Well downloads, upstream shard completeness, native GPU throughput
+and multi-GPU Well execution are outside these checks. Dense native shearlet
+banks and kernels require hardware profiling; small CPU fixtures establish
+correctness rather than their production memory or runtime costs.
+
+## Correctness and leakage audit — 24 December 2026
+
+The [audit record](LEAKAGE.md) describes confirmed repairs, leakage boundaries
+and remaining scientific limits. New checks LM26–LM29 reject negative LSNO
+penalties while retaining zero. PT41 injects NaN/Inf backward gradients into
+real transport pretraining and verifies that Adam never mutates parameters.
+RA01 rejects completed-run reuse when its selected checkpoint is missing.
+AE17 now prepares and replays the implemented forced-flow source; AE18 retains
+rejection of an actually unknown recipe. Datum's KH01–KH03 checks independently
+verify Fourier amplitudes, Nyquist derivatives, diffusion and source replay.
+
+The complete Operatorbench suite passed **1,079 tests and 779 subtests**, with
+**six CUDA-only skips**, in **407.05 seconds**. The complete Datum suite passed
+**2,345 tests and 2,760 subtests**, with no skips, in **119.70 seconds**.
+Both ran with local IPC enabled. Operatorbench emitted 64 warnings about small
+test loaders/logging intervals, a deliberately absent validation loader and
+forking from a multithreaded test process. No runtime or assertion failures
+remain in either complete run.
+
+Run both complete suites from the workspace root with local IPC enabled:
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q operatorbench/tests
+
+PYTHONPATH=datum/src MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q datum/tests
+```
+
+Datum's notebook checks also require its optional `ipywidgets` dependency.
+Existing Kelvin–Helmholtz preparations must be regenerated at a new artifact
+path to use the corrected solver; stored numerical arrays are not rewritten.
+
+## Sliding training windows — 24 December 2026
+
+Joint training accepts `training.rollout_steps` and `training.window_stride`.
+Windowing happens after trajectory membership is fixed. Validation and test keep
+one initial-history forecast over their complete selected target interval.
+An omitted rollout length keeps the previous one-window training behavior.
+Normalization still fits the full selected training prefix once.
+
+The focused checks are indexed in the catalog:
+
+| Test IDs | Scope |
+| --- | --- |
+| SW01–SW23 | Complete starts and stride, tensor views, static inputs, bounded lazy read reuse, spawned workers, seeded ordering and exact rank coverage |
+| EC53–EC58 | Canonical window settings, positive integer controls and horizon capacity in experiment/campaign configurations |
+| TS07–TS11 | Eager/lazy Lightning forwarding, separate transport pretraining policy and pretraining rank-count preflight |
+| WW01–WW11 | Actual FNO fit/test, physical full-forecast metrics, complete training scales, saved policy/resume, native file preservation, generated data and two-rank epoch control |
+
+The complete package suite passed **1,073 tests and 775 subtests**, with
+**six CUDA-only skips**, in **404.29 seconds**. All 45 new checks are included;
+distributed CPU and loading-worker tests ran with local IPC enabled. The final
+stride-30 assertion also passed a focused rerun. All seven shipped JSON examples
+parse without loading or generating data. The environment is the Python 3.12.16,
+CPU PyTorch 2.9.1 and Lightning 2.6.6 environment described below. The 63 warnings
+concern small test loaders/logging intervals, a deliberately absent validation
+loader and the existing use of fork from a multithreaded test process.
+
+For 100 frames, history 10, rollout 10 and stride one, the independent expected
+count is 81 training windows. Tests inspect both final-start values and optimizer
+updates. File-backed reader logs check reuse across batches in a real spawned
+worker. The two-rank check records actual consumed windows, sampler epochs and
+optimizer counts over two epochs, including partial batches. Synthetic native
+Well files retain their official memberships, static masks and raw bytes.
+
+Run the focused checks with local IPC enabled:
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q operatorbench/tests/test_windows.py \
+  operatorbench/tests/test_window_workflow.py \
+  operatorbench/tests/test_experiment_config.py \
+  operatorbench/tests/test_training_sources.py
+```
+
+The one-trajectory cache stores adapted dynamic/static tensors per lazy training
+worker, rather than expanded windows or open HDF5 handles. Source files must
+remain immutable. Multiple workers or ranks can each read the same trajectory;
+the checks do not claim one global read per epoch. Full source trajectories are
+still read before field/frame selection. GPU throughput and production Well
+collections are not benchmarked. More windows increase optimizer work per epoch.
+Existing input configurations remain valid for fresh runs; saved runs from
+before the canonical window settings were added require a new run.
+
+## Domain packages — 24 December 2026
+
+Code now lives in `data`, `models`, `layers`, `training`, `inference`,
+`experiments` and `visualization`. The root command modules parse arguments and
+dispatch to services. [ARCHITECTURE.md](../ARCHITECTURE.md) records the module
+responsibilities and current Python entry points.
+
+The refactor preserves existing experiment configurations and saved data/run
+schemas. Runner execution is split into runtime coordination, data replay,
+stage-model/checkpoint setup, worker execution, single-model execution, campaigns
+and inspection. Rollout execution is separated from objectives. Both evaluation
+workflows share forecast statistics, saved-model discovery and model labels;
+visualization receives arrays or statistics for rendering. Duplicate file-hash
+and floating-tensor validation implementations use shared functions.
+
+Existing tests now import and patch their actual owning modules. Progress tests
+check emitted scaling messages instead of relying on one module holding every
+logging function. MC22 checks identical deterministic labels for repeated model
+types. All existing test IDs and numerical expectations are retained.
+
+The full regression run passed **1,026 tests and 749 subtests**, with
+**six CUDA-only skips**, in 391.90 seconds. Two additional failures were stale
+mock paths in `test_training_sources.py`; after correcting those paths, all six
+tests in that file passed. **All 1,028 distinct executable tests therefore
+passed across the full run and focused rerun.** The full suite was not repeated
+after that test-only correction. Distributed CPU and multiprocessing checks
+ran with local IPC enabled. The suite emitted 61 warnings about small Lightning
+test loaders/logging intervals and the existing use of fork from a
+multithreaded test process.
+
+Earlier focused validation passed **190 training/loss/normalization tests and
+132 subtests**, with **one CUDA-only skip**. All **37 evaluation checks** and
+**22 worker-progress and output-path checks** passed. The three CLI modules
+also passed their `--help` invocation checks. These focused counts overlap the
+full suite.
+
+The temporary environment was rebuilt with Python 3.12.16, CPU PyTorch 2.9.1,
+Lightning 2.6.6, NumPy 2.3.5, h5py 3.16.0, neuraloperator 2.0.0 and
+Matplotlib 3.11.2. Run the package suite with local IPC enabled:
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg MPLCONFIGDIR=/tmp/operatorbench-test-mpl \
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q operatorbench/tests
+```
+
+These CPU checks use synthetic Well fixtures. Production collection and GPU
+throughput validation remain outside this reorganization.
+
 ## Package refactor — 23 December 2026
 
 The refactor consolidates generated and Well loading through `load_source_case`,

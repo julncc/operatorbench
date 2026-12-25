@@ -92,22 +92,46 @@ def _periodic_coordinates(field):
     ).expand(batch, -1, -1, -1)
 
 
+def _gaussian_sigmas(sigma, name="sigma"):
+    """Validate a scalar or (height, width) Gaussian pixel scale."""
+    values = sigma if isinstance(sigma, (tuple, list)) else (sigma, sigma)
+    if len(values) != 2:
+        raise ValueError(f"{name} must be a real number or a pair of real numbers")
+    for value in values:
+        if not isinstance(value, Real) or isinstance(value, bool):
+            raise TypeError(f"{name} must be a real number or a pair of real numbers")
+        if not math.isfinite(value):
+            raise ValueError(f"{name} must be finite")
+        if value <= 0:
+            raise ValueError(f"{name} must be positive")
+    return tuple(float(value) for value in values)
+
+
 def _smooth(field, sigma):
-    """Apply a separable Gaussian with circular boundaries."""
-    radius = math.ceil(3 * sigma)
-    offsets = torch.arange(-radius, radius + 1, device=field.device, dtype=field.dtype)
-    kernel = torch.exp(-0.5 * (offsets / sigma) ** 2)
-    kernel = kernel / kernel.sum()
+    """Apply a separable Gaussian with independent height/width pixel scales."""
+    sigma_y, sigma_x = (sigma, sigma) if isinstance(sigma, Real) else sigma
+    radius_y, radius_x = math.ceil(3 * sigma_y), math.ceil(3 * sigma_x)
+    offsets_x = torch.arange(
+        -radius_x, radius_x + 1, device=field.device, dtype=field.dtype
+    )
+    offsets_y = torch.arange(
+        -radius_y, radius_y + 1, device=field.device, dtype=field.dtype
+    )
+    kernel_x = torch.exp(-0.5 * (offsets_x / sigma_x) ** 2)
+    kernel_y = torch.exp(-0.5 * (offsets_y / sigma_y) ** 2)
+    kernel_x, kernel_y = kernel_x / kernel_x.sum(), kernel_y / kernel_y.sum()
     channels = field.shape[1]
-    horizontal = kernel.view(1, 1, 1, -1).repeat(channels, 1, 1, 1)
-    vertical = kernel.view(1, 1, -1, 1).repeat(channels, 1, 1, 1)
+    horizontal = kernel_x.view(1, 1, 1, -1).repeat(channels, 1, 1, 1)
+    vertical = kernel_y.view(1, 1, -1, 1).repeat(channels, 1, 1, 1)
     field = F.conv2d(
-        F.pad(field, (radius, radius, 0, 0), mode="circular"),
+        F.pad(field, (radius_x, radius_x, 0, 0), mode="circular"),
         horizontal,
         groups=channels,
     )
     return F.conv2d(
-        F.pad(field, (0, 0, radius, radius), mode="circular"), vertical, groups=channels
+        F.pad(field, (0, 0, radius_y, radius_y), mode="circular"),
+        vertical,
+        groups=channels,
     )
 
 
@@ -154,9 +178,9 @@ class StreamWarp(nn.Module):
     (batch, 2, height, width). The map can sample fields using periodic_sample.
     The final projection starts at zero, so the initial map is the identity.
 
-    The grid must contain the requested modes and be at least ceil(3*sigma)
-    pixels along each axis.
-    Gaussian sigma is measured in pixels. Each velocity is integrated for unit
+    The grid must contain the requested modes and fit the Gaussian radius on
+    each axis. Sigma is a positive scalar or (height, width) pair measured in
+    pixels. Each velocity is integrated for unit
     time by `steps` scaling-and-squaring iterations using bilinear sampling.
     The spatial discretization and interpolation do not guarantee an exactly
     volume-preserving or invertible discrete map.
@@ -187,16 +211,15 @@ class StreamWarp(nn.Module):
                 raise TypeError(f"{name} must be an integer")
             if value < minimum:
                 raise ValueError(f"{name} must be at least {minimum}")
-        for name, value in (("sigma", sigma), ("scale", scale)):
-            if not isinstance(value, Real) or isinstance(value, bool):
-                raise TypeError(f"{name} must be a real number")
-            if not math.isfinite(value):
-                raise ValueError(f"{name} must be finite")
-        if sigma <= 0:
-            raise ValueError("sigma must be positive")
+        sigmas = _gaussian_sigmas(sigma)
+        if not isinstance(scale, Real) or isinstance(scale, bool):
+            raise TypeError("scale must be a real number")
+        if not math.isfinite(scale):
+            raise ValueError("scale must be finite")
 
         self.in_channels, self.flows = in_channels, flows
-        self.modes, self.sigma, self.steps = modes, float(sigma), steps
+        self.modes, self.steps = modes, steps
+        self.sigma = float(sigma) if isinstance(sigma, Real) else sigmas
         self.lift = nn.Conv2d(in_channels + 4, width, 1)
         self.spec = nn.ModuleList([_FourierConv2d(width, modes) for _ in range(layers)])
         self.pw = nn.ModuleList([nn.Conv2d(width, width, 1) for _ in range(layers)])
@@ -213,7 +236,8 @@ class StreamWarp(nn.Module):
         height, width = field.shape[-2:]
         if height < 2 * self.modes or width // 2 + 1 < self.modes:
             raise ValueError("field grid is too small for the requested modes")
-        if min(height, width) < math.ceil(3 * self.sigma):
+        sigma_y, sigma_x = _gaussian_sigmas(self.sigma)
+        if height < math.ceil(3 * sigma_y) or width < math.ceil(3 * sigma_x):
             raise ValueError("field grid is too small for the Gaussian sigma")
 
         hidden = self.lift(torch.cat((field, _periodic_coordinates(field)), dim=1))

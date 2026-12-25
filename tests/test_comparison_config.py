@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from operatorbench.experiment_config import load_comparison, load_experiment
+from operatorbench.experiments.experiment_config import load_comparison, load_experiment
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "all_experiments.json"
 
@@ -384,7 +384,9 @@ class ComparisonConfigTests(unittest.TestCase):
         """
         self.config["data"]["cases"][0]["artifact_path"] = "results/diffusion"
         case = self.load()["experiment"]["data"]["cases"][0]
-        self.assertEqual(Path(case["artifact_path"]), self.path.parent / "results" / "diffusion")
+        self.assertEqual(
+            Path(case["artifact_path"]), self.path.parent / "results" / "diffusion"
+        )
 
     def test_removed_shared_root_is_rejected(self):
         """This test aims to verify that removed data.root shorthand is rejected.
@@ -494,8 +496,10 @@ class ComparisonConfigTests(unittest.TestCase):
         second.update(name="second", artifact_path="runs/second", folds=[4, 1])
         self.config["data"]["cases"].append(second)
         plan = self.load()
-        self.assertEqual([case["folds"] for case in plan["experiment"]["data"]["cases"]],
-                         [[7, 2], [4, 1]])
+        self.assertEqual(
+            [case["folds"] for case in plan["experiment"]["data"]["cases"]],
+            [[7, 2], [4, 1]],
+        )
         self.assertNotIn("folds", plan["comparison"])
 
     def test_mixed_generated_and_official_cases_keep_distinct_membership_policies(self):
@@ -508,23 +512,34 @@ class ComparisonConfigTests(unittest.TestCase):
         Why: Adding a benchmark must not resample its official membership or remove generated experiments.
         """
         self.config["data"]["cases"][0]["folds"] = [3, 1]
-        self.config["data"]["cases"].append({
-            "name": "well", "artifact_path": "runs/well",
-            "source": {
-                "kind": "external", "provider": "the_well", "source_id": "well",
-                "dataset_id": "release-a", "dataset_name": "helmholtz_staircase",
-                "data_path": "raw/well",
-            },
-            "split": {"policy": "official"}, "folds": [0],
-            "task": {"fields": ["pressure"], "history": 2, "frames": 4},
-        })
+        self.config["data"]["cases"].append(
+            {
+                "name": "well",
+                "artifact_path": "runs/well",
+                "source": {
+                    "kind": "external",
+                    "provider": "the_well",
+                    "source_id": "well",
+                    "dataset_id": "release-a",
+                    "dataset_name": "helmholtz_staircase",
+                    "data_path": "raw/well",
+                },
+                "split": {"policy": "official"},
+                "folds": [0],
+                "task": {"fields": ["pressure"], "history": 2, "frames": 4},
+            }
+        )
         self.config["pretraining"]["enabled"] = False
         self.path.write_text(json.dumps(self.config))
         plan = load_comparison(self.path, case_index=1)
         experiment = plan["experiment"]
-        self.assertEqual((experiment["run"]["case"], experiment["run"]["fold"]), ("well", 0))
-        self.assertEqual([case["split"]["policy"] for case in experiment["data"]["cases"]],
-                         ["group_kfold", "official"])
+        self.assertEqual(
+            (experiment["run"]["case"], experiment["run"]["fold"]), ("well", 0)
+        )
+        self.assertEqual(
+            [case["split"]["policy"] for case in experiment["data"]["cases"]],
+            ["group_kfold", "official"],
+        )
 
     def test_global_fold_selection_is_rejected(self):
         """This test aims to verify that campaigns reject removed global fold settings.

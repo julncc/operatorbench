@@ -9,7 +9,7 @@ from matplotlib.patches import Patch
 import numpy as np
 import torch
 
-from ..layers import default_shears, shearlet_basis, shearlet_windows
+from operatorbench.layers import default_shears, shearlet_basis, shearlet_windows
 
 __all__ = ["plot_shearlet_scale", "plot_shearlet_construction", "plot_shearlet_tiling"]
 

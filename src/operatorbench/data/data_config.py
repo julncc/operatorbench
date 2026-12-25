@@ -160,7 +160,9 @@ class CaseConfig:
         if not path.is_absolute():
             raise ValueError("artifact_path must be absolute")
         if not isinstance(self.source, (GeneratedSourceConfig, WellSourceConfig)):
-            raise TypeError("source must be a GeneratedSourceConfig or WellSourceConfig")
+            raise TypeError(
+                "source must be a GeneratedSourceConfig or WellSourceConfig"
+            )
         if not isinstance(
             self.split, (GroupKFoldConfig, RepeatedHoldoutConfig, OfficialSplitConfig)
         ):
@@ -198,7 +200,14 @@ def _source(value, base_dir):
     if kind == "generated":
         options = _object(
             value,
-            ("kind", "provider", "source_id", "problem", "n_records", "generation_seed"),
+            (
+                "kind",
+                "provider",
+                "source_id",
+                "problem",
+                "n_records",
+                "generation_seed",
+            ),
             ("parameters",),
             "source",
         )
@@ -236,7 +245,14 @@ def _split(value):
     if policy == "repeated_holdout":
         options = _object(
             value,
-            ("policy", "n_repeats", "n_val_groups", "n_test_groups", "test_policy", "seed"),
+            (
+                "policy",
+                "n_repeats",
+                "n_val_groups",
+                "n_test_groups",
+                "test_policy",
+                "seed",
+            ),
             (),
             "split",
         )

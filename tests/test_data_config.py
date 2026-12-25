@@ -16,8 +16,18 @@ from unittest.mock import patch
 import numpy as np
 
 from datum.config import GeneratedSourceConfig, WellSourceConfig
-from datum.preparation import GroupKFoldConfig, RepeatedHoldoutConfig, load_prepared, prepare_generated
-from operatorbench.data_config import CaseConfig, ForecastConfig, OfficialSplitConfig, parse_case_config
+from datum.preparation import (
+    GroupKFoldConfig,
+    RepeatedHoldoutConfig,
+    load_prepared,
+    prepare_generated,
+)
+from operatorbench.data.data_config import (
+    CaseConfig,
+    ForecastConfig,
+    OfficialSplitConfig,
+    parse_case_config,
+)
 
 ROOT = Path("/experiment")
 WORKSPACE = Path(__file__).resolve().parents[2]
@@ -25,14 +35,20 @@ WORKSPACE = Path(__file__).resolve().parents[2]
 
 def generated_request():
     return {
-        "name": "diffusion", "artifact_path": "runs/diffusion",
+        "name": "diffusion",
+        "artifact_path": "runs/diffusion",
         "source": {
-            "kind": "generated", "provider": "datum", "source_id": "diffusion",
-            "problem": "controlled_diffusion", "n_records": 6, "generation_seed": 31,
+            "kind": "generated",
+            "provider": "datum",
+            "source_id": "diffusion",
+            "problem": "controlled_diffusion",
+            "n_records": 6,
+            "generation_seed": 31,
             "parameters": {"N": 8, "T": 3, "dt": 0.1, "ic_max_mode": 2},
         },
         "split": {"policy": "group_kfold", "n_splits": 3, "seed": 43},
-        "folds": [2, 0], "task": {"fields": ["state"], "history": 1, "frames": 3},
+        "folds": [2, 0],
+        "task": {"fields": ["state"], "history": 1, "frames": 3},
     }
 
 
@@ -40,9 +56,13 @@ def well_request():
     value = generated_request()
     value.update(name="well", artifact_path="runs/well", folds=[0])
     value["source"] = {
-        "kind": "external", "provider": "the_well", "source_id": "well-alias",
-        "dataset_id": "well-release-1", "dataset_name": "turbulent_radiative_layer_2D",
-        "data_path": "raw/well", "revision": "release-1",
+        "kind": "external",
+        "provider": "the_well",
+        "source_id": "well-alias",
+        "dataset_id": "well-release-1",
+        "dataset_name": "turbulent_radiative_layer_2D",
+        "data_path": "raw/well",
+        "revision": "release-1",
     }
     value["split"] = {"policy": "official"}
     value["task"] = {"fields": ["density", "velocity"], "history": 1, "frames": 3}
@@ -52,8 +72,12 @@ def well_request():
 def holdout_request():
     value = generated_request()
     value["split"] = {
-        "policy": "repeated_holdout", "n_repeats": 3, "n_val_groups": 1,
-        "n_test_groups": 2, "test_policy": "fixed", "seed": 43,
+        "policy": "repeated_holdout",
+        "n_repeats": 3,
+        "n_val_groups": 1,
+        "n_test_groups": 2,
+        "test_policy": "fixed",
+        "seed": 43,
     }
     return value
 
@@ -145,7 +169,10 @@ class DataConfigTests(unittest.TestCase):
         Why: History counts must not be coerced from other types.
         """
         for history in (True, 1.5, "1"):
-            with self.subTest(history=history), self.assertRaisesRegex(TypeError, "task.history"):
+            with (
+                self.subTest(history=history),
+                self.assertRaisesRegex(TypeError, "task.history"),
+            ):
                 ForecastConfig(fields=["state"], history=history, frames=3)
 
     def test_history_is_positive(self):
@@ -158,7 +185,10 @@ class DataConfigTests(unittest.TestCase):
         Why: Autoregressive prediction needs an initial context.
         """
         for history in (0, -1):
-            with self.subTest(history=history), self.assertRaisesRegex(ValueError, "task.history"):
+            with (
+                self.subTest(history=history),
+                self.assertRaisesRegex(ValueError, "task.history"),
+            ):
                 ForecastConfig(fields=["state"], history=history, frames=3)
 
     def test_frames_require_python_integer(self):
@@ -171,7 +201,10 @@ class DataConfigTests(unittest.TestCase):
         Why: Stored observations are selected by integer counts.
         """
         for frames in (True, 3.5, "3"):
-            with self.subTest(frames=frames), self.assertRaisesRegex(TypeError, "task.frames"):
+            with (
+                self.subTest(frames=frames),
+                self.assertRaisesRegex(TypeError, "task.frames"),
+            ):
                 ForecastConfig(fields=["state"], history=1, frames=frames)
 
     def test_frames_include_context_and_target(self):
@@ -184,7 +217,10 @@ class DataConfigTests(unittest.TestCase):
         Why: At least one context and one target are needed.
         """
         for frames in (0, 1, -1):
-            with self.subTest(frames=frames), self.assertRaisesRegex(ValueError, "task.frames"):
+            with (
+                self.subTest(frames=frames),
+                self.assertRaisesRegex(ValueError, "task.frames"),
+            ):
                 ForecastConfig(fields=["state"], history=1, frames=frames)
 
     def test_history_leaves_forecast_target(self):
@@ -197,7 +233,10 @@ class DataConfigTests(unittest.TestCase):
         Why: The task must leave observations to predict.
         """
         for history in (3, 4):
-            with self.subTest(history=history), self.assertRaisesRegex(ValueError, "less than"):
+            with (
+                self.subTest(history=history),
+                self.assertRaisesRegex(ValueError, "less than"),
+            ):
                 ForecastConfig(fields=["state"], history=history, frames=3)
 
     def test_both_well_sources_use_official_membership(self):
@@ -235,7 +274,9 @@ class DataConfigTests(unittest.TestCase):
         self.assertIsInstance(case.source, GeneratedSourceConfig)
         self.assertEqual(case.source.generation_seed, 31)
         self.assertEqual(case.source.n_records, 6)
-        self.assertEqual(dict(case.source.parameters), {"N": 8, "T": 3, "dt": 0.1, "ic_max_mode": 2})
+        self.assertEqual(
+            dict(case.source.parameters), {"N": 8, "T": 3, "dt": 0.1, "ic_max_mode": 2}
+        )
         self.assertEqual(case.split, GroupKFoldConfig(n_splits=3, seed=43))
 
     def test_repeated_holdout_configuration_is_preserved(self):
@@ -248,7 +289,16 @@ class DataConfigTests(unittest.TestCase):
         Why: Existing repeated-holdout experiments must remain expressible.
         """
         case = parse_case_config(holdout_request(), base_dir=ROOT)
-        self.assertEqual(case.split, RepeatedHoldoutConfig(n_repeats=3, n_val_groups=1, n_test_groups=2, test_policy="fixed", seed=43))
+        self.assertEqual(
+            case.split,
+            RepeatedHoldoutConfig(
+                n_repeats=3,
+                n_val_groups=1,
+                n_test_groups=2,
+                test_policy="fixed",
+                seed=43,
+            ),
+        )
 
     def test_fold_selection_preserves_order(self):
         """This test aims to verify that CaseConfig preserves assignment execution order.
@@ -328,7 +378,10 @@ class DataConfigTests(unittest.TestCase):
         """
         for value in (generated_request(), holdout_request()):
             value["folds"] = [3]
-            with self.subTest(policy=value["split"]["policy"]), self.assertRaisesRegex(ValueError, "assignment count"):
+            with (
+                self.subTest(policy=value["split"]["policy"]),
+                self.assertRaisesRegex(ValueError, "assignment count"),
+            ):
                 parse_case_config(value, base_dir=ROOT)
 
     def test_well_rejects_resampled_split_policies(self):
@@ -343,7 +396,10 @@ class DataConfigTests(unittest.TestCase):
         for split in (generated_request()["split"], holdout_request()["split"]):
             value = well_request()
             value["split"] = split
-            with self.subTest(policy=split["policy"]), self.assertRaisesRegex(ValueError, "official split"):
+            with (
+                self.subTest(policy=split["policy"]),
+                self.assertRaisesRegex(ValueError, "official split"),
+            ):
                 parse_case_config(value, base_dir=ROOT)
 
     def test_generated_rejects_official_split_policy(self):
@@ -372,7 +428,10 @@ class DataConfigTests(unittest.TestCase):
         for folds in ([1], [0, 1]):
             value = well_request()
             value["folds"] = folds
-            with self.subTest(folds=folds), self.assertRaisesRegex(ValueError, "official membership"):
+            with (
+                self.subTest(folds=folds),
+                self.assertRaisesRegex(ValueError, "official membership"),
+            ):
                 parse_case_config(value, base_dir=ROOT)
 
     def test_kfold_count_cannot_exceed_records(self):
@@ -412,10 +471,18 @@ class DataConfigTests(unittest.TestCase):
         Expect: ValueError identifies the source selector.
         Why: A provider must not be guessed from its other fields.
         """
-        for kind, provider in ((None, "datum"), ("generated", "other"), ("external", "datum"), ("other", "the_well")):
+        for kind, provider in (
+            (None, "datum"),
+            ("generated", "other"),
+            ("external", "datum"),
+            ("other", "the_well"),
+        ):
             value = generated_request()
             value["source"].update(kind=kind, provider=provider)
-            with self.subTest(kind=kind, provider=provider), self.assertRaisesRegex(ValueError, "source"):
+            with (
+                self.subTest(kind=kind, provider=provider),
+                self.assertRaisesRegex(ValueError, "source"),
+            ):
                 parse_case_config(value, base_dir=ROOT)
 
     def test_unknown_keys_are_rejected(self):
@@ -431,7 +498,10 @@ class DataConfigTests(unittest.TestCase):
             value = well_request()
             target = value if section is None else value[section]
             target["unexpected_setting"] = 1
-            with self.subTest(section=section), self.assertRaisesRegex(ValueError, "unexpected_setting"):
+            with (
+                self.subTest(section=section),
+                self.assertRaisesRegex(ValueError, "unexpected_setting"),
+            ):
                 parse_case_config(value, base_dir=ROOT)
 
     def test_missing_keys_are_rejected(self):
@@ -443,11 +513,19 @@ class DataConfigTests(unittest.TestCase):
         Expect: ValueError identifies the missing key.
         Why: Required scientific choices must not acquire accidental defaults.
         """
-        for section, name in ((None, "folds"), ("source", "dataset_id"), ("split", "seed"), ("task", "history")):
+        for section, name in (
+            (None, "folds"),
+            ("source", "dataset_id"),
+            ("split", "seed"),
+            ("task", "history"),
+        ):
             value = generated_request() if section == "split" else well_request()
             target = value if section is None else value[section]
             del target[name]
-            with self.subTest(section=section, name=name), self.assertRaisesRegex(ValueError, name):
+            with (
+                self.subTest(section=section, name=name),
+                self.assertRaisesRegex(ValueError, name),
+            ):
                 parse_case_config(value, base_dir=ROOT)
 
     def test_official_policy_rejects_seed(self):
@@ -587,7 +665,9 @@ class DataConfigTests(unittest.TestCase):
         )
         with ExitStack() as guards:
             for operation in operations:
-                guards.enter_context(patch(operation, side_effect=AssertionError(operation)))
+                guards.enter_context(
+                    patch(operation, side_effect=AssertionError(operation))
+                )
             generated = parse_case_config(generated_request(), base_dir=ROOT)
             well = parse_case_config(well_request(), base_dir=ROOT)
         self.assertEqual(generated.split.seed, 43)
@@ -610,7 +690,7 @@ class DataConfigTests(unittest.TestCase):
                 if fullname.split('.')[0] in {'torch', 'neuralop', 'lightning', 'h5py', 'the_well'}:
                     raise AssertionError('unexpected import: ' + fullname)
         sys.meta_path.insert(0, Block())
-        from operatorbench.data_config import OfficialSplitConfig
+        from operatorbench.data.data_config import OfficialSplitConfig
         assert OfficialSplitConfig().policy == 'official'
         """
         environment = dict(os.environ)
@@ -619,7 +699,9 @@ class DataConfigTests(unittest.TestCase):
         )
         result = subprocess.run(
             [sys.executable, "-B", "-c", dedent(script)],
-            env=environment, capture_output=True, text=True,
+            env=environment,
+            capture_output=True,
+            text=True,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -635,17 +717,31 @@ class DataConfigTests(unittest.TestCase):
         path = WORKSPACE / "operatorbench/examples/all_experiments.json"
         original = json.loads(path.read_text())
         expected_names = {
-            "turbulence", "navier_stokes", "euler_vortex_patches",
-            "burgers_inviscid", "burgers_viscous", "polygonal_shocks", "spiral_shocks",
-            "sheared_stripes", "diffusion_isotropic", "diffusion_anisotropic",
-            "wave_isotropic", "wave_anisotropic", "advection_fourier",
-            "advection_bent_ridge", "advection_anisotropic_ridge",
+            "turbulence",
+            "navier_stokes",
+            "euler_vortex_patches",
+            "burgers_inviscid",
+            "burgers_viscous",
+            "polygonal_shocks",
+            "spiral_shocks",
+            "sheared_stripes",
+            "diffusion_isotropic",
+            "diffusion_anisotropic",
+            "wave_isotropic",
+            "wave_anisotropic",
+            "advection_fourier",
+            "advection_bent_ridge",
+            "advection_anisotropic_ridge",
         }
-        self.assertEqual({case["name"] for case in original["data"]["cases"]}, expected_names)
+        self.assertEqual(
+            {case["name"] for case in original["data"]["cases"]}, expected_names
+        )
         for item in original["data"]["cases"]:
             case = parse_case_config(item, base_dir=ROOT)
             with self.subTest(case=item["name"]):
-                source = {key: value for key, value in item["source"].items() if key != "kind"}
+                source = {
+                    key: value for key, value in item["source"].items() if key != "kind"
+                }
                 self.assertEqual(case.source, GeneratedSourceConfig(**source))
                 self.assertEqual(case.split, GroupKFoldConfig(n_splits=5, seed=43))
                 self.assertEqual(case.folds, (0, 1, 2, 3, 4))
@@ -714,7 +810,10 @@ class DataConfigTests(unittest.TestCase):
         self.assertEqual(len(records), 6)
         self.assertEqual(len(plan.folds), 3)
         for fold in plan.folds:
-            self.assertEqual(tuple(len(getattr(fold, role)) for role in ("train", "val", "test")), (3, 1, 2))
+            self.assertEqual(
+                tuple(len(getattr(fold, role)) for role in ("train", "val", "test")),
+                (3, 1, 2),
+            )
             self.assertEqual(fold.test, plan.folds[0].test)
 
     def test_case_declaration_is_frozen(self):

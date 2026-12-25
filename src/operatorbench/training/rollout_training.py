@@ -1,4 +1,4 @@
-"""Lightning training for full autoregressive trajectory rollouts."""
+"""Lightning training for autoregressive trajectory windows."""
 
 import math
 from numbers import Real
@@ -10,11 +10,12 @@ from lightning.pytorch.loggers import CSVLogger
 import torch
 from torch import nn
 
-from .batches import make_loaders, make_trajectory_loaders
-from .case_data import SourceCase
-from .losses import rollout, rollout_loss
-from .metrics import relative_l2_full
-from .normalization import copy_scale, denormalize, normalize
+from operatorbench.data.batches import make_loaders, make_trajectory_loaders
+from operatorbench.data.case_data import SourceCase
+from operatorbench.training.losses import rollout_loss
+from operatorbench.training.rollout import rollout
+from operatorbench.training.metrics import relative_l2_full
+from operatorbench.data.normalization import copy_scale, denormalize, normalize
 
 
 def _check_gradients(model):
@@ -45,12 +46,25 @@ class TrajectoryData(pl.LightningDataModule):
     A SourceCase supplies either an eager CaseData or three lazy trajectory
     datasets with an explicit layout. Existing eager CaseData inputs remain
     supported. Execution controls are forwarded to the common batch builders;
-    setup does not read lazy records or choose membership.
+    setup does not read lazy records or choose membership. ``rollout_steps``
+    selects the training forecast length and ``window_stride`` its start stride.
+    With no forecast length, each trajectory supplies one full-prefix rollout.
+    Validation and test retain their complete declared forecast interval.
     """
 
     def __init__(
-        self, case, *, batch_size, workers, seed, pin_memory=False,
-        persistent_workers=None, prefetch_factor=1, multiprocessing_context=None,
+        self,
+        case,
+        *,
+        batch_size,
+        workers,
+        seed,
+        pin_memory=False,
+        persistent_workers=None,
+        prefetch_factor=1,
+        multiprocessing_context=None,
+        rollout_steps=None,
+        window_stride=1,
     ):
         super().__init__()
         self.case = case
@@ -61,6 +75,8 @@ class TrajectoryData(pl.LightningDataModule):
         self.persistent_workers = persistent_workers
         self.prefetch_factor = prefetch_factor
         self.multiprocessing_context = multiprocessing_context
+        self.rollout_steps = rollout_steps
+        self.window_stride = window_stride
         self.loaders = None
 
     def setup(self, stage):
@@ -74,12 +90,17 @@ class TrajectoryData(pl.LightningDataModule):
             "persistent_workers": self.persistent_workers,
             "prefetch_factor": self.prefetch_factor,
             "multiprocessing_context": self.multiprocessing_context,
+            "rollout_steps": self.rollout_steps,
+            "window_stride": self.window_stride,
         }
         if isinstance(self.case, SourceCase):
             if self.case.eager is None:
                 self.loaders = make_trajectory_loaders(
-                    train=self.case.train, val=self.case.val, test=self.case.test,
-                    layout=self.case.layout, **options,
+                    train=self.case.train,
+                    val=self.case.val,
+                    test=self.case.test,
+                    layout=self.case.layout,
+                    **options,
                 )
                 return
             case = self.case.eager

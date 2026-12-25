@@ -1,8 +1,7 @@
 """Build operator models from explicit declarations or JSON files."""
 
-from .models import FNO2d, LSNO, SNO
-from .utils import read_json
-
+from operatorbench.models import FNO2d, LSNO, SNO
+from operatorbench.utils import read_json
 
 MODEL_TYPES = {"fno": FNO2d, "sno": SNO, "lsno": LSNO}
 

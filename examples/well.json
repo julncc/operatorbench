@@ -68,6 +68,14 @@
         16
       ],
       "n_layers": 4
+    },
+    "sno": {
+      "hidden_channels": 20,
+      "n_layers": 4
+    },
+    "lsno": {
+      "core_width": 10,
+      "core_layers": 4
     }
   },
   "training": {
@@ -88,7 +96,7 @@
     "prefetch_factor": 1
   },
   "run": {
-    "name": "well-fno-history-2",
+    "name": "well-all-models-history-2",
     "seed": 17
   },
   "visualization": {

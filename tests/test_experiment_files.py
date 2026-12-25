@@ -9,9 +9,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from operatorbench.case_data import load_source_case
-from operatorbench.experiment_config import load_experiment, selected_case
-from operatorbench.experiment_files import (
+from operatorbench.data.case_data import load_source_case
+from operatorbench.experiments.experiment_config import load_experiment, selected_case
+from operatorbench.experiments.experiment_files import (
     create_pretraining,
     create_run,
     save_result,
@@ -44,8 +44,10 @@ class ExperimentFilesTests(unittest.TestCase):
         self.architecture = {"model": "lsno", "width": 10}
         case = self.settings["data"]["cases"][0]
         self.snapshot = {
-            "schema": 2, "source": deepcopy(case["source"]),
-            "task": deepcopy(case["task"]), "split": deepcopy(case["split"]),
+            "schema": 2,
+            "source": deepcopy(case["source"]),
+            "task": deepcopy(case["task"]),
+            "split": deepcopy(case["split"]),
             "fold": self.settings["run"]["fold"],
             "membership": {
                 role: [{"record_id": role + "-record", "group_id": role + "-group"}]
@@ -159,7 +161,9 @@ class ExperimentFilesTests(unittest.TestCase):
         """
         revisions = {"datum": "abc123", "operatorbench": "def456"}
         run = create_run(
-            self.settings, architecture=self.architecture, source_revisions=revisions,
+            self.settings,
+            architecture=self.architecture,
+            source_revisions=revisions,
             data_snapshot=self.snapshot,
         )
         self.assertEqual(
@@ -219,7 +223,8 @@ class ExperimentFilesTests(unittest.TestCase):
         """
         with self.assertRaises(ValueError):
             create_run(
-                self.settings, architecture={"width": float("nan")},
+                self.settings,
+                architecture={"width": float("nan")},
                 data_snapshot=self.snapshot,
             )
         self.assertFalse((self.preparation / "runs").exists())
@@ -510,7 +515,8 @@ class ExperimentFilesTests(unittest.TestCase):
         run = self.create()
         set_status(run, "running")
         with patch(
-            "operatorbench.experiment_files.os.link", side_effect=OSError("disk error")
+            "operatorbench.experiments.experiment_files.os.link",
+            side_effect=OSError("disk error"),
         ):
             with self.assertRaisesRegex(OSError, "disk error"):
                 save_result(run, {"error": 0.2})
@@ -529,7 +535,7 @@ class ExperimentFilesTests(unittest.TestCase):
         run = self.create()
         before = (run / "run.json").read_bytes()
         with patch(
-            "operatorbench.experiment_files.os.replace",
+            "operatorbench.experiments.experiment_files.os.replace",
             side_effect=OSError("disk error"),
         ):
             with self.assertRaisesRegex(OSError, "disk error"):

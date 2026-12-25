@@ -1,5 +1,14 @@
 """Check the runner's progress messages without starting training."""
 
+from operatorbench.experiments import (
+    execution,
+    inspection,
+    run_data,
+    run_models,
+    runtime,
+    workers,
+)
+
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -10,8 +19,6 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import torch
-
-from operatorbench import runner
 
 
 class RunnerProgressTests(unittest.TestCase):
@@ -26,20 +33,20 @@ class RunnerProgressTests(unittest.TestCase):
                 "cases": [{"name": "diffusion", "path": str(self.root / "data")}],
             },
             "model": {"model": "lsno"},
-                        "pretraining": {"enabled": False},
+            "pretraining": {"enabled": False},
             "training": {"loss": "mse", "normalization": "none"},
         }
 
     def fit_log(self, *, resume):
         output = StringIO()
         with (
-            patch.object(runner, "_joint_model", return_value=object()),
-            patch.object(runner, "_trainer", return_value=MagicMock()),
-            patch.object(runner, "_joint_module"),
-            patch.object(runner, "_data_module"),
+            patch.object(workers, "_joint_model", return_value=object()),
+            patch.object(workers, "_trainer", return_value=MagicMock()),
+            patch.object(workers, "_joint_module"),
+            patch.object(workers, "_data_module"),
             redirect_stdout(output),
         ):
-            runner._fit_worker(self.settings, object(), object(), self.root, resume)
+            workers._fit_worker(self.settings, object(), object(), self.root, resume)
         return output.getvalue()
 
     def pretraining_log(self, *, resume):
@@ -48,14 +55,14 @@ class RunnerProgressTests(unittest.TestCase):
         self.settings["pretraining"]["epochs"] = 1
         output = StringIO()
         with (
-            patch.object(runner, "make_pretrainer", return_value=MagicMock()),
-            patch.object(runner, "_strategy", return_value="auto"),
-            patch.object(runner, "_logger"),
-            patch.object(runner, "_pretraining_module"),
-            patch.object(runner, "_data_module"),
+            patch.object(workers, "make_pretrainer", return_value=MagicMock()),
+            patch.object(workers, "_strategy", return_value="auto"),
+            patch.object(workers, "_logger"),
+            patch.object(workers, "_pretraining_module"),
+            patch.object(workers, "_data_module"),
             redirect_stdout(output),
         ):
-            runner._pretrain_worker(
+            workers._pretrain_worker(
                 self.settings, object(), object(), self.root, resume
             )
         return output.getvalue()
@@ -69,17 +76,17 @@ class RunnerProgressTests(unittest.TestCase):
         }[stage]
         with (
             patch.dict("os.environ", {"LOCAL_RANK": "0"}),
-            patch.object(runner, "load_experiment", return_value=self.settings),
-            patch.object(runner, "_check_run_directory"),
-            patch.object(runner, "verify_run"),
-            patch.object(runner, "_load_case"),
-            patch.object(runner, "_normalization_scale", return_value=scale),
-            patch.object(runner.pl, "seed_everything"),
-            patch.object(runner, "_model"),
-            patch.object(runner, worker),
+            patch.object(workers, "load_experiment", return_value=self.settings),
+            patch.object(workers, "_check_run_directory"),
+            patch.object(workers, "verify_run"),
+            patch.object(workers, "_load_case"),
+            patch.object(workers, "_normalization_scale", return_value=scale),
+            patch.object(workers.pl, "seed_everything"),
+            patch.object(workers, "_model"),
+            patch.object(workers, worker),
             redirect_stdout(output),
         ):
-            runner._worker(stage, self.root, output=self.root / "test.json")
+            workers._worker(stage, self.root, output=self.root / "test.json")
         return output.getvalue()
 
     def test_workers_report_normalization_scales(self):
@@ -256,9 +263,17 @@ class RunnerProgressTests(unittest.TestCase):
         Why: Users need to recognize the potentially long data generation stage.
         """
         output = StringIO()
-        spec = SimpleNamespace(name="diffusion", artifact_path=self.root / "data", source=SimpleNamespace(kind="generated"))
-        with patch.object(runner, "selected_case", return_value=spec), patch.object(runner, "load_source_case"), redirect_stdout(output):
-            runner._load_case(self.settings)
+        spec = SimpleNamespace(
+            name="diffusion",
+            artifact_path=self.root / "data",
+            source=SimpleNamespace(kind="generated"),
+        )
+        with (
+            patch.object(run_data, "selected_case", return_value=spec),
+            patch.object(run_data, "load_source_case"),
+            redirect_stdout(output),
+        ):
+            run_data._load_case(self.settings)
         self.assertIn("[problem=diffusion fold=2] Generating data", output.getvalue())
         self.assertIn(f"{self.root / 'data'} with 4 workers", output.getvalue())
 
@@ -273,9 +288,17 @@ class RunnerProgressTests(unittest.TestCase):
         """
         (self.root / "data").mkdir()
         output = StringIO()
-        spec = SimpleNamespace(name="diffusion", artifact_path=self.root / "data", source=SimpleNamespace(kind="generated"))
-        with patch.object(runner, "selected_case", return_value=spec), patch.object(runner, "load_source_case"), redirect_stdout(output):
-            runner._load_case(self.settings)
+        spec = SimpleNamespace(
+            name="diffusion",
+            artifact_path=self.root / "data",
+            source=SimpleNamespace(kind="generated"),
+        )
+        with (
+            patch.object(run_data, "selected_case", return_value=spec),
+            patch.object(run_data, "load_source_case"),
+            redirect_stdout(output),
+        ):
+            run_data._load_case(self.settings)
         self.assertIn(
             f"Loading saved data from {self.root / 'data'}", output.getvalue()
         )
@@ -291,7 +314,7 @@ class RunnerProgressTests(unittest.TestCase):
         """
         output = StringIO()
         with patch.dict("os.environ", {"LOCAL_RANK": "3"}), redirect_stdout(output):
-            runner._progress(self.settings, "Starting joint training")
+            runtime._progress(self.settings, "Starting joint training")
         self.assertEqual(output.getvalue(), "")
 
     def test_resume_reports_selected_training_checkpoint(self):
@@ -308,13 +331,13 @@ class RunnerProgressTests(unittest.TestCase):
         checkpoint.touch()
         output = StringIO()
         with (
-            patch.object(runner, "_joint_model", return_value=object()),
-            patch.object(runner, "_trainer", return_value=MagicMock()),
-            patch.object(runner, "_joint_module"),
-            patch.object(runner, "_data_module"),
+            patch.object(workers, "_joint_model", return_value=object()),
+            patch.object(workers, "_trainer", return_value=MagicMock()),
+            patch.object(workers, "_joint_module"),
+            patch.object(workers, "_data_module"),
             redirect_stdout(output),
         ):
-            runner._fit_worker(self.settings, object(), object(), self.root, True)
+            workers._fit_worker(self.settings, object(), object(), self.root, True)
         self.assertIn("[problem=diffusion fold=2 model=lsno]", output.getvalue())
         self.assertIn(
             f"Resuming training from checkpoint: {checkpoint}", output.getvalue()
@@ -331,10 +354,10 @@ class RunnerProgressTests(unittest.TestCase):
         """
         output = StringIO()
         with (
-            patch.object(runner.run_plots, "save_loss_plot"),
+            patch.object(inspection.run_plots, "save_loss_plot"),
             redirect_stdout(output),
         ):
-            runner._loss_plot(self.settings, self.root)
+            inspection._loss_plot(self.settings, self.root)
         self.assertIn("[problem=diffusion fold=2 model=lsno]", output.getvalue())
         self.assertIn(str(self.root / "plots" / "loss.png"), output.getvalue())
 
@@ -351,12 +374,12 @@ class RunnerProgressTests(unittest.TestCase):
         checkpoint = self.root / "pretraining" / "checkpoints" / "last.ckpt"
         output = StringIO()
         with (
-            patch.object(runner, "_pretraining_module", return_value=MagicMock()),
-            patch.object(runner, "_local_checkpoint", return_value=checkpoint),
-            patch.object(runner.torch, "load", return_value={"state_dict": {}}),
+            patch.object(run_models, "_pretraining_module", return_value=MagicMock()),
+            patch.object(run_models, "_local_checkpoint", return_value=checkpoint),
+            patch.object(run_models.torch, "load", return_value={"state_dict": {}}),
             redirect_stdout(output),
         ):
-            runner._joint_model(self.settings, object(), self.root)
+            run_models._joint_model(self.settings, object(), self.root)
         self.assertIn("[problem=diffusion fold=2 model=lsno]", output.getvalue())
         self.assertIn(
             f"Loading transport pretraining checkpoint: {checkpoint}", output.getvalue()
@@ -375,13 +398,13 @@ class RunnerProgressTests(unittest.TestCase):
         (self.root / "data.json").write_text("{}")
         output = StringIO()
         with (
-            patch.object(runner, "_model"),
-            patch.object(runner, "_joint_module", return_value=MagicMock()),
-            patch.object(runner, "_local_checkpoint", return_value=checkpoint),
-            patch.object(runner.torch, "load", return_value={"state_dict": {}}),
+            patch.object(run_models, "_model"),
+            patch.object(run_models, "_joint_module", return_value=MagicMock()),
+            patch.object(run_models, "_local_checkpoint", return_value=checkpoint),
+            patch.object(run_models.torch, "load", return_value={"state_dict": {}}),
             redirect_stdout(output),
         ):
-            runner._prediction_model(
+            run_models._prediction_model(
                 self.settings,
                 SimpleNamespace(snapshot={}),
                 self.root,
@@ -410,12 +433,12 @@ class RunnerProgressTests(unittest.TestCase):
 
         output = StringIO()
         with (
-            patch.object(runner, "_launch", side_effect=launch),
-            patch.object(runner, "_loss_plot"),
-            patch.object(runner, "_checkpoint", return_value=checkpoint),
+            patch.object(execution, "_launch", side_effect=launch),
+            patch.object(execution, "_loss_plot"),
+            patch.object(execution, "_checkpoint", return_value=checkpoint),
             redirect_stdout(output),
         ):
-            runner._execute(self.settings, self.root, resume=False)
+            execution._execute(self.settings, self.root, resume=False)
         text = output.getvalue()
         self.assertLess(
             text.index("Starting joint training"),

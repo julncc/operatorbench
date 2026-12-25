@@ -1,8 +1,12 @@
 """Reusable spectral layers."""
 
-from .shearlets import default_shears, shearlet_basis, shearlet_windows
-from .shearlet_convolution import ShearletConv2d
-from .stream_warp import StreamWarp, periodic_sample
+from operatorbench.layers.shearlets import (
+    default_shears,
+    shearlet_basis,
+    shearlet_windows,
+)
+from operatorbench.layers.shearlet_convolution import ShearletConv2d
+from operatorbench.layers.stream_warp import StreamWarp, periodic_sample
 
 __all__ = [
     "default_shears",

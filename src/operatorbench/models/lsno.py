@@ -7,8 +7,9 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
-from ..layers import ShearletConv2d, StreamWarp, periodic_sample
-from ..layers.stream_warp import _periodic_coordinates
+from operatorbench.layers import ShearletConv2d, StreamWarp, periodic_sample
+from operatorbench.layers.stream_warp import _gaussian_sigmas, _periodic_coordinates
+from operatorbench.utils import grid_shape
 
 
 class _ShearletCore(nn.Module):
@@ -53,8 +54,11 @@ class _ShearletCore(nn.Module):
 class LSNO(nn.Module):
     """Predict one frame from a history using transport and a shearlet correction.
 
-    Input is float32 (batch, history * channels_per_frame, grid_size,
-    grid_size), with channels ordered by time then field component.
+    Input is float32 (batch, history * channels_per_frame + static_channels,
+    height, width), with dynamic channels ordered by time then field component,
+    followed by stationary conditioning channels. Conditioning informs the
+    transport predictor and correction core, but is neither transported nor
+    predicted.
     Prediction and auxiliary['z_last'] have channels_per_frame output channels
     on the same grid. auxiliary['reg'] is the weighted sum of mean squared velocities.
     The training loop can use z_last and w_align for the separate alignment loss.
@@ -66,10 +70,12 @@ class LSNO(nn.Module):
 
     grid_size is the grid used by this model instance, including
     during training. train_grid_size is the training grid and defaults to
-    grid_size. To transfer weights, construct a model with the new
+    grid_size. Each grid is an integer square size or a (height, width) pair.
+    To transfer weights, construct a model with the new
     inference grid and the original training grid, representing the same domain.
-    warp_sigma is measured in training-grid pixels and scaled by
-    grid_size/train_grid_size; by default it is 4*grid_size/256.
+    warp_sigma is a scalar or (height, width) pair in training-grid pixels.
+    Each axis is scaled by its current/training grid ratio; defaults are
+    4*height/256 and 4*width/256 pixels.
     """
 
     def __init__(
@@ -78,6 +84,7 @@ class LSNO(nn.Module):
         channels_per_frame,
         grid_size,
         *,
+        static_channels=0,
         train_grid_size=None,
         shears=None,
         core_width=10,
@@ -93,43 +100,47 @@ class LSNO(nn.Module):
         w_v=1e-3,
     ):
         super().__init__()
-        for name, value in (
-            ("history", history),
-            ("channels_per_frame", channels_per_frame),
-            ("core_width", core_width),
-            ("core_layers", core_layers),
+        for name, value, minimum in (
+            ("history", history, 1),
+            ("channels_per_frame", channels_per_frame, 1),
+            ("static_channels", static_channels, 0),
+            ("core_width", core_width, 1),
+            ("core_layers", core_layers, 1),
         ):
             if not isinstance(value, int) or isinstance(value, bool):
                 raise TypeError(f"{name} must be an integer")
-            if value < 1:
-                raise ValueError(f"{name} must be positive")
+            if value < minimum:
+                raise ValueError(f"{name} must be at least {minimum}")
         if train_grid_size is None:
             train_grid_size = grid_size
-        for name, value in (
-            ("grid_size", grid_size),
-            ("train_grid_size", train_grid_size),
-        ):
-            if not isinstance(value, int) or isinstance(value, bool):
-                raise TypeError(f"{name} must be an integer")
-            if value < 2:
-                raise ValueError(f"{name} must be at least 2")
+        shape = grid_shape(grid_size, "grid_size")
+        reference_shape = grid_shape(train_grid_size, "train_grid_size")
+        grid_size = grid_size if isinstance(grid_size, int) else shape
+        train_grid_size = (
+            train_grid_size if isinstance(train_grid_size, int) else reference_shape
+        )
         for name, value in (("w_align", w_align), ("w_v", w_v)):
             if not isinstance(value, Real) or isinstance(value, bool):
                 raise TypeError(f"{name} must be a real number")
-            if not math.isfinite(value):
-                raise ValueError(f"{name} must be finite")
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be finite and nonnegative")
         if warp_sigma is not None:
-            if not isinstance(warp_sigma, Real) or isinstance(warp_sigma, bool):
-                raise TypeError("warp_sigma must be a real number or None")
-            sigma = warp_sigma * grid_size / train_grid_size
+            sigma_y, sigma_x = _gaussian_sigmas(warp_sigma, "warp_sigma")
+            sigmas = (
+                sigma_y * shape[0] / reference_shape[0],
+                sigma_x * shape[1] / reference_shape[1],
+            )
         else:
-            sigma = 4.0 * grid_size / 256
+            sigmas = (4.0 * shape[0] / 256, 4.0 * shape[1] / 256)
+        sigma = sigmas[0] if sigmas[0] == sigmas[1] else sigmas
 
         self.history, self.channels_per_frame = history, channels_per_frame
+        self.static_channels = static_channels
+        self.grid_shape = shape
         self.grid_size, self.train_grid_size = grid_size, train_grid_size
         self.w_align, self.w_v = float(w_align), float(w_v)
         self.warp_only = False
-        input_channels = history * channels_per_frame
+        input_channels = history * channels_per_frame + static_channels
         self.warp = StreamWarp(
             input_channels,
             flows=warp_flows,
@@ -154,13 +165,13 @@ class LSNO(nn.Module):
         if (
             isinstance(history, torch.Tensor)
             and history.ndim == 4
-            and history.shape[-2:] != (self.grid_size, self.grid_size)
+            and history.shape[-2:] != self.grid_shape
         ):
-            raise ValueError(
-                f"history must have spatial shape ({self.grid_size}, {self.grid_size})"
-            )
+            raise ValueError(f"history must have spatial shape {self.grid_shape}")
         mapping, velocities = self.warp(history)
-        warped = periodic_sample(history, mapping, mode="bicubic")
+        dynamic_channels = self.history * self.channels_per_frame
+        dynamic = history[:, :dynamic_channels]
+        warped = periodic_sample(dynamic, mapping, mode="bicubic")
         last = warped[:, -self.channels_per_frame :]
         regularization = self.w_v * sum(
             velocity.square().mean() for velocity in velocities
@@ -168,4 +179,7 @@ class LSNO(nn.Module):
         auxiliary = {"reg": regularization, "z_last": last}
         if self.warp_only:
             return last, auxiliary
+        if self.static_channels:
+            stationary = history[:, dynamic_channels:]
+            warped = torch.cat((warped, stationary), dim=1)
         return last + self.core(warped), auxiliary

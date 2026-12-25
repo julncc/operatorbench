@@ -1,0 +1,18 @@
+{
+  "turbulent_radiative_layer_2D": {
+    "metrics": [
+      "mass",
+      "mass_balance",
+      "momentum",
+      "kinetic_energy",
+      "enstrophy",
+      "vorticity",
+      "positivity"
+    ],
+    "options": {}
+  },
+  "helmholtz_staircase": {
+    "metrics": ["amplitude", "phase", "harmonic", "pressure_power"],
+    "options": {"fluid_mask_value": 1, "phase_amplitude_floor": 0}
+  }
+}

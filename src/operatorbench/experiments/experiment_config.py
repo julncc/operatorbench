@@ -8,10 +8,10 @@ from pathlib import Path
 
 from datum.config import WellSourceConfig
 
-from .data_config import parse_case_config
-from .utils import read_json
-from .layers.shearlets import default_shears
-from .model_config import MODEL_TYPES
+from operatorbench.data.data_config import parse_case_config
+from operatorbench.utils import grid_shape, read_json
+from operatorbench.layers.shearlets import default_shears
+from operatorbench.models.model_config import MODEL_TYPES
 
 
 def _section(value, required, defaults, label):
@@ -91,7 +91,8 @@ def _check_source_artifact_paths(cases):
     """Keep every case's artifacts outside every raw Well collection."""
     raw_paths = [
         (case["name"], Path(case["source"]["data_path"]))
-        for case in cases if case["source"]["provider"] == "the_well"
+        for case in cases
+        if case["source"]["provider"] == "the_well"
     ]
     for case in cases:
         output = Path(case["artifact_path"])
@@ -173,22 +174,30 @@ def _model(value, task):
             raise ValueError(
                 "FNO input channels must equal history times output channels"
             )
-        if task.static_fields and parameters["in_channels"] < dynamic_inputs + len(task.static_fields):
-            raise ValueError("FNO input channels must include history and selected static fields")
+        if task.static_fields and parameters["in_channels"] < dynamic_inputs + len(
+            task.static_fields
+        ):
+            raise ValueError(
+                "FNO input channels must include history and selected static fields"
+            )
         if isinstance(parameters["n_modes"], tuple):
             parameters["n_modes"] = list(parameters["n_modes"])
     else:
-        if task.static_fields:
-            raise ValueError("static input fields currently require the FNO model")
         _integer(parameters["history"], "model.parameters.history", 1)
         if parameters["history"] != history:
             raise ValueError("model history must match the selected case task.history")
         _integer(
             parameters["channels_per_frame"], "model.parameters.channels_per_frame", 1
         )
-        _integer(parameters["grid_size"], "model.parameters.grid_size", 2)
+        _integer(parameters["static_channels"], "model.parameters.static_channels", 0)
+        if not task.static_fields and parameters["static_channels"]:
+            raise ValueError("model static_channels requires selected static fields")
+        if parameters["static_channels"] < len(task.static_fields):
+            raise ValueError("model static_channels must include selected static fields")
+        grid_shape(parameters["grid_size"], "model.parameters.grid_size")
         if parameters["train_grid_size"] is None:
             parameters["train_grid_size"] = parameters["grid_size"]
+        grid_shape(parameters["train_grid_size"], "model.parameters.train_grid_size")
         if parameters["shears"] is None:
             parameters["shears"] = list(default_shears(parameters["train_grid_size"]))
     value["parameters"] = parameters
@@ -210,6 +219,8 @@ def _training(value):
             "gradient_clip_val": 10.0,
             "checkpoint_steps": True,
             "normalization": "max_abs",
+            "rollout_steps": None,
+            "window_stride": 1,
         },
         "training",
     )
@@ -219,6 +230,9 @@ def _training(value):
         raise ValueError("training.normalization must be none or max_abs")
     for name in ("epochs", "batch_size", "scheduler_step"):
         _integer(settings[name], f"training.{name}", 1)
+    if settings["rollout_steps"] is not None:
+        _integer(settings["rollout_steps"], "training.rollout_steps", 1)
+    _integer(settings["window_stride"], "training.window_stride", 1)
     for name in ("learning_rate", "scheduler_gamma"):
         _real(settings[name], f"training.{name}")
     for name in ("weight_decay", "gradient_clip_val"):
@@ -228,6 +242,21 @@ def _training(value):
     if not has_normalization:
         del settings["normalization"]
     return settings
+
+
+def _check_training_horizons(training, cases):
+    """Ensure the shared training horizon fits every declared case prefix."""
+    horizon = training["rollout_steps"]
+    if horizon is None:
+        return
+    for case in cases:
+        task = case["task"]
+        available = task["frames"] - task["history"]
+        if horizon > available:
+            raise ValueError(
+                f"training.rollout_steps {horizon} exceeds case {case['name']!r} "
+                f"task.frames - task.history ({available})"
+            )
 
 
 def _pretraining(value, model_name, joint_epochs):
@@ -280,16 +309,22 @@ def _execution(value):
     if persistent is not None and not isinstance(persistent, bool):
         raise TypeError("execution.persistent_workers must be a boolean or None")
     if persistent and settings["workers"] == 0:
-        raise ValueError("execution.persistent_workers requires workers greater than zero")
+        raise ValueError(
+            "execution.persistent_workers requires workers greater than zero"
+        )
     _integer(settings["prefetch_factor"], "execution.prefetch_factor", 1)
     context = settings["multiprocessing_context"]
     if context is not None:
         if not isinstance(context, str):
-            raise TypeError("execution.multiprocessing_context must be a string or None")
+            raise TypeError(
+                "execution.multiprocessing_context must be a string or None"
+            )
         if context not in multiprocessing.get_all_start_methods():
             raise ValueError("execution.multiprocessing_context is not available")
         if settings["workers"] == 0:
-            raise ValueError("execution.multiprocessing_context requires workers greater than zero")
+            raise ValueError(
+                "execution.multiprocessing_context requires workers greater than zero"
+            )
     return settings
 
 
@@ -333,6 +368,7 @@ def _experiment(config, path, case_index):
     case = _select_case(config, case_index)
     name = _model(config["model"], case.task)
     config["training"] = _training(config["training"])
+    _check_training_horizons(config["training"], config["data"]["cases"])
     config["pretraining"] = _pretraining(
         config["pretraining"], name, config["training"]["epochs"]
     )
@@ -402,16 +438,8 @@ def _comparison(value):
     return settings
 
 
-def load_comparison(path, *, case_index=None):
-    """Resolve an ordered model campaign and its selected data folds.
-
-    Each key in models selects a model, in order; its value supplies constructor
-    settings. Each case declares its own folds and forecast task. The runner
-    derives channel counts and grids per case and saves resolved model settings.
-    visualization.trajectories_per_role controls the train and validation plots.
-    """
-    path = Path(path).resolve()
-    config = read_json(path)
+def _comparison_experiment(config, path, case_index):
+    """Resolve an in-memory campaign without creating files or loading records."""
     _keys(
         config,
         (
@@ -435,6 +463,7 @@ def load_comparison(path, *, case_index=None):
     _data(config["data"], path.parent)
     _select_case(config, case_index)
     config["training"] = _training(config["training"])
+    _check_training_horizons(config["training"], config["data"]["cases"])
     config["pretraining"] = _pretraining(
         config["pretraining"], "lsno", config["training"]["epochs"]
     )
@@ -449,3 +478,15 @@ def load_comparison(path, *, case_index=None):
         "experiment": config,
         "comparison": _comparison(comparison),
     }
+
+
+def load_comparison(path, *, case_index=None):
+    """Resolve an ordered model campaign and its selected data folds.
+
+    Each key in models selects a model, in order; its value supplies constructor
+    settings. Each case declares its own folds and forecast task. The runner
+    derives channel counts and grids per case and saves resolved model settings.
+    visualization.trajectories_per_role controls the train and validation plots.
+    """
+    path = Path(path).resolve()
+    return _comparison_experiment(read_json(path), path, case_index)

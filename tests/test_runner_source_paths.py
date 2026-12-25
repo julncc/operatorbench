@@ -1,32 +1,49 @@
 """Check comparison path guards before source loading or output publication."""
 
+from operatorbench.experiments import comparisons, inspection, runtime
+
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from operatorbench import runner
-from operatorbench.experiment_config import load_comparison
+from operatorbench.experiments.experiment_config import load_comparison
 
 
 def campaign(root):
     """Write a complete tiny campaign without preparing or reading its source."""
     config = {
-        "data": {"workers": 1, "cases": [{
-            "name": "tiny", "artifact_path": str(root / "artifacts"),
-            "source": {
-                "kind": "generated", "provider": "datum", "source_id": "tiny",
-                "problem": "controlled_diffusion", "n_records": 6,
-                "generation_seed": 31, "parameters": {"N": 8, "T": 3, "ic_max_mode": 2},
-            },
-            "split": {"policy": "group_kfold", "n_splits": 3, "seed": 43},
-            "task": {"fields": ["state"], "history": 1, "frames": 3}, "folds": [0],
-        }]},
+        "data": {
+            "workers": 1,
+            "cases": [
+                {
+                    "name": "tiny",
+                    "artifact_path": str(root / "artifacts"),
+                    "source": {
+                        "kind": "generated",
+                        "provider": "datum",
+                        "source_id": "tiny",
+                        "problem": "controlled_diffusion",
+                        "n_records": 6,
+                        "generation_seed": 31,
+                        "parameters": {"N": 8, "T": 3, "ic_max_mode": 2},
+                    },
+                    "split": {"policy": "group_kfold", "n_splits": 3, "seed": 43},
+                    "task": {"fields": ["state"], "history": 1, "frames": 3},
+                    "folds": [0],
+                }
+            ],
+        },
         "models": {"fno": {"hidden_channels": 2, "n_modes": [2, 2], "n_layers": 1}},
         "training": {"loss": "mse", "epochs": 1},
         "pretraining": {"enabled": False},
-        "execution": {"accelerator": "cpu", "devices": 1, "strategy": "auto", "workers": 0},
+        "execution": {
+            "accelerator": "cpu",
+            "devices": 1,
+            "strategy": "auto",
+            "workers": 0,
+        },
         "run": {"name": "campaign", "case": "tiny", "seed": 17},
         "visualization": {"trajectories_per_role": 1},
     }
@@ -51,9 +68,13 @@ class RunnerSourcePathTests(unittest.TestCase):
         Expect: FileNotFoundError identifies the missing comparison and no artifact directory appears.
         Why: A resume command must not generate data or create lock files before discovering there is no saved campaign.
         """
-        with patch.object(runner, "_comparison_case", side_effect=AssertionError("unexpected source load")) as load:
+        with patch.object(
+            comparisons,
+            "_comparison_case",
+            side_effect=AssertionError("unexpected source load"),
+        ) as load:
             with self.assertRaisesRegex(FileNotFoundError, "comparison"):
-                runner.run_comparison(self.path, 0, resume=True)
+                comparisons.run_comparison(self.path, 0, resume=True)
         load.assert_not_called()
         self.assertFalse((self.root / "artifacts").exists())
         self.assertEqual({path.name for path in self.root.iterdir()}, {"campaign.json"})
@@ -74,9 +95,13 @@ class RunnerSourcePathTests(unittest.TestCase):
         marker = raw / "data.bin"
         marker.write_bytes(b"original raw bytes")
         (artifact / "comparisons").symlink_to(raw, target_is_directory=True)
-        with patch.object(runner, "_comparison_case", side_effect=AssertionError("unexpected source load")) as load:
+        with patch.object(
+            comparisons,
+            "_comparison_case",
+            side_effect=AssertionError("unexpected source load"),
+        ) as load:
             with self.assertRaisesRegex(ValueError, "symbolic link"):
-                runner.run_comparison(self.path, 0)
+                comparisons.run_comparison(self.path, 0)
         load.assert_not_called()
         self.assertEqual({path.name for path in raw.iterdir()}, {"data.bin"})
         self.assertEqual(marker.read_bytes(), b"original raw bytes")
@@ -102,11 +127,11 @@ class RunnerSourcePathTests(unittest.TestCase):
         settings["run"]["name"] = "trained"
         settings["model"] = {"model": "fno"}
         with (
-            patch.object(runner, "load_experiment", return_value=settings),
-            patch.object(runner, "_comparison_images") as render,
+            patch.object(inspection, "load_experiment", return_value=settings),
+            patch.object(inspection, "_comparison_images") as render,
         ):
             with self.assertRaisesRegex(ValueError, "symbolic link"):
-                runner.plot_saved_comparisons(artifact)
+                inspection.plot_saved_comparisons(artifact)
         render.assert_not_called()
         self.assertEqual({path.name for path in raw.iterdir()}, {"data.bin"})
         self.assertEqual((raw / "data.bin").read_bytes(), b"unchanged")
@@ -124,9 +149,11 @@ class RunnerSourcePathTests(unittest.TestCase):
         (artifact / "comparisons").mkdir(parents=True)
         target = self.root / "raw"
         target.mkdir()
-        (artifact / "comparisons" / "campaign").symlink_to(target, target_is_directory=True)
+        (artifact / "comparisons" / "campaign").symlink_to(
+            target, target_is_directory=True
+        )
         with self.assertRaisesRegex(ValueError, "symbolic link"):
-            runner._comparison_directory(artifact, "campaign")
+            runtime._comparison_directory(artifact, "campaign")
         self.assertEqual(list(target.iterdir()), [])
 
 

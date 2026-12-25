@@ -1,5 +1,7 @@
 """Check training-only scaling through saved experiments and predictions."""
 
+from operatorbench.experiments import execution, run_data, run_models
+
 from dataclasses import replace
 from copy import deepcopy
 import json
@@ -12,12 +14,11 @@ from unittest.mock import patch
 import torch
 from torch import nn
 
-from operatorbench import runner
-from operatorbench.prediction import predict_trajectory
-from operatorbench.experiment_config import load_experiment
-from operatorbench.experiment_files import verify_run
+from operatorbench.inference.prediction import predict_trajectory
+from operatorbench.experiments.experiment_config import load_experiment
+from operatorbench.experiments.experiment_files import verify_run
 from operatorbench.models import LSNO
-from operatorbench.pretraining import TransportPretraining
+from operatorbench.training.transport_pretraining import TransportPretraining
 
 
 class AddOne(nn.Module):
@@ -71,9 +72,9 @@ class NormalizationWorkflowTests(unittest.TestCase):
         config["run"]["name"] = "normalized"
         cls.config = cls.root / "config.json"
         cls.config.write_text(json.dumps(config))
-        cls.run_dir = runner.run_experiment(cls.config, 0, inspection_count=1)
+        cls.run_dir = execution.run_experiment(cls.config, 0, inspection_count=1)
         cls.settings = load_experiment(cls.run_dir / "config.json")
-        cls.case = runner._load_case(cls.settings)
+        cls.case = execution._load_case(cls.settings)
         cls.statistics = json.loads((cls.run_dir / "normalization.json").read_text())
 
     def test_saved_scale_is_fitted_on_training_trajectories(self):
@@ -99,7 +100,8 @@ class NormalizationWorkflowTests(unittest.TestCase):
         """
         self.assertEqual(self.statistics["fold"], self.case.fold)
         self.assertEqual(
-            [item["record_id"] for item in self.statistics["training"]], list(self.case.train.record_ids)
+            [item["record_id"] for item in self.statistics["training"]],
+            list(self.case.train.record_ids),
         )
 
     def test_held_out_values_do_not_change_fitted_scale(self):
@@ -116,8 +118,8 @@ class NormalizationWorkflowTests(unittest.TestCase):
             val=replace(self.case.val, trajectories=self.case.val.trajectories + 1000),
         )
         self.assertEqual(
-            runner._fit_normalization(self.settings, self.case)["scale"],
-            runner._fit_normalization(self.settings, altered)["scale"],
+            run_data._fit_normalization(self.settings, self.case)["scale"],
+            run_data._fit_normalization(self.settings, altered)["scale"],
         )
 
     def test_pretraining_checkpoint_contains_saved_scale(self):
@@ -155,8 +157,8 @@ class NormalizationWorkflowTests(unittest.TestCase):
             ),
         )
         self.assertEqual(
-            runner._fit_normalization(self.settings, self.case)["scale"],
-            runner._fit_normalization(self.settings, altered)["scale"],
+            run_data._fit_normalization(self.settings, self.case)["scale"],
+            run_data._fit_normalization(self.settings, altered)["scale"],
         )
 
     def test_joint_checkpoint_contains_saved_scale(self):
@@ -169,7 +171,7 @@ class NormalizationWorkflowTests(unittest.TestCase):
         Why: Resume and later evaluation must recover the training units.
         """
         checkpoint = torch.load(
-            runner._checkpoint(self.settings, self.run_dir),
+            run_models._checkpoint(self.settings, self.run_dir),
             map_location="cpu",
             weights_only=True,
         )
@@ -212,7 +214,7 @@ class NormalizationWorkflowTests(unittest.TestCase):
                 {"state_dict": {"normalization_scale": torch.tensor([2.0])}}, path
             )
             with self.assertRaisesRegex(ValueError, "checkpoint normalization"):
-                runner._check_checkpoint_normalization(path, torch.tensor([4.0]))
+                run_models._check_checkpoint_normalization(path, torch.tensor([4.0]))
 
     def test_scale_for_different_training_membership_is_rejected(self):
         """This test aims to verify that saved scales belong to the selected training records.
@@ -227,7 +229,7 @@ class NormalizationWorkflowTests(unittest.TestCase):
         snapshot["membership"]["train"][0]["record_id"] = "other"
         altered = replace(self.case, snapshot=snapshot)
         with self.assertRaisesRegex(ValueError, "selected training data"):
-            runner._normalization_scale(self.settings, self.run_dir, altered)
+            run_data._normalization_scale(self.settings, self.run_dir, altered)
 
     def test_unknown_normalization_method_is_rejected(self):
         """This test aims to verify that the experiment rejects unknown normalization methods.

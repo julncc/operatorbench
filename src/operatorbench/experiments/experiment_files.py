@@ -11,8 +11,9 @@ import tempfile
 
 from datum.config import GeneratedSourceConfig
 
-from .case_data import check_case_paths, validate_snapshot
-from .experiment_config import _run, selected_case
+from operatorbench.data.case_data import check_case_paths, validate_snapshot
+from operatorbench.experiments.experiment_config import _run, selected_case
+from operatorbench.utils import file_sha256
 
 _PREPARATION_FILES = (
     "preparation.json",
@@ -60,17 +61,9 @@ def _read_json(path):
         return json.load(file)
 
 
-def _hash(path):
-    digest = hashlib.sha256()
-    with path.open("rb") as file:
-        for block in iter(lambda: file.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def _preparation_hashes(preparation):
     """Record the exact manifest and split files without loading the arrays."""
-    return {name: _hash(preparation / name) for name in _PREPARATION_FILES}
+    return {name: file_sha256(preparation / name) for name in _PREPARATION_FILES}
 
 
 def _versions():
@@ -120,7 +113,11 @@ def _selected_artifact(settings):
 
 
 def create_run(
-    settings, *, architecture, data_snapshot, normalization=None,
+    settings,
+    *,
+    architecture,
+    data_snapshot,
+    normalization=None,
     source_revisions=None,
 ):
     """Save one run with its exact source, task and membership snapshot.
@@ -272,18 +269,18 @@ def verify_run(run_dir, settings):
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"saved {name} must be a local file")
     metadata = _read_json(run_dir / "run.json")
-    if _hash(run_dir / "config.json") != metadata["config_sha256"]:
+    if file_sha256(run_dir / "config.json") != metadata["config_sha256"]:
         raise ValueError("saved config.json has changed")
-    if _hash(run_dir / "architecture.json") != metadata["architecture_sha256"]:
+    if file_sha256(run_dir / "architecture.json") != metadata["architecture_sha256"]:
         raise ValueError("saved architecture.json has changed")
-    if _hash(run_dir / "data.json") != metadata.get("data_sha256"):
+    if file_sha256(run_dir / "data.json") != metadata.get("data_sha256"):
         raise ValueError("saved data.json has changed")
     validate_snapshot(case, run["fold"], _read_json(run_dir / "data.json"))
     if settings["training"].get("normalization", "none") == "max_abs":
         path = run_dir / "normalization.json"
         if path.is_symlink() or not path.is_file():
             raise ValueError("saved normalization.json must be a local file")
-        if _hash(path) != metadata.get("normalization_sha256"):
+        if file_sha256(path) != metadata.get("normalization_sha256"):
             raise ValueError("saved normalization.json has changed")
     if _json_bytes(settings) != (run_dir / "config.json").read_bytes():
         raise ValueError("resolved settings do not match the saved run")

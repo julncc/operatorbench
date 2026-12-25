@@ -10,21 +10,15 @@ import math
 
 import torch
 
+from operatorbench.utils import grid_shape
+
 __all__ = ["default_shears", "shearlet_windows", "shearlet_basis"]
 
 
-def _size(size, name):
-    if not isinstance(size, int) or isinstance(size, bool):
-        raise TypeError(f"{name} must be an integer")
-    if size < 2:
-        raise ValueError(f"{name} must be at least 2")
-    return size
-
-
 def default_shears(reference_size):
-    """Return the shear schedule for a square training grid."""
-    _size(reference_size, "reference_size")
-    if reference_size <= 128:
+    """Return the shear schedule selected by the largest training-grid axis."""
+    shape = grid_shape(reference_size, "reference_size")
+    if max(shape) <= 128:
         return (1, 1, 2, 2, 4, 4)
     return (1, 1, 2, 2, 4, 4, 8)
 
@@ -43,8 +37,9 @@ def _shears(shears, reference_size):
 
 
 def _frequencies(size):
-    ky = torch.fft.fftfreq(size, d=1.0 / size, dtype=torch.float32, device="cpu")
-    kx = torch.fft.rfftfreq(size, d=1.0 / size, dtype=torch.float32, device="cpu")
+    height, width = grid_shape(size, "size")
+    ky = torch.fft.fftfreq(height, d=1.0 / height, dtype=torch.float32, device="cpu")
+    kx = torch.fft.rfftfreq(width, d=1.0 / width, dtype=torch.float32, device="cpu")
     return torch.meshgrid(ky, kx, indexing="ij")
 
 
@@ -55,14 +50,15 @@ def _bump(offset):
 
 
 def shearlet_windows(size, shears=None):
-    """Return normalized float32 windows on a square rFFT grid.
+    """Return normalized float32 windows on a rectangular rFFT grid.
 
-    The shape is (1 + 4*sum(shears), size, size//2 + 1). The first band is
+    Size is a square integer or a (height, width) pair. The result shape is
+    (1 + 4*sum(shears), height, width//2 + 1). The first band is
     lowpass; each later scale contains horizontal bands followed by vertical
     interior bands. Empty bands remain in place. Default shears depend on size;
     an empty schedule creates one full-band window. Results are built on CPU.
     """
-    _size(size, "size")
+    grid_shape(size, "size")
     shears = _shears(shears, size)
     ky, kx = _frequencies(size)
     log_radius = torch.log2(torch.sqrt(kx**2 + ky**2).clamp_min(1e-9))
@@ -122,35 +118,38 @@ def _band_statistics(windows, size):
 
 
 def shearlet_basis(size, *, reference_size=None, shears=None):
-    """Return complex64 SNO basis terms with shape (bands, 4, size, size//2+1).
+    """Return complex64 SNO terms with shape (bands, 4, height, width//2+1).
 
+    Size and reference_size are square integers or (height, width) pairs.
     Statistics and the default shear schedule come from reference_size, which
     defaults to size. On a different grid, frequencies are kept only when
-    |ky| < reference_size//2 and kx < reference_size//2. At the reference
-    resolution every frequency is kept. The same integer-frequency convention
-    assumes the same periodic domain. Results are built on CPU.
+    |ky| < reference_height//2 and kx < reference_width//2. At the reference
+    resolution every frequency is kept. Frequencies count cycles along each
+    normalized periodic domain axis; no physical aspect ratio is inferred.
+    Results are built on CPU.
 
     A band with no reference-grid power has no defined statistics. Its first
     basis term remains its current-grid squared window; its other terms are
     zero. This preserves the band count and avoids undefined values.
     """
-    _size(size, "size")
+    shape = grid_shape(size, "size")
     if reference_size is None:
         reference_size = size
-    _size(reference_size, "reference_size")
+    reference_shape = grid_shape(reference_size, "reference_size")
     shears = _shears(shears, reference_size)
     reference = shearlet_windows(reference_size, shears)
     statistics = _band_statistics(reference, reference_size)
-    windows = reference if size == reference_size else shearlet_windows(size, shears)
+    windows = reference if shape == reference_shape else shearlet_windows(size, shears)
     ky, kx = _frequencies(size)
     radius = torch.sqrt(kx**2 + ky**2)
     log_radius = torch.log2(radius.clamp_min(0.5))
     angle = torch.atan2(ky, kx)
-    if size == reference_size:
+    if shape == reference_shape:
         keep = torch.ones_like(radius)
     else:
         keep = (
-            (ky.abs() < reference_size // 2) & (kx.abs() < reference_size // 2)
+            (ky.abs() < reference_shape[0] // 2)
+            & (kx.abs() < reference_shape[1] // 2)
         ).float()
     basis = torch.zeros(
         (len(windows), 4, *radius.shape), dtype=torch.complex64, device="cpu"

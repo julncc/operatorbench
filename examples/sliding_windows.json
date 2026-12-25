@@ -1,0 +1,80 @@
+{
+  "data": {
+    "workers": 1,
+    "cases": [
+      {
+        "name": "diffusion_sliding_windows",
+        "artifact_path": "../runs/sliding-windows/diffusion",
+        "source": {
+          "kind": "generated",
+          "provider": "datum",
+          "source_id": "diffusion-sliding-windows",
+          "problem": "controlled_diffusion",
+          "n_records": 60,
+          "generation_seed": 31,
+          "parameters": {
+            "N": 64,
+            "T": 100,
+            "dt": 0.01,
+            "stride": 1,
+            "dtype": "float32",
+            "anisotropy_ratio": 1.0,
+            "diffusion_trace": 0.02,
+            "angle_degrees": 30.0,
+            "ic_max_mode": 6
+          }
+        },
+        "task": {
+          "fields": [
+            "state"
+          ],
+          "history": 10,
+          "frames": 100
+        },
+        "split": {
+          "policy": "group_kfold",
+          "n_splits": 5,
+          "seed": 43
+        },
+        "folds": [
+          0
+        ]
+      }
+    ]
+  },
+  "models": {
+    "fno": {
+      "hidden_channels": 32,
+      "n_modes": [
+        16,
+        16
+      ],
+      "n_layers": 4
+    }
+  },
+  "training": {
+    "loss": "mse",
+    "normalization": "max_abs",
+    "epochs": 100,
+    "batch_size": 16,
+    "rollout_steps": 10,
+    "window_stride": 1
+  },
+  "pretraining": {
+    "enabled": false
+  },
+  "execution": {
+    "accelerator": "gpu",
+    "devices": 1,
+    "strategy": "auto",
+    "workers": 0,
+    "pin_memory": true
+  },
+  "run": {
+    "name": "history-10-rollout-10-stride-1",
+    "seed": 17
+  },
+  "visualization": {
+    "trajectories_per_role": 1
+  }
+}

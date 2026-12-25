@@ -12,7 +12,7 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[2] / "lsno-bench-github" / "lsno-bench")
 )
 
-from operatorbench import metrics
+from operatorbench.training import metrics
 from lsno_bench import metrics as reference_metrics
 
 

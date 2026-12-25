@@ -10,7 +10,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from operatorbench.training import RolloutTraining
+from operatorbench.training.rollout_training import RolloutTraining
 
 
 class LatestFrame(nn.Module):

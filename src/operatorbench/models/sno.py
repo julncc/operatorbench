@@ -6,7 +6,8 @@ from neuralop.models import FNO
 import torch
 from torch import nn
 
-from ..layers import ShearletConv2d
+from operatorbench.layers import ShearletConv2d
+from operatorbench.utils import grid_shape
 
 
 class _ShearletBlockConv(ShearletConv2d):
@@ -41,7 +42,7 @@ class _ShearletBlockConv(ShearletConv2d):
         )
 
     def _check_output_shape(self, output_shape):
-        if output_shape is not None and tuple(output_shape) != (self.size, self.size):
+        if output_shape is not None and tuple(output_shape) != self.shape:
             raise ValueError("output_shape must match the shearlet grid")
 
     def transform(self, x, output_shape=None):
@@ -57,14 +58,16 @@ class _ShearletBlockConv(ShearletConv2d):
 class SNO(FNO, name="operatorbench_sno"):
     """Predict one frame with standard FNO blocks and shearlet convolutions.
 
-    Input is float32 (batch, history * channels_per_frame, grid_size, grid_size),
-    ordered by time then field component. Output is a float32 prediction with
-    shape (batch, channels_per_frame, grid_size, grid_size).
+    Input is float32 (batch, history * channels_per_frame + static_channels,
+    height, width), ordered by time then field component, followed by stationary
+    conditioning channels. Output predicts only the dynamic channels with shape
+    (batch, channels_per_frame, height, width).
 
     Lifting, coordinates, skip connections, channel MLPs, activation and projection
     use the standard FNO defaults. The spectral layers use shearlet windows
     rather than Fourier modes. There is no transport, latest-frame residual or
-    auxiliary loss. The square grid must have even size, as in the FNO baseline.
+    auxiliary loss. Grid sizes are an integer for a square or a (height, width)
+    pair. The height must be even, as in the FNO baseline.
 
     train_grid_size defaults to grid_size. To transfer learned weights, build a
     model for the new grid with the original train_grid_size and load its state.
@@ -77,6 +80,7 @@ class SNO(FNO, name="operatorbench_sno"):
         channels_per_frame,
         grid_size,
         *,
+        static_channels=0,
         train_grid_size=None,
         shears=None,
         hidden_channels=20,
@@ -85,6 +89,7 @@ class SNO(FNO, name="operatorbench_sno"):
         for name, value, minimum in (
             ("history", history, 1),
             ("channels_per_frame", channels_per_frame, 1),
+            ("static_channels", static_channels, 0),
             ("hidden_channels", hidden_channels, 2),
             ("n_layers", n_layers, 1),
         ):
@@ -94,15 +99,13 @@ class SNO(FNO, name="operatorbench_sno"):
                 raise ValueError(f"{name} must be at least {minimum}")
         if train_grid_size is None:
             train_grid_size = grid_size
-        for name, value in (
-            ("grid_size", grid_size),
-            ("train_grid_size", train_grid_size),
-        ):
-            if not isinstance(value, int) or isinstance(value, bool):
-                raise TypeError(f"{name} must be an integer")
-            if value < 2:
-                raise ValueError(f"{name} must be at least 2")
-        if grid_size % 2:
+        shape = grid_shape(grid_size, "grid_size")
+        reference_shape = grid_shape(train_grid_size, "train_grid_size")
+        grid_size = grid_size if isinstance(grid_size, int) else shape
+        train_grid_size = (
+            train_grid_size if isinstance(train_grid_size, int) else reference_shape
+        )
+        if shape[0] % 2:
             raise ValueError("grid_size must be even for the FNO baseline")
 
         convolution = partial(
@@ -112,14 +115,16 @@ class SNO(FNO, name="operatorbench_sno"):
             shears=shears,
         )
         super().__init__(
-            n_modes=(grid_size, grid_size),
-            in_channels=history * channels_per_frame,
+            n_modes=shape,
+            in_channels=history * channels_per_frame + static_channels,
             out_channels=channels_per_frame,
             hidden_channels=hidden_channels,
             n_layers=n_layers,
             conv_module=convolution,
         )
         self.history, self.channels_per_frame = history, channels_per_frame
+        self.static_channels = static_channels
+        self.grid_shape = shape
         self.grid_size, self.train_grid_size = grid_size, train_grid_size
 
     @property
@@ -153,8 +158,6 @@ class SNO(FNO, name="operatorbench_sno"):
             raise TypeError("history must have float32 dtype")
         if history.shape[1] != self.in_channels:
             raise ValueError(f"history must have {self.in_channels} channels")
-        if history.shape[-2:] != (self.grid_size, self.grid_size):
-            raise ValueError(
-                f"history must have spatial shape ({self.grid_size}, {self.grid_size})"
-            )
+        if history.shape[-2:] != self.grid_shape:
+            raise ValueError(f"history must have spatial shape {self.grid_shape}")
         return super().forward(history)

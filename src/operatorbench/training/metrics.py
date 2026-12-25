@@ -18,6 +18,8 @@ norm is zero, so those inputs raise ValueError. Inputs and results must be finit
 
 import torch
 
+from operatorbench.utils import validate_float_tensor
+
 __all__ = [
     "l1_error",
     "l2_error",
@@ -27,22 +29,10 @@ __all__ = [
 ]
 
 
-def _field_tensor(value, name, ndim):
-    """Check the tensor layout and numerical types used by these metrics."""
-    if not isinstance(value, torch.Tensor):
-        raise TypeError(f"{name} must be a torch.Tensor")
-    if value.dtype not in (torch.float32, torch.float64):
-        raise TypeError(f"{name} must have float32 or float64 dtype")
-    if value.ndim != ndim or any(size == 0 for size in value.shape):
-        raise ValueError(f"{name} must have {ndim} nonempty axes")
-    if not torch.isfinite(value).all():
-        raise ValueError(f"{name} must contain finite values")
-
-
 def _error(prediction, reference):
     """Validate matching trajectory tensors and return their difference."""
-    _field_tensor(prediction, "prediction", 5)
-    _field_tensor(reference, "reference", 5)
+    validate_float_tensor(prediction, "prediction", 5)
+    validate_float_tensor(reference, "reference", 5)
     if prediction.shape != reference.shape:
         raise ValueError("prediction and reference must have the same shape")
     if prediction.dtype != reference.dtype or prediction.device != reference.device:
@@ -108,7 +98,7 @@ def energy_spectrum(fields):
     corners and Nyquist frequencies are included. The returned one-dimensional
     tensor has bins from zero to the largest represented rounded radius.
     """
-    _field_tensor(fields, "fields", 3)
+    validate_float_tensor(fields, "fields", 3)
     _, height, width = fields.shape
     ky = torch.fft.fftfreq(height, d=1 / height, device=fields.device)
     kx = torch.fft.fftfreq(width, d=1 / width, device=fields.device)

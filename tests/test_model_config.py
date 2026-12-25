@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from operatorbench.model_config import load_model
+from operatorbench.models.model_config import load_model
 from operatorbench.models import FNO2d, LSNO, SNO
 
 

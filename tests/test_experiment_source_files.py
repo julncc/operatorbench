@@ -7,8 +7,11 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from operatorbench.experiment_files import (
-    create_pretraining, create_run, set_status, verify_run,
+from operatorbench.experiments.experiment_files import (
+    create_pretraining,
+    create_run,
+    set_status,
+    verify_run,
 )
 
 from test_training_sources import h5py, source_case
@@ -17,15 +20,27 @@ from test_training_sources import h5py, source_case
 def settings_for(case):
     """Build a resolved selection using the source's validated snapshot declarations."""
     return {
-        "data": {"workers": 1, "cases": [{
-            "name": case.name, "artifact_path": str(case.path),
-            "source": deepcopy(case.snapshot["source"]),
-            "split": deepcopy(case.snapshot["split"]),
-            "task": deepcopy(case.snapshot["task"]), "folds": [0],
-        }]},
+        "data": {
+            "workers": 1,
+            "cases": [
+                {
+                    "name": case.name,
+                    "artifact_path": str(case.path),
+                    "source": deepcopy(case.snapshot["source"]),
+                    "split": deepcopy(case.snapshot["split"]),
+                    "task": deepcopy(case.snapshot["task"]),
+                    "folds": [0],
+                }
+            ],
+        },
         "training": {"normalization": "none"},
-        "run": {"name": "source-run", "seed": 17, "case": case.name,
-                "fold": 0, "test_checkpoint": "last"},
+        "run": {
+            "name": "source-run",
+            "seed": 17,
+            "case": case.name,
+            "fold": 0,
+            "test_checkpoint": "last",
+        },
     }
 
 
@@ -55,7 +70,10 @@ class ExperimentSourceFilesTests(unittest.TestCase):
         run = self.create(case)
         self.assertEqual(json.loads((run / "data.json").read_text()), case.snapshot)
         metadata = json.loads((run / "run.json").read_text())
-        self.assertEqual(metadata["data_sha256"], hashlib.sha256((run / "data.json").read_bytes()).hexdigest())
+        self.assertEqual(
+            metadata["data_sha256"],
+            hashlib.sha256((run / "data.json").read_bytes()).hexdigest(),
+        )
         verify_run(run, settings_for(case))
 
     def test_generated_snapshot_retains_preparation_hashes(self):
@@ -72,7 +90,10 @@ class ExperimentSourceFilesTests(unittest.TestCase):
         names = ("preparation.json", "split.csv", "folds.csv", "data/manifest.json")
         self.assertEqual(set(metadata["preparation_sha256"]), set(names))
         for name in names:
-            self.assertEqual(metadata["preparation_sha256"][name], hashlib.sha256((case.path / name).read_bytes()).hexdigest())
+            self.assertEqual(
+                metadata["preparation_sha256"][name],
+                hashlib.sha256((case.path / name).read_bytes()).hexdigest(),
+            )
 
     @unittest.skipIf(h5py is None, "Optional h5py is needed for local Well fixtures")
     def test_well_run_uses_outputs_without_touching_raw_files(self):
@@ -86,13 +107,21 @@ class ExperimentSourceFilesTests(unittest.TestCase):
         """
         case = source_case(self.root, well=True)
         raw = self.root / "raw"
-        before = {str(path.relative_to(raw)): path.read_bytes() for path in raw.rglob("*") if path.is_file()}
+        before = {
+            str(path.relative_to(raw)): path.read_bytes()
+            for path in raw.rglob("*")
+            if path.is_file()
+        }
         run = self.create(case)
         self.assertEqual(run, self.root / "artifacts" / "runs" / "source-run")
         metadata = json.loads((run / "run.json").read_text())
         self.assertNotIn("preparation_sha256", metadata)
         self.assertNotIn("preparation", metadata)
-        after = {str(path.relative_to(raw)): path.read_bytes() for path in raw.rglob("*") if path.is_file()}
+        after = {
+            str(path.relative_to(raw)): path.read_bytes()
+            for path in raw.rglob("*")
+            if path.is_file()
+        }
         self.assertEqual(after, before)
         verify_run(run, settings_for(case))
 
@@ -192,7 +221,9 @@ class ExperimentSourceFilesTests(unittest.TestCase):
         set_status(run, "running")
         stage = create_pretraining(run)
         self.assertEqual(stage, run / "pretraining")
-        self.assertEqual(json.loads((stage / "run.json").read_text())["status"], "created")
+        self.assertEqual(
+            json.loads((stage / "run.json").read_text())["status"], "created"
+        )
 
     @unittest.skipIf(h5py is None, "Optional h5py is needed for local Well fixtures")
     def test_output_symlink_cannot_redirect_writes_into_raw_collection(self):

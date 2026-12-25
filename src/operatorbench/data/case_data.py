@@ -21,11 +21,11 @@ from datum.preparation import load_prepared, prepare_generated
 from datum.sources.well import index_well
 from datum.splits import FoldMembership, RecordRef
 
-from .batches import TrajectoryLayout
-from .data import CaseData, RoleData
-from .utils import read_json
-from .data_config import CaseConfig
-from .trajectories import Channel, TrajectoryDataset, adapt_record
+from operatorbench.data.batches import TrajectoryLayout
+from operatorbench.data.containers import CaseData, RoleData
+from operatorbench.utils import read_json
+from operatorbench.data.data_config import CaseConfig
+from operatorbench.data.trajectories import Channel, TrajectoryDataset, adapt_record
 
 _ROLES = ("train", "val", "test")
 _SNAPSHOT_KEYS = {"schema", "source", "task", "split", "fold", "membership", "layout"}
@@ -138,7 +138,11 @@ def _saved_membership(value, fold):
 
 
 def _saved_layout(value, task):
-    _keys(value, ("shape", "channels", "coordinate_units", "static_channels"), "saved layout")
+    _keys(
+        value,
+        ("shape", "channels", "coordinate_units", "static_channels"),
+        "saved layout",
+    )
     channel_groups = {}
     for name in ("channels", "static_channels"):
         if not isinstance(value[name], list):
@@ -148,7 +152,9 @@ def _saved_layout(value, task):
             _keys(channel, ("field_name", "component", "unit"), "saved channel")
             channel_groups[name].append(Channel(**channel))
     layout = TrajectoryLayout(
-        value["shape"], channel_groups["channels"], value["coordinate_units"],
+        value["shape"],
+        channel_groups["channels"],
+        value["coordinate_units"],
         static_channels=channel_groups["static_channels"],
     )
     if layout.shape[0] != task.frames:
@@ -178,7 +184,9 @@ def validate_snapshot(spec, fold, snapshot):
     _keys(snapshot, _SNAPSHOT_KEYS, "case snapshot")
     for name, expected in _declaration(spec, fold).items():
         if not _same_json(snapshot[name], expected):
-            raise ValueError(f"saved case {name} does not match the selected configuration")
+            raise ValueError(
+                f"saved case {name} does not match the selected configuration"
+            )
     _saved_membership(snapshot["membership"], fold)
     _saved_layout(snapshot["layout"], spec.task)
     json.dumps(snapshot, allow_nan=False)
@@ -263,7 +271,8 @@ class SourceCase:
             )
         static = (
             torch.from_numpy(trajectory.static_values)
-            if trajectory.static_channels else None
+            if trajectory.static_channels
+            else None
         )
         return torch.from_numpy(trajectory.values), static
 
@@ -280,7 +289,9 @@ def _generated_preparation(spec, path, workers, require_prepared):
     del source["kind"]
     for name, expected in (("source", source), ("split", asdict(spec.split))):
         if not _same_json(saved[name], _json_values(expected)):
-            raise ValueError(f"existing preparation {name} does not match configuration")
+            raise ValueError(
+                f"existing preparation {name} does not match configuration"
+            )
     return load_split(path / "split.csv")
 
 
@@ -296,18 +307,23 @@ def _eager_roles(records, membership, task, layout):
         for index, reference in enumerate(references):
             record = by_id[reference.record_id]
             if record.ref != reference:
-                raise ValueError(f"saved identity does not match record {reference.record_id!r}")
+                raise ValueError(
+                    f"saved identity does not match record {reference.record_id!r}"
+                )
             trajectory = adapt_record(record, task)
             actual = TrajectoryLayout.from_trajectory(trajectory)
             if layout is None:
                 layout = actual
             if actual != layout:
-                raise ValueError(f"record {reference.record_id!r} does not match the trajectory layout")
+                raise ValueError(
+                    f"record {reference.record_id!r} does not match the trajectory layout"
+                )
             if arrays is None:
                 arrays = np.empty((len(references), *layout.shape), dtype=np.float32)
                 if layout.static_channels:
                     static_arrays = np.empty(
-                        (len(references), *trajectory.static_values.shape), dtype=np.float32,
+                        (len(references), *trajectory.static_values.shape),
+                        dtype=np.float32,
                     )
             arrays[index] = trajectory.values
             if static_arrays is not None:
@@ -320,7 +336,9 @@ def _eager_roles(records, membership, task, layout):
             tuple(reference.record_id for reference in references),
             tuple(reference.group_id for reference in references),
             tuple(source_ids),
-            static_fields=None if static_arrays is None else torch.from_numpy(static_arrays),
+            static_fields=(
+                None if static_arrays is None else torch.from_numpy(static_arrays)
+            ),
         )
     return roles, layout, times
 
@@ -359,7 +377,9 @@ def load_source_case(spec, fold, *, workers=1, expected=None, require_prepared=F
         membership = collection.membership
         _check_saved_membership(expected, membership)
         roles = {
-            role: TrajectoryDataset(getattr(membership, role), collection.read, spec.task)
+            role: TrajectoryDataset(
+                getattr(membership, role), collection.read, spec.task
+            )
             for role in _ROLES
         }
         if layout is None:
@@ -374,7 +394,9 @@ def load_source_case(spec, fold, *, workers=1, expected=None, require_prepared=F
         if checked_plan.folds[fold] != membership:
             raise ValueError("generated membership changed while loading preparation")
         roles, layout, times = _eager_roles(records, membership, spec.task, layout)
-        eager = CaseData(spec.name, path, fold, **roles, times=times, history=spec.task.history)
+        eager = CaseData(
+            spec.name, path, fold, **roles, times=times, history=spec.task.history
+        )
     snapshot = _declaration(spec, fold)
     snapshot["membership"] = _membership_description(membership)
     snapshot["layout"] = _layout_description(layout)

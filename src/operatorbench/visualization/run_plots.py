@@ -7,8 +7,11 @@ not load models, select checkpoints, read source records or launch training.
 import csv
 import math
 
-from .experiment_plots import plot_loss_curves, save_figure
-from .rollout_plots import plot_rollout_comparison, save_rollout_gif
+from operatorbench.visualization.experiment_plots import plot_loss_curves, save_figure
+from operatorbench.visualization.rollout_plots import (
+    plot_rollout_comparison,
+    save_rollout_gif,
+)
 
 
 def loss_series(directory):
@@ -70,8 +73,10 @@ def save_prediction_plots(
         path = output / f"trajectory-{index:03d}-channel-{channel:03d}.png"
         save_figure(figure, path)
         save_rollout_gif(
-            reference[..., channel], prediction[..., channel],
-            path.with_suffix(".gif"), first_frame=history,
+            reference[..., channel],
+            prediction[..., channel],
+            path.with_suffix(".gif"),
+            first_frame=history,
             model_name=model_name.upper(),
         )
 
@@ -81,7 +86,10 @@ def save_comparison_plots(reference, predictions, output, *, history, title):
     for channel in range(reference.shape[-1]):
         fields = {name: value[..., channel] for name, value in predictions.items()}
         figure, _ = plot_rollout_comparison(
-            reference[..., channel], fields, first_frame=history,
-            show_error=True, title=title,
+            reference[..., channel],
+            fields,
+            first_frame=history,
+            show_error=True,
+            title=title,
         )
         save_figure(figure, output / f"channel-{channel:03d}.png")

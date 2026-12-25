@@ -2,8 +2,8 @@
 
 import torch
 
-from .losses import rollout
-from .normalization import copy_scale, denormalize, normalize
+from operatorbench.training.rollout import rollout
+from operatorbench.data.normalization import copy_scale, denormalize, normalize
 
 
 def restore_prediction_model(model, checkpoint_path, device, *, normalization):
@@ -19,7 +19,8 @@ def restore_prediction_model(model, checkpoint_path, device, *, normalization):
     ]
     weights = {
         name.removeprefix("model."): value
-        for name, value in state.items() if name.startswith("model.")
+        for name, value in state.items()
+        if name.startswith("model.")
     }
     model.load_state_dict(weights)
     scale = state.get("normalization_scale")
@@ -47,7 +48,10 @@ def predict_trajectory(
         if scale is not None:
             context = normalize(context, scale)
         predictions = rollout(
-            model, context, len(trajectory) - history, static_fields=static,
+            model,
+            context,
+            len(trajectory) - history,
+            static_fields=static,
         ).predictions
         if scale is not None:
             predictions = denormalize(predictions, scale)

@@ -525,6 +525,54 @@ class LSNOTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "w_v"):
             LSNO(1, 1, 8, w_v=float("inf"))
 
+    def test_negative_velocity_weight_is_rejected(self):
+        """This test aims to verify that LSNO rejects a negative velocity coefficient.
+
+        Test ID: LM26
+        Given: A velocity coefficient of -0.001.
+        When: Construct a model.
+        Expect: ValueError names w_v and requires a nonnegative coefficient.
+        Why: A negative penalty rewards increasing velocity instead of regularizing it.
+        """
+        with self.assertRaisesRegex(ValueError, "w_v must be finite and nonnegative"):
+            LSNO(1, 1, 8, w_v=-0.001)
+
+    def test_negative_alignment_weight_is_rejected(self):
+        """This test aims to verify that LSNO rejects a negative alignment coefficient.
+
+        Test ID: LM27
+        Given: An alignment coefficient of -0.2.
+        When: Construct a model.
+        Expect: ValueError names w_align and requires a nonnegative coefficient.
+        Why: An invalid alignment objective must fail before launching training.
+        """
+        with self.assertRaisesRegex(ValueError, "w_align must be finite and nonnegative"):
+            LSNO(1, 1, 8, w_align=-0.2)
+
+    def test_zero_velocity_weight_is_accepted(self):
+        """This test aims to verify that LSNO accepts a disabled velocity penalty.
+
+        Test ID: LM28
+        Given: A velocity coefficient of zero.
+        When: Construct a model.
+        Expect: Its velocity coefficient remains zero.
+        Why: Turning off regularization is a valid experiment setting.
+        """
+        model = LSNO(1, 1, 8, w_v=0)
+        self.assertEqual(model.w_v, 0.0)
+
+    def test_zero_alignment_weight_is_accepted(self):
+        """This test aims to verify that LSNO accepts a disabled alignment loss.
+
+        Test ID: LM29
+        Given: An alignment coefficient of zero.
+        When: Construct a model.
+        Expect: Its alignment coefficient remains zero.
+        Why: Joint training can use prediction loss without an alignment term.
+        """
+        model = LSNO(1, 1, 8, w_align=0)
+        self.assertEqual(model.w_align, 0.0)
+
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA is unavailable")
     def test_cuda_prediction_matches_cpu(self):
         """This test aims to verify that LSNO produces matching predictions on CPU and CUDA.
