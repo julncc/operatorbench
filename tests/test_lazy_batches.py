@@ -667,21 +667,22 @@ class LazyBatchTests(unittest.TestCase):
             self.assertCountEqual(observed[0] + observed[1], expected)
         self.assertEqual([len(context) for context, _ in ranks[0].train], [3, 1])
 
-    def test_nondivisible_distributed_role_fails_before_reads(self):
-        """This test aims to verify that lazy distributed setup rejects nondivisible memberships.
+    def test_nondivisible_distributed_setup_preserves_membership_without_reads(self):
+        """This test aims to verify that lazy distributed setup pads execution using metadata.
 
         Test ID: LB27
         Given: Each role in turn has three records while the world size is two.
         When: Construct loaders.
-        Expect: ValueError names the role before any record reads.
-        Why: The sampler must neither repeat nor drop native split members.
+        Expect: Each original role size is retained and no records are read during setup.
+        Why: Padding changes execution assignments rather than native split membership.
         """
         for index, role in enumerate(("train", "val", "test")):
             counts = [4, 4, 4]
             counts[index] = 3
             datasets, reader = roles(counts=counts)
-            with self.subTest(role=role), self.assertRaisesRegex(ValueError, role):
-                loaders(datasets, world_size=2)
+            with self.subTest(role=role):
+                result = loaders(datasets, world_size=2)
+                self.assertEqual(len(getattr(result, role).dataset), 3)
             self.assertEqual(reader.calls, [])
 
     def test_seed_and_epoch_reproduce_lazy_training_order(self):

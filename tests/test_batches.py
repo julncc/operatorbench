@@ -322,19 +322,49 @@ class BatchTests(unittest.TestCase):
             indices.extend(loaders(case, world_size=8, rank=rank).test.sampler)
         self.assertCountEqual(indices, range(128))
 
-    def test_nondivisible_role_is_rejected_for_distributed_training(self):
-        """This test aims to verify that make_loaders rejects a role not divisible by its rank count.
+    def test_nondivisible_role_marks_repeats_as_padding(self):
+        """This test aims to verify that make_loaders excludes held-out repeats with validity masks.
 
         Test ID: BT12
         Given: Eight train, four validation and five test trajectories on two ranks.
-        When: Build the distributed loaders.
-        Expect: A ValueError identifies the test count and world size.
-        Why: The distributed sampler would otherwise repeat a held-out trajectory.
+        When: Read both distributed test loaders and retain valid assignments.
+        Expect: Six assignments include all five original trajectories and one invalid repeat.
+        Why: Equal rank execution must not count a padded trajectory twice in metrics.
         """
-        with self.assertRaisesRegex(
-            ValueError, "test has 5 trajectories.*world_size 2"
-        ):
-            loaders(make_case(test=5), world_size=2)
+        observed = []
+        padding = 0
+        for rank in range(2):
+            result = loaders(make_case(test=5), world_size=2, rank=rank)
+            self.assertEqual(len(result.test.dataset), 5)
+            for batch in result.test:
+                context, _ = batch["data"]
+                valid = batch["valid"]
+                observed.extend((context[valid, 0, 0, 0, 0] / 100).tolist())
+                padding += int((~valid).sum())
+        self.assertCountEqual(observed, range(12, 17))
+        self.assertEqual(padding, 1)
+
+    def test_nine_validation_trajectories_pad_to_eight_equal_rank_loaders(self):
+        """This test aims to verify that nine validation trajectories run on eight ranks.
+
+        Test ID: BT29
+        Given: Eight training trajectories, nine validation trajectories and eight ranks.
+        When: Read every rank's validation assignments with batch size one.
+        Expect: Each rank has two batches, with nine valid samples and seven ignored repeats.
+        Why: A small official validation split must remain usable on an eight-GPU node.
+        """
+        case = make_case(train=8, val=9, test=1)
+        observed, padding = [], 0
+        for rank in range(8):
+            result = loaders(case, world_size=8, rank=rank, batch_size=1)
+            self.assertEqual(len(result.val), 2)
+            for batch in result.val:
+                context, _ = batch["data"]
+                valid = batch["valid"]
+                observed.extend((context[valid, 0, 0, 0, 0] / 100).tolist())
+                padding += int((~valid).sum())
+        self.assertCountEqual(observed, range(8, 17))
+        self.assertEqual(padding, 7)
 
     def test_shared_group_between_roles_is_rejected(self):
         """This test aims to verify that make_loaders rejects a scientific group shared across roles.

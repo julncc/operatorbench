@@ -4,6 +4,8 @@ Membership and execution settings are checked before iteration. Lazy loaders
 use an explicit shared layout so setup never scans records for shapes. Training
 windows share each source read within a batch and retain one recent trajectory
 per lazy worker. Evaluation keeps one fixed forecast per source.
+Distributed loaders pad equal rank lengths; held-out repeats carry a validity
+mask so they synchronize execution without contributing to reported metrics.
 """
 
 from dataclasses import dataclass
@@ -195,20 +197,34 @@ class _OnDemandBatches(Dataset):
         return values, torch.from_numpy(trajectory.static_values)
 
 
+class _PaddedEvaluation(Dataset):
+    """Attach sampler validity to held-out samples without changing membership."""
+
+    def __init__(self, dataset):
+        self.dataset = dataset
+
+    def __len__(self):
+        return len(self.dataset)
+
+    def __getitem__(self, assignment):
+        index, valid = assignment
+        return {"data": self.dataset[index], "valid": valid}
+
+
+class _EvaluationSampler(DistributedSampler):
+    """Mark only original global positions as contributors to evaluation."""
+
+    def __iter__(self):
+        for local_position, index in enumerate(super().__iter__()):
+            position = self.rank + local_position * self.num_replicas
+            yield index, position < len(self.dataset)
+
+
 def _integer(value, name, minimum):
     if not isinstance(value, int) or isinstance(value, bool):
         raise TypeError(f"{name} must be an integer")
     if value < minimum:
         raise ValueError(f"{name} must be at least {minimum}")
-
-
-def _check_role_count(role, count, world_size):
-    """Refuse distributed padding rather than duplicate assigned observations."""
-    if count % world_size:
-        raise ValueError(
-            f"{role} has {count} trajectories, not divisible by world_size {world_size}; "
-            "choose a compatible split or device count"
-        )
 
 
 def _check_role_separation(records, groups):
@@ -223,9 +239,9 @@ def _check_role_separation(records, groups):
 def validate_case_data(case, *, world_size=1):
     """Check eager role layouts and separation without constructing loaders.
 
-    A world_size greater than one also requires exact trajectory-count division
-    in each role. Window-based training uses the default and checks its own
-    window counts separately. This function neither copies nor scans values.
+    world_size must be a positive integer. Role sizes may differ from its
+    multiples; loaders pad rank execution without changing saved membership.
+    This function neither copies nor scans values.
     """
     _integer(world_size, "world_size", 1)
     if not isinstance(case, CaseData):
@@ -286,11 +302,10 @@ def validate_case_data(case, *, world_size=1):
             raise ValueError(f"{name} record IDs must be unique")
         seen_records[name] = records
         seen_groups[name] = set(role.group_ids)
-        _check_role_count(name, count, world_size)
     _check_role_separation(seen_records, seen_groups)
 
 
-def _check_trajectory_roles(roles, layout, world_size):
+def _check_trajectory_roles(roles, layout):
     """Validate declared lazy roles and their common task without reading values."""
     if not isinstance(layout, TrajectoryLayout):
         raise TypeError("layout must be a TrajectoryLayout")
@@ -302,7 +317,6 @@ def _check_trajectory_roles(roles, layout, world_size):
             raise ValueError(f"{name} task must match the training task")
         records[name] = {ref.record_id for ref in dataset.references}
         groups[name] = {ref.group_id for ref in dataset.references}
-        _check_role_count(name, len(dataset), world_size)
     _check_role_separation(records, groups)
     task = roles["train"].task
     if layout.shape[0] != task.frames:
@@ -396,11 +410,12 @@ def _check_worker_serialization(datasets, options):
 
 
 def _loader(dataset, options, seed, world_size, rank, shuffle):
-    sampler_type = (
-        TrajectoryWindowSampler
-        if isinstance(dataset, TrainingWindows)
-        else DistributedSampler
-    )
+    if isinstance(dataset, TrainingWindows):
+        sampler_type = TrajectoryWindowSampler
+    elif isinstance(dataset, _PaddedEvaluation):
+        sampler_type = _EvaluationSampler
+    else:
+        sampler_type = DistributedSampler
     sampler = sampler_type(
         dataset,
         num_replicas=world_size,
@@ -434,17 +449,11 @@ class BatchLoaders:
 
 
 def _role_loaders(datasets, options, seed, world_size, rank):
-    """Use the same ordering and distributed sampling for both storage forms."""
+    """Pad rank execution, marking held-out repeats for zero metric weight."""
     loaders = {}
     for role, dataset in datasets.items():
-        if isinstance(dataset, TrainingWindows) and len(dataset.starts) > 1:
-            if len(dataset) % world_size:
-                raise ValueError(
-                    f"train has {len(dataset)} windows, not divisible by world_size "
-                    f"{world_size}; choose a compatible rollout, stride or device count"
-                )
-        else:
-            _check_role_count(role, len(dataset), world_size)
+        if role != "train" and len(dataset) % world_size:
+            dataset = _PaddedEvaluation(dataset)
         loaders[role] = _loader(
             dataset, options, seed, world_size, rank, shuffle=role == "train"
         )
@@ -496,10 +505,14 @@ def make_loaders(
     ordered initial history and all remaining targets. The seed determines
     permutations independently of the global PyTorch random state.
 
-    batch_size counts windows per rank. For multiple ranks, the training window
-    count and each evaluation trajectory count must divide world_size. No sampler
-    pads or drops samples; a last partial batch is retained. Each rank must use
-    the same seed and epoch. Windows are views; the full dataset is not expanded.
+    batch_size counts windows per rank. Distributed training repeats the seeded
+    order's first windows to give each rank ceil(window_count/world_size) samples.
+    No original window is dropped. Uneven validation/test roles similarly pad
+    to equal rank lengths, returning {"data": (context, targets[, static_fields]),
+    "valid": bool[batch]}. Only original assignments have valid=True; consumers
+    must exclude repeats from metric sums and counts. Divisible roles retain
+    ordinary tensor tuples. A final partial batch is retained. Each rank must
+    use the same seed and epoch. Windows are views; the dataset is not expanded.
 
     Workers persist across epochs by default when workers>0; pass False to
     release them after each iteration. Prefetch one batch per worker by default,
@@ -576,7 +589,9 @@ def make_trajectory_loaders(
     remain immutable while these loaders are in use; there is no expanded-window
     cache. The default single-window task retains no source arrays between batches.
 
-    Ordering, exact distributed coverage and execution controls match make_loaders.
+    Ordering, distributed padding and execution controls match make_loaders.
+    Padded held-out batches carry the same data/valid mapping; only valid samples
+    contribute to metrics. Padding never changes the original role references.
     Prefetch defaults to one batch per worker and workers persist across epochs
     unless disabled. Prefetching can read ahead of the batches already consumed;
     memory includes each worker's most recent complete source trajectory, sources
@@ -601,7 +616,7 @@ def make_trajectory_loaders(
         multiprocessing_context,
     )
     roles = {"train": train, "val": val, "test": test}
-    _check_trajectory_roles(roles, layout, 1)
+    _check_trajectory_roles(roles, layout)
     datasets = {
         role: _OnDemandBatches(dataset, layout, role) for role, dataset in roles.items()
     }

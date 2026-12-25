@@ -114,7 +114,7 @@ class TrainingNormalizationTests(unittest.TestCase):
 
         Test ID: TN03
         Given: Physical prediction (two, zero), target (zero, eight) and scales two and four.
-        When: Evaluate the validation batch.
+        When: Evaluate the validation batch and finish its epoch reduction.
         Expect: The reported relative L2 is sqrt(68)/8.
         Why: Separate channel scales otherwise change the combined relative error.
         """
@@ -122,10 +122,12 @@ class TrainingNormalizationTests(unittest.TestCase):
         context = torch.tensor([[[[[2.0, 0.0]]]]])
         target = torch.tensor([[[[[0.0, 8.0]]]]])
         with patch.object(module, "log_dict") as log:
+            module.on_validation_epoch_start()
             module.validation_step((context, target), 0)
+            module.on_validation_epoch_end()
         metrics = log.call_args.args[0]
         torch.testing.assert_close(
-            metrics["val/relative_l2_full"], torch.tensor(math.sqrt(68) / 8)
+            metrics["val/relative_l2_full"], torch.tensor(math.sqrt(68) / 8, dtype=torch.float64)
         )
 
     def test_test_relative_error_uses_physical_units(self):
@@ -133,7 +135,7 @@ class TrainingNormalizationTests(unittest.TestCase):
 
         Test ID: TN04
         Given: Physical prediction (two, zero), target (zero, eight) and scales two and four.
-        When: Evaluate the test batch.
+        When: Evaluate the test batch and finish its epoch reduction.
         Expect: The reported relative L2 is sqrt(68)/8.
         Why: Test metrics must remain comparable to the physical numerical solution.
         """
@@ -141,10 +143,12 @@ class TrainingNormalizationTests(unittest.TestCase):
         context = torch.tensor([[[[[2.0, 0.0]]]]])
         target = torch.tensor([[[[[0.0, 8.0]]]]])
         with patch.object(module, "log_dict") as log:
+            module.on_test_epoch_start()
             module.test_step((context, target), 0)
+            module.on_test_epoch_end()
         metrics = log.call_args.args[0]
         torch.testing.assert_close(
-            metrics["test/relative_l2_full"], torch.tensor(math.sqrt(68) / 8)
+            metrics["test/relative_l2_full"], torch.tensor(math.sqrt(68) / 8, dtype=torch.float64)
         )
 
     def test_scale_is_saved_in_checkpoint_state(self):

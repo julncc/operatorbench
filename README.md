@@ -105,9 +105,10 @@ scratch or uses pretrained transport weights.
 The example requests eight GPUs, 52 generation workers (`data.workers`) and
 four loading workers (`execution.workers`) per training process. On eight GPUs,
 that means 32 loading workers. Generation and training are separate stages.
-Batch size is per GPU or CPU worker. The training window count and the validation
-and test trajectory counts must each be divisible by the number of devices;
-the runner checks this before starting training. Without an explicit training
+Batch size is per GPU or CPU worker. Joint training pads an uneven window count
+by repeating the seeded order's first windows. Validation and test pad execution
+to equal rank lengths and exclude those repeats from metric sums and counts.
+Official split membership stays unchanged. Without an explicit training
 rollout length, each training trajectory supplies one window.
 
 For a SLURM job array, pass the array index to run one case per job. For
@@ -233,8 +234,8 @@ not verify that your download contains every shard in the upstream release.
 
 Defaults use one GPU, zero loading workers and activation checkpointing during
 rollout training. Adjust `--batch-size`, `--devices` and `--workers` for the
-server after measuring memory and I/O. Multiple devices require the existing
-exact distributed population divisibility checks. Loading workers currently
+server after measuring memory and I/O. Uneven populations are supported across
+multiple devices, including splits smaller than the device count. Loading workers currently
 require a supported fork environment; zero works without that restriction.
 Use `--accelerator cpu` for a small CPU check.
 SNO and LSNO retain their existing dense shearlet multipliers. Native high
@@ -916,11 +917,18 @@ returns a clear setup error for incompatible readers instead of launching a
 worker that fails later. Server GPU throughput has not been measured.
 
 Role references must be disjoint in record and scientific-group identity.
-The training window count and each held-out trajectory count must be divisible
-by `world_size`, so samples are never padded or dropped. Pass the same seed,
-world size and epoch to each rank, with
-its own `rank`. Final partial batches are retained. The generated tensor loader
+Distributed loaders retain every original sample and pad to equal rank lengths.
+Training repeats the seeded order's first windows. Uneven held-out loaders return
+`{"data": (context, targets[, static_fields]), "valid": bool[batch]}`;
+only `valid=True` assignments may enter metric sums and counts. Divisible roles
+retain ordinary tensor tuples. `RolloutTraining` handles both forms, including
+ranks with only padding. Pass the same seed, world size and epoch to each rank,
+with its own `rank`. Final partial batches are retained. The generated tensor loader
 and its existing pretraining path remain available.
+Validation and test accumulate float64 metric sums and unique-trajectory counts,
+then synchronize them once per epoch before division and checkpoint selection.
+The separate transport-only pretraining stage still requires its one-step
+window count to divide the device count.
 
 ### Fitting normalization from training trajectories
 
@@ -1450,9 +1458,11 @@ The loader also accepts the worker persistence, bounded prefetch, pinned-memory
 and process-context controls described under on-demand batching above.
 
 For distributed use, each process passes the same `world_size`, seed and epoch,
-and its own zero-based `rank`. The training window count and each held-out
-trajectory count must be divisible by `world_size`; otherwise the loader raises
-an error instead of repeating or dropping samples. The global batch size is `batch_size * world_size` for a
+and its own zero-based `rank`. Uneven roles pad to equal rank lengths as described
+under on-demand batching: training repeats prefix windows; held-out repeats
+carry zero metric weight. For example, nine validation trajectories on eight
+ranks produce sixteen assignments, of which nine contribute to metrics.
+The global batch size is `batch_size * world_size` for a
 full batch. Lightning keeps these samplers and advances the training epoch automatically.
 Loader sampler tests do not establish multi-GPU training.
 

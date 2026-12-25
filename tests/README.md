@@ -13,6 +13,51 @@ test and why it matters. The two-worker training checks also need local
 networking; a sandbox that blocks socket creation must run those checks with
 local IPC permitted.
 
+## Distributed padding — 25 December 2026
+
+Joint training accepts window counts that do not divide the rank count. Its
+seeded order repeats only the prefix needed for equal rank lengths. Held-out
+roles similarly pad execution, with explicit boolean validity identifying which
+assignments contribute to metrics. Original record/group membership and
+train-only normalization are unchanged.
+
+Validation and test sum errors and valid counts in float64, synchronize once
+per epoch with SUM, and divide before publishing checkpoint metrics. This
+avoids both counting duplicates and rounding an integer count during a backend
+mean reduction. Padding-only ranks still execute forwards and join the reduction.
+
+| Cases | Contract |
+| --- | --- |
+| BT12, BT29, LB27 | Uneven eager/lazy setup, no setup reads, nine validation trajectories on eight simulated ranks, original membership and validity masks |
+| SW20–SW21, SW24–SW29 | Equal padded training lengths, seeded prefix repeats, tiny populations, explicit truncation, RNG isolation and ordinary single-start ordering |
+| DPAD01–DPAD08, DPAD15 | Valid-only normalized MSE and physical L2, full forward execution, static conditioning, float64 population counts, malformed masks and empty-global-population rejection |
+| DPAD09–DPAD14 | Real two-rank CPU validation/test with uneven or singleton roles, partial batches and best-checkpoint scoring |
+| DPAD16 | Real two-rank, two-epoch training with nine sliding windows plus one repeat, equal optimizer steps, changing epoch order and synchronized weights |
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q \
+  operatorbench/tests/test_batches.py \
+  operatorbench/tests/test_lazy_batches.py \
+  operatorbench/tests/test_windows.py \
+  operatorbench/tests/test_training.py \
+  operatorbench/tests/test_training_normalization.py \
+  operatorbench/tests/test_training_sources.py \
+  operatorbench/tests/test_window_workflow.py \
+  operatorbench/tests/test_distributed_padding.py
+```
+
+The focused runs passed **175 distinct tests**. The batching/window/normalization
+run passed 114 tests and 96 subtests in 9.60 seconds; training, normalization,
+source and real workflow regressions passed 55 tests and 13 subtests in 17.28
+seconds; the new padding tests passed 15 tests and five subtests in 5.01 seconds.
+The additional padded-training case passed in 4.57 seconds.
+The ten normalization tests occur in both regression runs. Worker and distributed
+checks ran with local IPC permitted after sandboxed workers stalled waiting on
+result queues. No checks were skipped in the completed runs. These are CPU and
+simulated-rank checks; actual eight-GPU throughput was not measured.
+
 ## Complete train_well command — 25 December 2026
 
 The driver help and progress messages describe training, complete-test scoring,

@@ -76,20 +76,19 @@ class TrainingWindows(Dataset):
 
 
 class TrajectoryWindowSampler(DistributedSampler):
-    """Shuffle trajectory blocks and starts with exact, equal rank coverage.
+    """Shuffle trajectory blocks and starts with equal sample counts per rank.
 
-    Rank sharding strides through a common seeded order. Construction requires
-    the dataset length to divide the rank count; no windows are padded or lost.
+    Rank sharding strides through a common seeded order. An uneven population
+    repeats its order's prefix to fill the final rank group, as DistributedSampler
+    does. Explicit drop_last=True instead omits that incomplete group's tail.
     Permutation storage is bounded by trajectory count plus starts per trajectory,
-    rather than the product. A single start uses ordinary DistributedSampler
-    ordering, preserving the full-trajectory training default.
+    with only the prefix needed for padding retained. A single start uses
+    ordinary DistributedSampler ordering, preserving full-trajectory training.
     """
 
-    def __iter__(self):
+    def _ordered_indices(self):
+        """Yield one seeded trajectory-block permutation without expanding windows."""
         window_count = len(self.dataset.starts)
-        if window_count == 1:
-            yield from super().__iter__()
-            return
         generator = torch.Generator().manual_seed(self.seed + self.epoch)
         trajectory_count = len(self.dataset.trajectories)
         trajectories = (
@@ -97,7 +96,6 @@ class TrajectoryWindowSampler(DistributedSampler):
             if self.shuffle
             else range(trajectory_count)
         )
-        position = 0
         for trajectory in trajectories:
             starts = (
                 torch.randperm(window_count, generator=generator).tolist()
@@ -105,6 +103,22 @@ class TrajectoryWindowSampler(DistributedSampler):
                 else range(window_count)
             )
             for window in starts:
-                if position % self.num_replicas == self.rank:
-                    yield trajectory * window_count + window
-                position += 1
+                yield trajectory * window_count + window
+
+    def __iter__(self):
+        if len(self.dataset.starts) == 1:
+            yield from super().__iter__()
+            return
+        padding_size = self.total_size - len(self.dataset)
+        prefix = []
+        for position, index in enumerate(self._ordered_indices()):
+            if position >= self.total_size:
+                return
+            if len(prefix) < padding_size:
+                prefix.append(index)
+            if position % self.num_replicas == self.rank:
+                yield index
+        for offset in range(padding_size):
+            position = len(self.dataset) + offset
+            if position % self.num_replicas == self.rank:
+                yield prefix[offset % len(prefix)]

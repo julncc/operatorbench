@@ -3,6 +3,168 @@
 Each test checks one behavior; see the test file for its executable assertions.
 
 
+## test_distributed_padding.py
+
+### MaskedEvaluationTests.test_masked_mse_uses_only_real_normalized_trajectories
+
+This test aims to verify that masked evaluation excludes padding from normalized MSE.
+
+- **Test ID:** DPAD01
+- **Given:** Two real trajectories, one padded zero target and scales two and four.
+- **When:** Evaluate the mixed batch using MSE.
+- **Expect:** The two-channel, two-step mean is exactly 1.7265625.
+- **Why:** Duplicate or synthetic evaluation examples must not alter the task loss.
+
+### MaskedEvaluationTests.test_masked_relative_l2_uses_physical_units
+
+This test aims to verify that masked evaluation computes physical-unit relative L2.
+
+- **Test ID:** DPAD02
+- **Given:** Two real trajectories with unequal channel scales and one zero-target pad.
+- **When:** Evaluate the normalized forecast and restore its physical units.
+- **Expect:** The error is the mean of sqrt(90/228) and sqrt(56/160).
+- **Why:** Masking must preserve physical-unit metrics and exclude undefined padded ratios.
+
+### MaskedEvaluationTests.test_masked_batch_forwards_all_entries_before_metric_selection
+
+This test aims to verify that masked evaluation forwards padding with real entries.
+
+- **Test ID:** DPAD03
+- **Given:** A mixed three-entry batch requiring two forecast steps.
+- **When:** Evaluate the batch.
+- **Expect:** Both model calls contain all three entries.
+- **Why:** Every distributed rank must execute the same number of model forwards.
+
+### MaskedEvaluationTests.test_masked_batch_accumulates_real_population_weight
+
+This test aims to verify that masked evaluation accumulates its real trajectory count.
+
+- **Test ID:** DPAD04
+- **Given:** A three-entry batch with two real trajectories.
+- **When:** Accumulate validation metrics and finish the epoch.
+- **Expect:** The count is two; already reduced means log once without another rank mean.
+- **Why:** Real observation counts must use a sum reduction, avoiding integer rank averages.
+
+### MaskedEvaluationTests.test_all_padding_accumulates_finite_zero_with_zero_population
+
+This test aims to verify that an all-padding rank participates without metric weight.
+
+- **Test ID:** DPAD05
+- **Given:** Three padding entries including zero-norm targets.
+- **When:** Evaluate the padding-only test batch before global epoch reduction.
+- **Expect:** Both local metric sums and the local population remain finite zeros.
+- **Why:** More ranks than trajectories must neither divide by zero nor count repeats.
+
+### MaskedEvaluationTests.test_masked_batch_preserves_static_conditioning_at_each_step
+
+This test aims to verify that masked evaluation preserves static model conditioning.
+
+- **Test ID:** DPAD06
+- **Given:** Three distinct static values accompanying a normalized two-channel batch.
+- **When:** Forecast two steps with a validity mask.
+- **Expect:** Every model input retains static values seven, eight and nine unchanged.
+- **Why:** Padding metadata must not normalize, remove or reorder the spatial mask.
+
+### MaskedEvaluationTests.test_validity_mask_rejects_nonboolean_values
+
+This test aims to verify that evaluation requires boolean validity values.
+
+- **Test ID:** DPAD07
+- **Given:** Integer or floating values instead of a boolean validity tensor.
+- **When:** Evaluate each malformed batch.
+- **Expect:** An error identifies evaluation validity as requiring a boolean tensor.
+- **Why:** Numeric indexing must not silently select a different scientific population.
+
+### MaskedEvaluationTests.test_validity_mask_rejects_nonvector_shapes
+
+This test aims to verify that evaluation requires one validity value per trajectory.
+
+- **Test ID:** DPAD08
+- **Given:** Scalar, column-vector or wrong-length boolean validity tensors.
+- **When:** Evaluate each malformed batch.
+- **Expect:** An error requires one validity entry per trajectory.
+- **Why:** Broadcasting or truncating validity would silently change held-out membership.
+
+### MaskedEvaluationTests.test_zero_global_population_is_rejected
+
+This test aims to verify that evaluation rejects an entirely empty real population.
+
+- **Test ID:** DPAD15
+- **Given:** A single-process epoch whose entries are all marked as padding.
+- **When:** Finish evaluation after forwarding the local placeholders.
+- **Expect:** A ValueError requires at least one valid trajectory.
+- **Why:** A globally empty population has no scientific mean and must not produce NaN.
+
+### DistributedPaddingTests.test_two_rank_validation_excludes_repeated_trajectory
+
+This test aims to verify that real distributed validation ignores repeated padding.
+
+- **Test ID:** DPAD09
+- **Given:** Three distinct held-out trajectories and two CPU ranks.
+- **When:** Validate with a per-rank batch size of two.
+- **Expect:** MSE and physical relative L2 match the three-trajectory analytic means.
+- **Why:** Padding the split to four entries must not weight the first trajectory twice.
+
+### DistributedPaddingTests.test_two_rank_validation_handles_rank_with_only_padding
+
+This test aims to verify that real distributed validation handles an empty real rank.
+
+- **Test ID:** DPAD10
+- **Given:** One validation trajectory distributed over two CPU ranks.
+- **When:** Validate both equally sized padded rank workloads.
+- **Expect:** Finite synchronized errors equal that single real trajectory's errors.
+- **Why:** A zero-population rank must join reduction without bias or deadlock.
+
+### DistributedPaddingTests.test_two_rank_test_excludes_repeated_trajectory
+
+This test aims to verify that real distributed testing ignores repeated padding.
+
+- **Test ID:** DPAD11
+- **Given:** Three distinct test trajectories and two CPU ranks.
+- **When:** Test with a per-rank batch size of two.
+- **Expect:** Both test metrics match independently calculated three-trajectory means.
+- **Why:** Final scientific scores must have exactly the official test population.
+
+### DistributedPaddingTests.test_two_rank_test_handles_rank_with_only_padding
+
+This test aims to verify that real distributed testing handles an empty real rank.
+
+- **Test ID:** DPAD12
+- **Given:** One test trajectory and two CPU ranks.
+- **When:** Compute test metrics while one rank forwards padding only.
+- **Expect:** Finite metrics equal the single trajectory's analytic errors.
+- **Why:** Test splits smaller than device count must remain usable and unbiased.
+
+### DistributedPaddingTests.test_two_rank_validation_weights_partial_final_batches
+
+This test aims to verify that distributed validation weights partial batches correctly.
+
+- **Test ID:** DPAD13
+- **Given:** Five validation trajectories, two ranks and batch size two per rank.
+- **When:** Reduce the full batches and final single-entry batches.
+- **Expect:** Both metrics match five-trajectory means rather than batch means.
+- **Why:** Final padding and partial batches must both contribute their real counts.
+
+### DistributedPaddingTests.test_best_checkpoint_uses_unpadded_validation_score
+
+This test aims to verify that checkpoint selection receives unpadded validation metrics.
+
+- **Test ID:** DPAD14
+- **Given:** Two CPU ranks, three validation trajectories and negligible model updates.
+- **When:** Fit one epoch and save the best checkpoint by physical relative L2.
+- **Expect:** Its recorded best score equals the three-trajectory analytic mean.
+- **Why:** Padding must not silently change the criterion selecting model weights.
+
+### DistributedPaddingTests.test_two_rank_training_pads_multiple_start_windows_each_epoch
+
+This test aims to verify that distributed sliding-window training pads uneven windows.
+
+- **Test ID:** DPAD16
+- **Given:** Three four-frame trajectories, history one, rollout one and two CPU ranks.
+- **When:** Fit two epochs with batch size two while validating a singleton split.
+- **Expect:** Each epoch has all nine windows plus one repeat, five per rank and six total updates.
+- **Why:** Multi-start padding must preserve coverage, epoch shuffling and synchronized updates.
+
 ## test_well_full_pipeline.py
 
 ### WellFullPipelineTests.test_cli_trains_six_independently_owned_models
@@ -3408,8 +3570,6 @@ This test aims to verify that fit_max_abs rejects infinite signed extrema.
 
 ## test_lazy_batches.py
 
-LB01–LB46 cover exact rollout batching, deferred reads, shared tensor storage, fixed layout validation and worker execution.
-
 ### LayoutTests.test_layout_copies_ordered_declarations
 
 This test aims to verify that TrajectoryLayout snapshots caller declarations.
@@ -3670,15 +3830,15 @@ This test aims to verify that lazy distributed samplers partition complete roles
 - **Expect:** Disjoint rank samples cover every role once, including partial batches.
 - **Why:** Distributed training must not duplicate official records to pad a sampler.
 
-### LazyBatchTests.test_nondivisible_distributed_role_fails_before_reads
+### LazyBatchTests.test_nondivisible_distributed_setup_preserves_membership_without_reads
 
-This test aims to verify that lazy distributed setup rejects nondivisible memberships.
+This test aims to verify that lazy distributed setup pads execution using metadata.
 
 - **Test ID:** LB27
 - **Given:** Each role in turn has three records while the world size is two.
 - **When:** Construct loaders.
-- **Expect:** ValueError names the role before any record reads.
-- **Why:** The sampler must neither repeat nor drop native split members.
+- **Expect:** Each original role size is retained and no records are read during setup.
+- **Why:** Padding changes execution assignments rather than native split membership.
 
 ### LazyBatchTests.test_seed_and_epoch_reproduce_lazy_training_order
 
@@ -3770,46 +3930,6 @@ This test aims to verify that lazy loaders require a valid per-rank batch size.
 - **Expect:** TypeError or ValueError identifies batch_size before reading records.
 - **Why:** Samples must be grouped into explicit nonempty batches.
 
-### WorkerIntegrationTests.test_spawn_reader_produces_exact_values
-
-This test aims to verify that lazy loading works in a real spawned worker.
-
-- **Test ID:** LB37
-- **Given:** A top-level picklable reader and one explicitly spawned worker.
-- **When:** Iterate the validation loader with persistence disabled.
-- **Expect:** Records four, five and six retain their exact expected order and values.
-- **Why:** A successful pickle preflight alone does not establish actual worker interoperability.
-
-### WorkerIntegrationTests.test_fork_reader_supports_unpicklable_generated_mapping
-
-This test aims to verify that fork workers support existing immutable generated records.
-
-- **Test ID:** LB38
-- **Given:** A mapping of real Datum records whose immutable metadata is not spawn-picklable.
-- **When:** Read validation through an explicitly forked worker.
-- **Expect:** All three expected record values are returned in order.
-- **Why:** Reader serialization checks must respect the explicitly selected process method.
-
-### WorkerIntegrationTests.test_persistent_workers_reuse_processes_across_epochs
-
-This test aims to verify that lazy persistent workers survive repeated epochs.
-
-- **Test ID:** LB39
-- **Given:** Two spawned workers whose readers encode their own process IDs in values.
-- **When:** Fully iterate the same validation loader twice using default persistence.
-- **Expect:** The same two nonparent process IDs appear in both epochs.
-- **Why:** Reusing real readers avoids process startup overhead without timing-based assertions.
-
-### WorkerIntegrationTests.test_official_well_hdf5_roles_reach_lazy_batches
-
-This test aims to verify that native Well membership reaches on-demand batching intact.
-
-- **Test ID:** LB40
-- **Given:** Tiny local train, valid and test HDF5 files with distinct role-encoded values.
-- **When:** Build role datasets from index_well and iterate their batch loaders.
-- **Expect:** Each role contains only its exact native samples and frame values.
-- **Why:** Synthetic adapters alone do not exercise the native HDF5 reader and official splits.
-
 ### LoaderOptionsTests.test_worker_count_requires_a_nonnegative_python_integer
 
 This test aims to verify that lazy loaders validate the worker count.
@@ -3859,6 +3979,46 @@ This test aims to verify that lazy loaders respect a spawn platform default.
 - **When:** Construct worker loaders without an explicit multiprocessing context.
 - **Expect:** TypeError diagnoses serialization before any reader call.
 - **Why:** Omitting the context must not bypass preflight or silently force fork.
+
+### WorkerIntegrationTests.test_spawn_reader_produces_exact_values
+
+This test aims to verify that lazy loading works in a real spawned worker.
+
+- **Test ID:** LB37
+- **Given:** A top-level picklable reader and one explicitly spawned worker.
+- **When:** Iterate the validation loader with persistence disabled.
+- **Expect:** Records four, five and six retain their exact expected order and values.
+- **Why:** A successful pickle preflight alone does not establish actual worker interoperability.
+
+### WorkerIntegrationTests.test_fork_reader_supports_unpicklable_generated_mapping
+
+This test aims to verify that fork workers support existing immutable generated records.
+
+- **Test ID:** LB38
+- **Given:** A mapping of real Datum records whose immutable metadata is not spawn-picklable.
+- **When:** Read validation through an explicitly forked worker.
+- **Expect:** All three expected record values are returned in order.
+- **Why:** Reader serialization checks must respect the explicitly selected process method.
+
+### WorkerIntegrationTests.test_persistent_workers_reuse_processes_across_epochs
+
+This test aims to verify that lazy persistent workers survive repeated epochs.
+
+- **Test ID:** LB39
+- **Given:** Two spawned workers whose readers encode their own process IDs in values.
+- **When:** Fully iterate the same validation loader twice using default persistence.
+- **Expect:** The same two nonparent process IDs appear in both epochs.
+- **Why:** Reusing real readers avoids process startup overhead without timing-based assertions.
+
+### WorkerIntegrationTests.test_official_well_hdf5_roles_reach_lazy_batches
+
+This test aims to verify that native Well membership reaches on-demand batching intact.
+
+- **Test ID:** LB40
+- **Given:** Tiny local train, valid and test HDF5 files with distinct role-encoded values.
+- **When:** Build role datasets from index_well and iterate their batch loaders.
+- **Expect:** Each role contains only its exact native samples and frame values.
+- **Why:** Synthetic adapters alone do not exercise the native HDF5 reader and official splits.
 
 ### WorkerIntegrationTests.test_fork_workers_read_well_files_on_demand
 
@@ -8771,15 +8931,25 @@ This test aims to verify that make_loaders partitions test data across eight ran
 - **Expect:** Each index from zero to 127 occurs exactly once.
 - **Why:** Each held-out trajectory must contribute once to test metrics.
 
-### BatchTests.test_nondivisible_role_is_rejected_for_distributed_training
+### BatchTests.test_nondivisible_role_marks_repeats_as_padding
 
-This test aims to verify that make_loaders rejects a role not divisible by its rank count.
+This test aims to verify that make_loaders excludes held-out repeats with validity masks.
 
 - **Test ID:** BT12
 - **Given:** Eight train, four validation and five test trajectories on two ranks.
-- **When:** Build the distributed loaders.
-- **Expect:** A ValueError identifies the test count and world size.
-- **Why:** The distributed sampler would otherwise repeat a held-out trajectory.
+- **When:** Read both distributed test loaders and retain valid assignments.
+- **Expect:** Six assignments include all five original trajectories and one invalid repeat.
+- **Why:** Equal rank execution must not count a padded trajectory twice in metrics.
+
+### BatchTests.test_nine_validation_trajectories_pad_to_eight_equal_rank_loaders
+
+This test aims to verify that nine validation trajectories run on eight ranks.
+
+- **Test ID:** BT29
+- **Given:** Eight training trajectories, nine validation trajectories and eight ranks.
+- **When:** Read every rank's validation assignments with batch size one.
+- **Expect:** Each rank has two batches, with nine valid samples and seven ignored repeats.
+- **Why:** A small official validation split must remain usable on an eight-GPU node.
 
 ### BatchTests.test_shared_group_between_roles_is_rejected
 
@@ -12179,13 +12349,9 @@ This test aims to verify that fitted scales bound the training fields.
 This test aims to verify that training sends normalized histories to the model.
 
 - **Test ID:** TN01
-
 - **Given:** A physical history with channel values two and four and scales two and four.
-
 - **When:** Run one training step.
-
 - **Expect:** The model receives the values one and one.
-
 - **Why:** Field magnitude must be reduced before it reaches the model.
 
 ### TrainingNormalizationTests.test_training_loss_uses_normalized_targets
@@ -12193,13 +12359,9 @@ This test aims to verify that training sends normalized histories to the model.
 This test aims to verify that the training loss uses normalized targets.
 
 - **Test ID:** TN02
-
 - **Given:** A two-channel physical history of two and four and target of four and eight.
-
 - **When:** Compute MSE with channel scales two and four.
-
 - **Expect:** The loss is one, from a normalized prediction of one and target of two.
-
 - **Why:** Inputs and targets must use the same units throughout the rollout.
 
 ### TrainingNormalizationTests.test_normalized_training_keeps_gradients
@@ -12207,13 +12369,9 @@ This test aims to verify that the training loss uses normalized targets.
 This test aims to verify that normalized training propagates gradients.
 
 - **Test ID:** TN09
-
 - **Given:** A model predicting the normalized latest frame with a learnable multiplier.
-
 - **When:** Differentiate the normalized training MSE.
-
 - **Expect:** The model multiplier's gradient is minus two.
-
 - **Why:** Scaling the data must not detach the model from its training objective.
 
 ### TrainingNormalizationTests.test_lightning_updates_model_with_normalized_data
@@ -12221,13 +12379,9 @@ This test aims to verify that normalized training propagates gradients.
 This test aims to verify that Lightning trains with normalized trajectories.
 
 - **Test ID:** TN10
-
 - **Given:** A model, physical training batch and two training-fitted channel scales.
-
 - **When:** Run one Lightning training epoch.
-
 - **Expect:** The model weight increases toward the larger normalized target.
-
 - **Why:** Normalization must work through a real optimizer step, not only a direct call.
 
 ### TrainingNormalizationTests.test_validation_relative_error_uses_physical_units
@@ -12235,13 +12389,9 @@ This test aims to verify that Lightning trains with normalized trajectories.
 This test aims to verify that validation relative L2 uses physical fields.
 
 - **Test ID:** TN03
-
 - **Given:** Physical prediction (two, zero), target (zero, eight) and scales two and four.
-
-- **When:** Evaluate the validation batch.
-
+- **When:** Evaluate the validation batch and finish its epoch reduction.
 - **Expect:** The reported relative L2 is sqrt(68)/8.
-
 - **Why:** Separate channel scales otherwise change the combined relative error.
 
 ### TrainingNormalizationTests.test_test_relative_error_uses_physical_units
@@ -12249,13 +12399,9 @@ This test aims to verify that validation relative L2 uses physical fields.
 This test aims to verify that test relative L2 uses physical fields.
 
 - **Test ID:** TN04
-
 - **Given:** Physical prediction (two, zero), target (zero, eight) and scales two and four.
-
-- **When:** Evaluate the test batch.
-
+- **When:** Evaluate the test batch and finish its epoch reduction.
 - **Expect:** The reported relative L2 is sqrt(68)/8.
-
 - **Why:** Test metrics must remain comparable to the physical numerical solution.
 
 ### TrainingNormalizationTests.test_scale_is_saved_in_checkpoint_state
@@ -12263,13 +12409,9 @@ This test aims to verify that test relative L2 uses physical fields.
 This test aims to verify that the scale is saved in Lightning module state.
 
 - **Test ID:** TN05
-
 - **Given:** A training module with scales two and four.
-
 - **When:** Save and restore its state into a module with the same channel count.
-
 - **Expect:** The restored scale is two and four.
-
 - **Why:** Later model evaluation needs the scale used during training.
 
 ### TrainingNormalizationTests.test_constructor_owns_scale
@@ -12277,13 +12419,9 @@ This test aims to verify that the scale is saved in Lightning module state.
 This test aims to verify that the training module owns its supplied scale.
 
 - **Test ID:** TN06
-
 - **Given:** A scale tensor supplied to a training module.
-
 - **When:** Change the caller's scale tensor afterwards.
-
 - **Expect:** The module retains its original values.
-
 - **Why:** External mutation must not silently change a run's normalization.
 
 ### TrainingNormalizationTests.test_rejects_nonpositive_scale
@@ -12291,13 +12429,9 @@ This test aims to verify that the training module owns its supplied scale.
 This test aims to verify that training rejects a nonpositive normalization scale.
 
 - **Test ID:** TN07
-
 - **Given:** One positive channel scale and one zero channel scale.
-
 - **When:** Construct the training module.
-
 - **Expect:** A ValueError identifies the invalid scale.
-
 - **Why:** Normalization requires a positive divisor for every channel.
 
 ### TrainingNormalizationTests.test_validation_does_not_refit_scale
@@ -12305,13 +12439,9 @@ This test aims to verify that training rejects a nonpositive normalization scale
 This test aims to verify that validation never changes the training scale.
 
 - **Test ID:** TN08
-
 - **Given:** Training scales two and four and a validation target with magnitude one hundred.
-
 - **When:** Evaluate that validation target.
-
 - **Expect:** The saved scale remains two and four.
-
 - **Why:** Validation values must not influence training-fitted statistics.
 
 ## test_normalization_workflow.py: normalization workflow
@@ -13531,25 +13661,25 @@ This test aims to verify that distributed window training has exact equal covera
 - **Expect:** Rank ID sets are disjoint, cover all six windows and each has two steps.
 - **Why:** Training may divide by window count even when trajectory count does not divide.
 
-### WindowSamplerTests.test_distributed_training_rejects_nondivisible_window_count
+### WindowSamplerTests.test_distributed_training_pads_nondivisible_window_count
 
-This test aims to verify that distributed windows are never padded or dropped.
+This test aims to verify that distributed windows fill equal rank populations.
 
 - **Test ID:** SW20
 - **Given:** One source contributes 81 training windows and evaluation roles divide by two.
 - **When:** Build loaders for two ranks.
-- **Expect:** ValueError identifies 81 train windows and world_size two.
-- **Why:** Equal rank steps must not duplicate or silently omit scientific observations.
+- **Expect:** Both ranks receive 41 windows, covering all 81 with one repeated prefix ID.
+- **Why:** Padding allows equal distributed steps without discarding a training window.
 
-### WindowSamplerTests.test_evaluation_still_requires_divisible_trajectory_counts
+### WindowSamplerTests.test_evaluation_marks_padding_without_changing_unique_membership
 
-This test aims to verify that windowing does not weaken held-out coverage checks.
+This test aims to verify that uneven evaluation marks repeated trajectories.
 
 - **Test ID:** SW21
 - **Given:** Six training windows divide by two ranks but validation has three trajectories.
 - **When:** Build loaders for two ranks.
-- **Expect:** ValueError identifies the validation trajectory count.
-- **Why:** Evaluation must retain exact complete trajectory membership without padding.
+- **Expect:** Four validation samples contain three valid members and one padding repeat.
+- **Why:** Metrics must count official members once while ranks retain equal step counts.
 
 ### WindowSamplerTests.test_lazy_distributed_shards_cover_windows_before_any_reads
 
@@ -13560,6 +13690,66 @@ This test aims to verify that lazy rank setup partitions starts using metadata.
 - **When:** Construct each rank and inspect its training sampler.
 - **Expect:** The ranks cover all six window IDs once without reading any source.
 - **Why:** Distributed preparation must remain inexpensive for external collections.
+
+### WindowSamplerTests.test_padding_repeats_seeded_prefix_reproducibly_across_epochs
+
+This test aims to verify that window padding follows each seeded common order.
+
+- **Test ID:** SW24
+- **Given:** Two sources with three starts each and four distributed ranks.
+- **When:** Reconstruct the rank-interleaved orders at epochs zero and one twice.
+- **Expect:** Each epoch equals its six unique IDs followed by its first two IDs.
+- **Why:** Repeated windows must be deterministic and follow the current shuffled epoch.
+
+### WindowSamplerTests.test_more_ranks_than_windows_cycles_the_complete_prefix
+
+This test aims to verify that tiny window populations pad every rank.
+
+- **Test ID:** SW25
+- **Given:** Two training windows and eight ranks without shuffling.
+- **When:** Inspect every rank's sampler indices and reported sample count.
+- **Expect:** Each rank has one sample, alternating window IDs zero and one.
+- **Why:** Padding must work when its repeated prefix is longer than the population.
+
+### WindowSamplerTests.test_explicit_drop_last_omits_only_the_incomplete_rank_group
+
+This test aims to verify that explicit sampler truncation keeps equal rank counts.
+
+- **Test ID:** SW26
+- **Given:** Six ordered windows and four ranks with drop_last=True.
+- **When:** Inspect each rank's sampler indices.
+- **Expect:** Each rank receives one ID and only the final two IDs are omitted.
+- **Why:** The inherited drop_last argument must not produce unequal distributed steps.
+
+### WindowSamplerTests.test_explicit_drop_last_returns_no_samples_when_population_is_too_small
+
+This test aims to verify that sampler truncation handles an empty rank group.
+
+- **Test ID:** SW27
+- **Given:** Two windows and eight ranks with drop_last=True.
+- **When:** Inspect every rank's iteration and reported size.
+- **Expect:** Every rank reports and yields zero samples.
+- **Why:** Truncation must not emit indices after the inherited sampler length is zero.
+
+### WindowSamplerTests.test_padded_sampling_preserves_global_torch_rng
+
+This test aims to verify that padding leaves the global Torch RNG unchanged.
+
+- **Test ID:** SW28
+- **Given:** A saved global RNG state and an uneven six-window population on four ranks.
+- **When:** Shuffle and pad every rank using seed 37 and epoch two.
+- **Expect:** The global Torch random state remains byte-for-byte unchanged.
+- **Why:** Distributed data shuffling must not perturb model or augmentation randomness.
+
+### WindowSamplerTests.test_single_start_matches_ordinary_distributed_sampler_padding
+
+This test aims to verify that a single start keeps ordinary sampler ordering.
+
+- **Test ID:** SW29
+- **Given:** Three whole-trajectory training windows and eight ranks at epoch four.
+- **When:** Compare each window sampler with Torch's DistributedSampler.
+- **Expect:** Both emit identical seeded, padded indices and report the same length.
+- **Why:** Whole-trajectory training must preserve its established sampling behavior.
 
 ## test_window_workflow.py
 

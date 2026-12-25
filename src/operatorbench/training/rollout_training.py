@@ -13,7 +13,7 @@ from torch import nn
 from operatorbench.data.batches import make_loaders, make_trajectory_loaders
 from operatorbench.data.case_data import SourceCase
 from operatorbench.training.losses import rollout_loss
-from operatorbench.training.rollout import rollout
+from operatorbench.training.rollout import Rollout, rollout
 from operatorbench.training.metrics import relative_l2_full
 from operatorbench.data.normalization import copy_scale, denormalize, normalize
 
@@ -132,6 +132,11 @@ class RolloutTraining(pl.LightningModule):
     The supplied scale is stored in the Lightning checkpoint.
     Batches contain history and targets, optionally followed by static spatial
     fields. Static fields condition every forecast step without normalization.
+    Uneven distributed evaluation batches wrap these tensors in a data/valid
+    mapping. All assignments execute forecasts, while only valid trajectories
+    enter metric sums and counts, including when a rank receives only padding.
+    Evaluation reduces float64 sums and counts once per epoch, then publishes
+    their global means before validation-based checkpoint selection.
     """
 
     def __init__(
@@ -180,6 +185,7 @@ class RolloutTraining(pl.LightningModule):
         self.scheduler_gamma = float(scheduler_gamma)
         self.checkpoint_steps = checkpoint_steps
         self.alignment_weight = getattr(model, "w_align", 0.0)
+        self._evaluation_totals = None
 
     def forward(self, inputs):
         return self.model(inputs)
@@ -233,26 +239,85 @@ class RolloutTraining(pl.LightningModule):
         return total
 
     def _evaluate(self, batch, role):
+        valid = None
+        if isinstance(batch, dict):
+            if set(batch) != {"data", "valid"}:
+                raise ValueError("evaluation mapping must contain data and valid")
+            valid = batch["valid"]
+            if not isinstance(valid, torch.Tensor) or valid.dtype != torch.bool:
+                raise TypeError("evaluation valid must be a boolean tensor")
+            batch = batch["data"]
         context, targets, static_fields = self._normalize_batch(batch)
+        count = context.shape[0]
+        if valid is not None:
+            if valid.shape != (count,):
+                raise ValueError("evaluation valid must contain one entry per trajectory")
+            if valid.device != context.device:
+                raise ValueError("evaluation valid must have the context device")
+            count = int(valid.sum().item())
         physical_targets = batch[1]
         result = rollout(
             self.model, context, targets.shape[1], static_fields=static_fields
         )
-        losses = rollout_loss(result, targets, self.loss)
-        predictions = result.predictions
-        if self.normalization_scale is not None:
-            predictions = denormalize(predictions, self.normalization_scale)
-        error = relative_l2_full(predictions, physical_targets)
+        if count:
+            if valid is not None and count < context.shape[0]:
+                result = Rollout(
+                    result.predictions[valid],
+                    None if result.aligned is None else result.aligned[valid],
+                    result.velocity,
+                )
+                targets = targets[valid]
+                physical_targets = physical_targets[valid]
+            task = rollout_loss(result, targets, self.loss).task.mean()
+            predictions = result.predictions
+            if self.normalization_scale is not None:
+                predictions = denormalize(predictions, self.normalization_scale)
+            error = relative_l2_full(predictions, physical_targets)
+        else:
+            task = targets.new_zeros(())
+            error = targets.new_zeros(())
+        if self._evaluation_totals is None:
+            self._reset_evaluation()
+        contribution = torch.stack((task.detach().double(), error.detach().double()))
+        self._evaluation_totals[:2] += contribution * count
+        self._evaluation_totals[2] += count
+
+    def _reset_evaluation(self):
+        """Allocate rank-local error sums and count outside DDP model buffers."""
+        self._evaluation_totals = torch.zeros(3, dtype=torch.float64, device=self.device)
+
+    def _finish_evaluation(self, role):
+        """Reduce floating-point sums and count once before reporting epoch means."""
+        totals = self._evaluation_totals
+        if totals is None:
+            return
+        if torch.distributed.is_available() and torch.distributed.is_initialized():
+            torch.distributed.all_reduce(totals, op=torch.distributed.ReduceOp.SUM)
+        if totals[2] <= 0:
+            raise ValueError(f"{role} evaluation requires at least one valid trajectory")
         self.log_dict(
             {
-                f"{role}/task_per_step": losses.task.mean(),
-                f"{role}/relative_l2_full": error,
+                f"{role}/task_per_step": totals[0] / totals[2],
+                f"{role}/relative_l2_full": totals[1] / totals[2],
             },
             on_step=False,
             on_epoch=True,
-            batch_size=context.shape[0],
-            sync_dist=True,
+            batch_size=1,
+            sync_dist=False,
         )
+        self._evaluation_totals = None
+
+    def on_validation_epoch_start(self):
+        self._reset_evaluation()
+
+    def on_validation_epoch_end(self):
+        self._finish_evaluation("val")
+
+    def on_test_epoch_start(self):
+        self._reset_evaluation()
+
+    def on_test_epoch_end(self):
+        self._finish_evaluation("test")
 
     def validation_step(self, batch, batch_idx):
         self._evaluate(batch, "val")

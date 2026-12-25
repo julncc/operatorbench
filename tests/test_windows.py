@@ -1,4 +1,4 @@
-"""Check sliding forecasts, bounded source reads and exact distributed coverage."""
+"""Check sliding forecasts, bounded source reads and distributed sample coverage."""
 
 from pathlib import Path
 import tempfile
@@ -6,9 +6,11 @@ import unittest
 
 import numpy as np
 import torch
+from torch.utils.data import DistributedSampler
 
 from operatorbench.data.batches import make_loaders, make_trajectory_loaders
 from operatorbench.data.containers import CaseData, RoleData
+from operatorbench.data.windows import TrajectoryWindowSampler
 
 from test_lazy_batches import SpecReader, layout, roles, task
 from test_static_data import roles as static_roles
@@ -436,30 +438,46 @@ class WindowSamplerTests(unittest.TestCase):
             [[2, 1], [2, 1]],
         )
 
-    def test_distributed_training_rejects_nondivisible_window_count(self):
-        """This test aims to verify that distributed windows are never padded or dropped.
+    def test_distributed_training_pads_nondivisible_window_count(self):
+        """This test aims to verify that distributed windows fill equal rank populations.
 
         Test ID: SW20
         Given: One source contributes 81 training windows and evaluation roles divide by two.
         When: Build loaders for two ranks.
-        Expect: ValueError identifies 81 train windows and world_size two.
-        Why: Equal rank steps must not duplicate or silently omit scientific observations.
+        Expect: Both ranks receive 41 windows, covering all 81 with one repeated prefix ID.
+        Why: Padding allows equal distributed steps without discarding a training window.
         """
-        with self.assertRaisesRegex(ValueError, "train has 81 windows.*world_size 2"):
-            eager_loaders(eager_case(counts=(1, 2, 2)), world_size=2)
+        case = eager_case(counts=(1, 2, 2))
+        expected = list(eager_loaders(case).train.sampler)
+        samplers = [
+            eager_loaders(case, world_size=2, rank=rank).train.sampler
+            for rank in range(2)
+        ]
+        assigned = [list(sampler) for sampler in samplers]
+        ordered = [index for group in zip(*assigned) for index in group]
+        self.assertEqual([len(sampler) for sampler in samplers], [41, 41])
+        self.assertEqual([len(indices) for indices in assigned], [41, 41])
+        self.assertEqual(ordered, expected + expected[:1])
 
-    def test_evaluation_still_requires_divisible_trajectory_counts(self):
-        """This test aims to verify that windowing does not weaken held-out coverage checks.
+    def test_evaluation_marks_padding_without_changing_unique_membership(self):
+        """This test aims to verify that uneven evaluation marks repeated trajectories.
 
         Test ID: SW21
         Given: Six training windows divide by two ranks but validation has three trajectories.
         When: Build loaders for two ranks.
-        Expect: ValueError identifies the validation trajectory count.
-        Why: Evaluation must retain exact complete trajectory membership without padding.
+        Expect: Four validation samples contain three valid members and one padding repeat.
+        Why: Metrics must count official members once while ranks retain equal step counts.
         """
         case = eager_case(frames=4, history=1, counts=(3, 3, 2))
-        with self.assertRaisesRegex(ValueError, "val has 3 trajectories.*world_size 2"):
-            eager_loaders(case, rollout_steps=2, world_size=2)
+        valid_members, padded_members = [], []
+        for rank in range(2):
+            result = eager_loaders(case, rollout_steps=2, world_size=2, rank=rank)
+            for batch in result.val:
+                context = batch["data"][0][:, 0, 0, 0, 0]
+                valid_members.extend(context[batch["valid"]].tolist())
+                padded_members.extend(context[~batch["valid"]].tolist())
+        self.assertCountEqual(valid_members, [3000, 4000, 5000])
+        self.assertEqual(padded_members, [3000])
 
     def test_lazy_distributed_shards_cover_windows_before_any_reads(self):
         """This test aims to verify that lazy rank setup partitions starts using metadata.
@@ -483,3 +501,143 @@ class WindowSamplerTests(unittest.TestCase):
             assigned.extend(result.train.sampler)
             self.assertEqual(reader.calls, [])
         self.assertCountEqual(assigned, range(6))
+
+    def test_padding_repeats_seeded_prefix_reproducibly_across_epochs(self):
+        """This test aims to verify that window padding follows each seeded common order.
+
+        Test ID: SW24
+        Given: Two sources with three starts each and four distributed ranks.
+        When: Reconstruct the rank-interleaved orders at epochs zero and one twice.
+        Expect: Each epoch equals its six unique IDs followed by its first two IDs.
+        Why: Repeated windows must be deterministic and follow the current shuffled epoch.
+        """
+        dataset = eager_loaders(
+            eager_case(frames=5, history=1, counts=(2, 1, 1)), rollout_steps=2
+        ).train.dataset
+        orders = []
+        for epoch in (0, 1):
+            unique = TrajectoryWindowSampler(dataset, num_replicas=1, rank=0, seed=17)
+            unique.set_epoch(epoch)
+            expected = list(unique)
+            for _ in range(2):
+                samplers = [
+                    TrajectoryWindowSampler(dataset, num_replicas=4, rank=rank, seed=17)
+                    for rank in range(4)
+                ]
+                for sampler in samplers:
+                    sampler.set_epoch(epoch)
+                assigned = [list(sampler) for sampler in samplers]
+                ordered = [index for group in zip(*assigned) for index in group]
+                self.assertEqual([len(indices) for indices in assigned], [2] * 4)
+                self.assertEqual(ordered, expected + expected[:2])
+            orders.append(expected)
+        self.assertNotEqual(*orders)
+
+    def test_more_ranks_than_windows_cycles_the_complete_prefix(self):
+        """This test aims to verify that tiny window populations pad every rank.
+
+        Test ID: SW25
+        Given: Two training windows and eight ranks without shuffling.
+        When: Inspect every rank's sampler indices and reported sample count.
+        Expect: Each rank has one sample, alternating window IDs zero and one.
+        Why: Padding must work when its repeated prefix is longer than the population.
+        """
+        dataset = eager_loaders(
+            eager_case(frames=4, history=1), rollout_steps=2
+        ).train.dataset
+        samplers = [
+            TrajectoryWindowSampler(
+                dataset, num_replicas=8, rank=rank, shuffle=False
+            )
+            for rank in range(8)
+        ]
+        self.assertEqual([len(sampler) for sampler in samplers], [1] * 8)
+        self.assertEqual([list(sampler) for sampler in samplers], [[0], [1]] * 4)
+
+    def test_explicit_drop_last_omits_only_the_incomplete_rank_group(self):
+        """This test aims to verify that explicit sampler truncation keeps equal rank counts.
+
+        Test ID: SW26
+        Given: Six ordered windows and four ranks with drop_last=True.
+        When: Inspect each rank's sampler indices.
+        Expect: Each rank receives one ID and only the final two IDs are omitted.
+        Why: The inherited drop_last argument must not produce unequal distributed steps.
+        """
+        dataset = eager_loaders(
+            eager_case(frames=5, history=1, counts=(2, 1, 1)), rollout_steps=2
+        ).train.dataset
+        samplers = [
+            TrajectoryWindowSampler(
+                dataset, num_replicas=4, rank=rank, shuffle=False, drop_last=True
+            )
+            for rank in range(4)
+        ]
+        self.assertEqual([len(sampler) for sampler in samplers], [1] * 4)
+        self.assertEqual([list(sampler) for sampler in samplers], [[0], [1], [2], [3]])
+
+    def test_explicit_drop_last_returns_no_samples_when_population_is_too_small(self):
+        """This test aims to verify that sampler truncation handles an empty rank group.
+
+        Test ID: SW27
+        Given: Two windows and eight ranks with drop_last=True.
+        When: Inspect every rank's iteration and reported size.
+        Expect: Every rank reports and yields zero samples.
+        Why: Truncation must not emit indices after the inherited sampler length is zero.
+        """
+        dataset = eager_loaders(
+            eager_case(frames=4, history=1), rollout_steps=2
+        ).train.dataset
+        samplers = [
+            TrajectoryWindowSampler(
+                dataset, num_replicas=8, rank=rank, drop_last=True
+            )
+            for rank in range(8)
+        ]
+        self.assertEqual([len(sampler) for sampler in samplers], [0] * 8)
+        self.assertEqual([list(sampler) for sampler in samplers], [[]] * 8)
+
+    def test_padded_sampling_preserves_global_torch_rng(self):
+        """This test aims to verify that padding leaves the global Torch RNG unchanged.
+
+        Test ID: SW28
+        Given: A saved global RNG state and an uneven six-window population on four ranks.
+        When: Shuffle and pad every rank using seed 37 and epoch two.
+        Expect: The global Torch random state remains byte-for-byte unchanged.
+        Why: Distributed data shuffling must not perturb model or augmentation randomness.
+        """
+        dataset = eager_loaders(
+            eager_case(frames=5, history=1, counts=(2, 1, 1)), rollout_steps=2
+        ).train.dataset
+        state = torch.random.get_rng_state()
+        for rank in range(4):
+            sampler = TrajectoryWindowSampler(
+                dataset, num_replicas=4, rank=rank, seed=37
+            )
+            sampler.set_epoch(2)
+            list(sampler)
+        torch.testing.assert_close(torch.random.get_rng_state(), state)
+
+    def test_single_start_matches_ordinary_distributed_sampler_padding(self):
+        """This test aims to verify that a single start keeps ordinary sampler ordering.
+
+        Test ID: SW29
+        Given: Three whole-trajectory training windows and eight ranks at epoch four.
+        When: Compare each window sampler with Torch's DistributedSampler.
+        Expect: Both emit identical seeded, padded indices and report the same length.
+        Why: Whole-trajectory training must preserve its established sampling behavior.
+        """
+        dataset = eager_loaders(
+            eager_case(frames=4, history=1, counts=(3, 1, 1)), rollout_steps=3
+        ).train.dataset
+        for rank in range(8):
+            with self.subTest(rank=rank):
+                expected = DistributedSampler(
+                    dataset, num_replicas=8, rank=rank, seed=29
+                )
+                actual = TrajectoryWindowSampler(
+                    dataset, num_replicas=8, rank=rank, seed=29
+                )
+                expected.set_epoch(4)
+                actual.set_epoch(4)
+                self.assertEqual(list(actual), list(expected))
+                self.assertEqual(len(actual), len(expected))
