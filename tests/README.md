@@ -13,6 +13,55 @@ test and why it matters. The two-worker training checks also need local
 networking; a sandbox that blocks socket creation must run those checks with
 local IPC permitted.
 
+## Targeted Well training benchmark — 25 December 2026
+
+`test_training_benchmark.py` checks the timing arithmetic and output protections
+of `examples/benchmark_well_training.py`. BMT01–BMT07 use explicit trial strings,
+known percentile values and declared rank counts: 24 windows in three seconds
+plus 16 windows in five seconds must give 40 / 5 = 8 global windows per second.
+Empty, nonfinite and negative timings are rejected. BMT08–BMT13 verify separate
+benchmark output directories, both directions of saved-run/raw-tree overlap,
+all configured raw sources and nested symbolic/hardlinked artifact rejection.
+Existing file names and bytes remain unchanged during these validation checks.
+BMT14–BMT17 use controlled clocks to check exact CPU fetch/transfer/update scopes,
+warmup exclusion and visible errors for missing or repeated phases.
+BMT18 drives two batches through mocked CUDA events that reject premature
+timing reads. Only the beginning and end boundaries synchronize; known device
+intervals are read after the final drain. This checks event lifecycle without
+claiming execution on CUDA hardware.
+
+`test_training_benchmark_pipeline.py` adds real native HDF5 and model execution.
+BMP01–BMP02 train small LSNO models for both supported datasets, retain actual
+partial-batch window counts and verify warmup/zero-warmup timing. Saved
+normalization is reused, only the training role is read, and original source
+and saved-run bytes remain unchanged. BMP03 runs the public CLI in separate
+processes and checks both requested trials and their throughput arithmetic.
+BMP04 runs one actual `spawn` loader worker. BMP05 launches two CPU/Gloo ranks
+and verifies both reports, padded training assignments and global throughput.
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q operatorbench/tests/test_training_benchmark.py
+
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q operatorbench/tests/test_training_benchmark_pipeline.py
+```
+
+The final combined run passed **23 tests and 26 subtests** in 48.48 seconds,
+without skips. It includes the unit checks, both native HDF5 datasets, public
+CLI sweep, actual spawned loader and two CPU/Gloo ranks in one IPC-enabled run.
+Two normal low-worker-count warnings remain. The sandbox's original DDP attempt
+was denied socket access; the final IPC-enabled run completed successfully.
+
+Unit checks verify arithmetic, profiling bookkeeping and filesystem validation;
+the pipeline checks additionally perform actual CPU training on synthetic native
+HDF5 files. They do not read production datasets or measure target-server
+throughput. Mocked event timings do not validate CUDA hardware or NCCL behavior.
+GPU memory, device timings and performance require running the benchmark on the
+target server.
+
 ## Pretraining diagnostic plots and seed curves — 25 December 2026
 
 Saved histories retain `pretrain/loss`, `pretrain/task` and `pretrain/velocity`

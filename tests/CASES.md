@@ -3,6 +3,241 @@
 Each test checks one behavior; see the test file for its executable assertions.
 
 
+## test_training_benchmark.py
+
+### BenchmarkArithmeticTests.test_trial_parser_preserves_workers_and_per_rank_batch
+
+This test aims to verify that parse_trial preserves declared worker and batch counts.
+
+- **Test ID:** BMT01
+- **Given:** Trial declarations 4:8, 1:8, 1:16 and 0:8.
+- **When:** Parse each workers:batch declaration.
+- **Expect:** Exact integer tuples including the supported zero-worker case.
+- **Why:** The benchmark must vary only the requested loader and batch settings.
+
+### BenchmarkArithmeticTests.test_trial_parser_rejects_malformed_or_out_of_range_counts
+
+This test aims to verify that parse_trial rejects unusable trial declarations.
+
+- **Test ID:** BMT02
+- **Given:** Negative workers, nonpositive batches, missing components and noninteger counts.
+- **When:** Parse each malformed workers:batch declaration.
+- **Expect:** An argparse.ArgumentTypeError for every declaration.
+- **Why:** Invalid trial settings must fail before loading data or starting distributed processes.
+
+### BenchmarkArithmeticTests.test_statistics_uses_known_linear_percentile
+
+This test aims to verify that _statistics reports independently known timing summaries.
+
+- **Test ID:** BMT03
+- **Given:** Five observed latencies of 1, 3, 5, 7 and 9 milliseconds.
+- **When:** Summarize the observations.
+- **Expect:** Mean and median 5, linearly interpolated p95 8.6 and maximum 9.
+- **Why:** An average alone hides the intermittent stalls this benchmark is intended to measure.
+
+### BenchmarkArithmeticTests.test_statistics_rejects_empty_observations
+
+This test aims to verify that _statistics rejects an absent measured interval.
+
+- **Test ID:** BMT04
+- **Given:** An empty list of timing observations.
+- **When:** Request latency statistics.
+- **Expect:** A ValueError rather than empty-sample NaNs or invented zero timings.
+- **Why:** A trial with no measured work cannot provide a valid throughput comparison.
+
+### BenchmarkArithmeticTests.test_statistics_rejects_nonfinite_observations
+
+This test aims to verify that _statistics rejects nonfinite measured latencies.
+
+- **Test ID:** BMT05
+- **Given:** A timing series containing NaN, positive infinity or negative infinity.
+- **When:** Summarize each series.
+- **Expect:** A ValueError for each nonfinite observation.
+- **Why:** A nonfinite clock value must not silently poison exported benchmark comparisons.
+
+### BenchmarkArithmeticTests.test_statistics_rejects_negative_observations
+
+This test aims to verify that _statistics rejects a negative measured duration.
+
+- **Test ID:** BMT06
+- **Given:** A timing series containing negative one millisecond.
+- **When:** Summarize the observations.
+- **Expect:** A ValueError rather than a physically impossible latency statistic.
+- **Why:** Negative elapsed times indicate malformed measurements or clock bookkeeping errors.
+
+### BenchmarkArithmeticTests.test_global_throughput_uses_actual_counts_and_slowest_rank
+
+This test aims to verify that summarize_trial uses distributed wall time and actual windows.
+
+- **Test ID:** BMT07
+- **Given:** Rank zero measures 24 windows in three seconds and rank one 16 in five seconds.
+- **When:** Summarize the two rank reports.
+- **Expect:** Forty total windows, five elapsed seconds and eight windows per second.
+- **Why:** Summing rank times or assuming full batches would misstate end-to-end distributed throughput.
+
+### BatchProfilerTests.test_cpu_scopes_preserve_independently_declared_wall_durations
+
+This test aims to verify that BatchProfiler records complete CPU scopes without CUDA events.
+
+- **Test ID:** BMT14
+- **Given:** CPU fetch, transfer and update scopes with clocks defining two, three and five milliseconds.
+- **When:** Start and stop each active scope and consume the batch timings.
+- **Expect:** Exact host intervals, absent device events and no residual completed scopes.
+- **Why:** CPU trials must use observed wall time without reporting invented GPU timings.
+
+### BatchProfilerTests.test_inactive_profiler_excludes_warmup_scopes
+
+This test aims to verify that inactive BatchProfiler scopes contribute no measurements.
+
+- **Test ID:** BMT15
+- **Given:** A fresh inactive profiler and a complete training update scope.
+- **When:** Start and stop the scope while the clock deliberately raises if consulted.
+- **Expect:** No pending or completed scope and no clock read.
+- **Why:** Warmup work must not enter measured batch latency statistics.
+
+### BatchProfilerTests.test_missing_scope_rejects_incomplete_batch_measurement
+
+This test aims to verify that BatchProfiler refuses an incomplete measured batch.
+
+- **Test ID:** BMT16
+- **Given:** An active profiler with only a completed training update and no fetch or transfer scopes.
+- **When:** Request the completed batch timings.
+- **Expect:** A RuntimeError identifies the incomplete profiling scopes.
+- **Why:** Changes in Lightning scope names must fail visibly instead of fabricating zero loader wait.
+
+### BatchProfilerTests.test_duplicate_phase_rejects_ambiguous_batch_measurement
+
+This test aims to verify that BatchProfiler rejects repeated update scopes for one batch.
+
+- **Test ID:** BMT17
+- **Given:** An active profiler with one completed training update and a second update before consumption.
+- **When:** Stop the second update scope.
+- **Expect:** A RuntimeError identifying multiple train scopes.
+- **Why:** Overwriting an earlier scope would silently undercount the batch's measured host work.
+
+### BatchProfilerTests.test_device_events_are_drained_only_after_measurement_boundary
+
+This test aims to verify that GPU timing drains events after the measured interval without per-batch synchronization.
+
+- **Test ID:** BMT18
+- **Given:** Two callback-driven batches, mocked CUDA stream events with known transfer/update intervals and an event reader that rejects undrained work.
+- **When:** Measure both complete batches and request the rank report.
+- **Expect:** Only beginning/end synchronization, no early event reads and reported intervals 2.5/7.5 and 3.5/9.5 milliseconds.
+- **Why:** Per-batch synchronization would distort throughput, while reading incomplete events would invalidate device timings.
+
+### BenchmarkOutputTests.test_separate_output_is_validated_without_creating_artifacts
+
+This test aims to verify that benchmark_output accepts a separate uncreated output tree.
+
+- **Test ID:** BMT08
+- **Given:** Ordinary saved-run and raw-data directories with a new sibling benchmark destination.
+- **When:** Validate the benchmark destination.
+- **Expect:** Its absolute Path is returned and the complete existing tree is unchanged.
+- **Why:** Read-only benchmark validation must not alter either experiment state or source data.
+
+### BenchmarkOutputTests.test_output_cannot_overlap_saved_run_in_either_direction
+
+This test aims to verify that benchmark_output excludes saved-run ancestors and descendants.
+
+- **Test ID:** BMT09
+- **Given:** Destinations equal to, nested below or containing the existing saved run.
+- **When:** Validate each benchmark destination.
+- **Expect:** A ValueError and unchanged saved-run and raw-data bytes.
+- **Why:** Profiling must not overwrite checkpoints or publish its files inside a training run.
+
+### BenchmarkOutputTests.test_output_excludes_every_declared_raw_collection
+
+This test aims to verify that benchmark_output protects every configured raw collection.
+
+- **Test ID:** BMT10
+- **Given:** Two declared Well sources and destinations inside each raw collection.
+- **When:** Validate the destinations while the first source is the selected case.
+- **Expect:** Both destinations are rejected with the entire tree unchanged.
+- **Why:** Protecting only the selected source could allow a benchmark to write into another dataset.
+
+### BenchmarkOutputTests.test_output_cannot_contain_a_declared_raw_collection
+
+This test aims to verify that benchmark_output excludes an ancestor of raw data.
+
+- **Test ID:** BMT11
+- **Given:** A raw collection below a prospective benchmark root and a separate saved run.
+- **When:** Validate the prospective benchmark root.
+- **Expect:** A ValueError and unchanged raw-data membership and bytes.
+- **Why:** Recursive benchmark publication must not take ownership of a tree already containing inputs.
+
+### BenchmarkOutputTests.test_output_rejects_nested_symbolic_link_artifact
+
+This test aims to verify that benchmark_output rejects a nested artifact alias.
+
+- **Test ID:** BMT12
+- **Given:** A benchmark output tree whose nested report filename links to native input bytes.
+- **When:** Validate the whole benchmark output tree.
+- **Expect:** A ValueError before any path or source bytes change.
+- **Why:** Checking only the destination root would miss report leaves that redirect future writes.
+
+### BenchmarkOutputTests.test_output_rejects_nested_hardlinked_artifact
+
+This test aims to verify that benchmark_output rejects a multiply linked report file.
+
+- **Test ID:** BMT13
+- **Given:** A nested benchmark report hardlinked to the native input file.
+- **When:** Validate the output tree.
+- **Expect:** A ValueError with both links retaining the original source bytes.
+- **Why:** Ordinary path resolution cannot detect that a report and raw file share an inode.
+
+## test_training_benchmark_pipeline.py
+
+### NativeBenchmarkTests.test_real_native_training_excludes_warmup_and_preserves_inputs
+
+This test aims to verify that the benchmark measures native training without mutating its inputs.
+
+- **Test ID:** BMP01
+- **Given:** Both native datasets with three training trajectories, three starts each, batch two and one warmup update.
+- **When:** Measure six real LSNO updates while recording every Well read and reusing saved normalization.
+- **Expect:** Eleven measured windows across two epochs, six finite timing rows, train-only reads, matching CSV/JSON, and unchanged raw files and saved-run bytes with no training checkpoints or plots.
+- **Why:** Real model execution must validate timing scope, partial batches, stage isolation and source safety together.
+
+### NativeBenchmarkTests.test_zero_warmup_times_the_first_native_batch
+
+This test aims to verify that zero warmup captures the first fetch and update.
+
+- **Test ID:** BMP02
+- **Given:** A saved Helmholtz case and zero warmup updates with batch two.
+- **When:** Measure two actual native LSNO training updates.
+- **Expect:** Exactly four windows and two complete first-epoch rows starting at batch zero.
+- **Why:** Optional warmup must not omit the first fetch or fabricate a missing timing scope.
+
+### NativeBenchmarkTests.test_cli_launches_isolated_trials_and_aggregates_their_counts
+
+This test aims to verify that the public CLI launches and summarizes separate real training trials.
+
+- **Test ID:** BMP03
+- **Given:** A saved Helmholtz case and trials 0:2 and 0:3 with one warmup and three measured updates.
+- **When:** Run the actual script in a new subprocess using one CPU device.
+- **Expect:** Separate rank reports and settings yield six and nine measured windows, matching throughput summaries, with their requested per-rank batches and the same seed and no changed source or saved-run bytes.
+- **Why:** Unit timing arithmetic alone cannot establish orchestration, argument forwarding or fresh-process execution.
+
+### NativeBenchmarkTests.test_spawned_loader_produces_complete_benchmark_rows
+
+This test aims to verify that the benchmark retains working spawned native data loading.
+
+- **Test ID:** BMP04
+- **Given:** A saved Helmholtz case and one spawn worker with batch two.
+- **When:** Run the actual CLI for one warmup and three measured CPU updates.
+- **Expect:** Six measured windows with three complete timing rows and explicit spawn in the saved settings.
+- **Why:** The proposed worker comparison must exercise actual HDF5 worker processes, not only serial fixtures.
+
+### NativeBenchmarkTests.test_distributed_cli_writes_both_rank_reports
+
+This test aims to verify that the benchmark launches distributed workers and includes every rank.
+
+- **Test ID:** BMP05
+- **Given:** A saved Helmholtz case and two CPU ranks, batch two and padded five-window rank assignments.
+- **When:** Run the real DDP CLI with one warmup and three measured updates.
+- **Expect:** Both rank reports contain three rows and five windows, yielding ten global windows and global batch four.
+- **Why:** A single-rank smoke test cannot validate DDP relaunch arguments or slowest-rank throughput aggregation.
+
+
 ## test_pretraining_plot_pipeline.py
 
 ### PretrainingPlotPipelineTests.test_well_campaign_includes_pretraining_curves_only_for_lsno

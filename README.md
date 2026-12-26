@@ -253,14 +253,57 @@ not verify that your download contains every shard in the upstream release.
 Defaults use one GPU, zero loading workers and activation checkpointing during
 rollout training. Adjust `--batch-size`, `--devices` and `--workers` for the
 server after measuring memory and I/O. Uneven populations are supported across
-multiple devices, including splits smaller than the device count. Loading workers currently
-require a supported fork environment; zero works without that restriction.
+multiple devices, including splits smaller than the device count. Native Well
+readers support fork, spawn and forkserver loading workers. Spawn/forkserver
+entry points require the usual `if __name__ == "__main__"` guard.
 Use `--accelerator cpu` for a small CPU check.
 SNO and LSNO retain their existing dense shearlet multipliers. Native high
 resolutions can require substantial memory and computation even with batch one;
 the small CPU correctness checks do not establish native GPU throughput or VRAM
 requirements. Models are trained and reported sequentially so their GPU
 allocations do not accumulate across models.
+
+To compare loading workers and batch sizes on the server, point
+[benchmark_well_training.py](examples/benchmark_well_training.py) at one saved
+model run containing `config.json`, `data.json` and, when enabled,
+`normalization.json`:
+
+```sh
+python operatorbench/examples/benchmark_well_training.py \
+  --run-dir /path/to/saved/model-run \
+  --output-dir /path/to/benchmarks/well-throughput \
+  --devices 8 --warmup 20 --steps 200
+```
+
+This runs workers/batch-per-GPU pairs `4:8`, `1:8` and `1:16` in separate
+processes with the same model, seed, official membership, saved scales, rollout
+and activation-checkpointing settings. It starts fresh joint-training weights;
+it does not restore a checkpoint or run transport pretraining. All trials use
+spawn and persistent loading workers, keeping the saved prefetch and pinning
+settings. Only disposable training updates run: validation, checkpoints and
+plots are disabled. The source collection and saved run are read only; use a
+new output directory outside both.
+
+`summary.json` reports processed windows per second using actual batch sizes
+and the slowest rank's elapsed time. Each trial also saves `settings.json`,
+`rank-N.json` and `rank-N.csv`: per-batch loader wait, host transfer/update
+timing, CUDA transfer/update stream elapsed time, scheduled trajectory changes,
+and peak allocated/reserved CUDA memory. Each rank has mean, median, p95 and
+maximum latency statistics. Warmup and setup are excluded. CUDA events are
+drained at measurement boundaries without adding per-step synchronization.
+Loader wait can overlap GPU work; device update elapsed includes launch gaps
+and distributed dependencies, so these intervals cannot be added together or
+interpreted as isolated communication time. CPU runs record device timings and
+CUDA memory as null.
+
+Use `--trials 4:8 1:8 1:16` to select pairs and `--repeats 3` to rotate their
+order across repeated comparisons. OS file caches are not flushed. Increase
+`--steps` if the script reports fewer than three distinct measured trajectories
+on a rank. Throughput includes repeated training windows used for DDP padding;
+changing batch size also changes optimization, so these runs do not compare
+prediction quality. A failed trial stops the sweep and preserves completed
+reports. CPU/HDF5 and two-rank Gloo checks validate execution; native CUDA/NCCL
+throughput must be measured on the target server.
 
 Use `--dataset turbulent_radiative_layer_2D` or `--dataset helmholtz_staircase`
 to launch separate jobs. Use `--write-configs-only` to inspect the generated
