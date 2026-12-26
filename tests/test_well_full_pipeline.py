@@ -45,8 +45,10 @@ class WellFullPipelineTests(unittest.TestCase):
                 for name, value in density.attrs.items():
                     pressure.attrs[name] = value
                 fields.attrs["field_names"] = ["density", "pressure"]
-        cls.original = {str(path.relative_to(cls.data)): path.read_bytes()
-                        for path in cls.data.rglob("*.h5")}
+        cls.original = {
+            str(path.relative_to(cls.data)): path.read_bytes()
+            for path in cls.data.rglob("*.h5")
+        }
         build_configuration = train_well.build_configuration
 
         def small_configuration(*args, **kwargs):
@@ -54,14 +56,37 @@ class WellFullPipelineTests(unittest.TestCase):
             config["models"] = small_model_parameters()
             return config
 
-        arguments = [str(SCRIPT), "--data-root", str(cls.data), "--output-root", str(cls.output),
-                     "--history", "2", "--rollout-steps", "1", "--epochs", "1",
-                     "--batch-size", "4", "--accelerator", "cpu", "--seeds", "17",
-                     "--plot-count", "1", "--gif-stride", "1"]
+        arguments = [
+            str(SCRIPT),
+            "--data-root",
+            str(cls.data),
+            "--output-root",
+            str(cls.output),
+            "--history",
+            "2",
+            "--rollout-steps",
+            "1",
+            "--epochs",
+            "1",
+            "--batch-size",
+            "4",
+            "--accelerator",
+            "cpu",
+            "--seeds",
+            "17",
+            "--plot-count",
+            "1",
+            "--gif-stride",
+            "1",
+        ]
         cls.console = io.StringIO()
-        with (patch("sys.argv", arguments),
-              patch.object(train_well, "build_configuration", side_effect=small_configuration),
-              redirect_stdout(cls.console)):
+        with (
+            patch("sys.argv", arguments),
+            patch.object(
+                train_well, "build_configuration", side_effect=small_configuration
+            ),
+            redirect_stdout(cls.console),
+        ):
             train_well.main()
         cls.runs = {}
         for dataset in cls.datasets:
@@ -79,11 +104,17 @@ class WellFullPipelineTests(unittest.TestCase):
         """
         checkpoints = []
         for dataset, runs in self.runs.items():
-            self.assertEqual([settings["model"]["model"] for settings, _, _ in runs], ["fno", "sno", "lsno"])
+            self.assertEqual(
+                [settings["model"]["model"] for settings, _, _ in runs],
+                ["fno", "sno", "lsno"],
+            )
             for settings, directory, checkpoint in runs:
                 with self.subTest(dataset=dataset, model=settings["model"]["model"]):
                     self.assertTrue(checkpoint.is_file())
-                    self.assertEqual(json.loads((directory / "run.json").read_text())["status"], "completed")
+                    self.assertEqual(
+                        json.loads((directory / "run.json").read_text())["status"],
+                        "completed",
+                    )
                     checkpoints.append(checkpoint.resolve())
         self.assertEqual(len(set(checkpoints)), 6)
 
@@ -97,21 +128,37 @@ class WellFullPipelineTests(unittest.TestCase):
         Why: A script must not stop at training or silently omit diagnostics when it evaluates real operators.
         """
         expected = {
-            self.datasets[0]: {"mass", "mass_balance", "momentum_x", "momentum_y", "kinetic_energy",
-                               "enstrophy", "vorticity", "density_nonpositive_fraction", "pressure_nonpositive_fraction"},
+            self.datasets[0]: {
+                "mass",
+                "mass_balance",
+                "momentum_x",
+                "momentum_y",
+                "kinetic_energy",
+                "enstrophy",
+                "vorticity",
+                "density_nonpositive_fraction",
+                "pressure_nonpositive_fraction",
+            },
             self.datasets[1]: {"amplitude", "phase", "harmonic", "pressure_power"},
         }
         for dataset, runs in self.runs.items():
             steps = 2 if dataset == self.datasets[0] else 3
             for settings, directory, _ in runs:
                 with self.subTest(dataset=dataset, model=settings["model"]["model"]):
-                    report = json.loads((directory / "evaluation" / "metrics.json").read_text())
+                    report = json.loads(
+                        (directory / "evaluation" / "metrics.json").read_text()
+                    )
                     snapshot = json.loads((directory / "data.json").read_text())
                     self.assertEqual(report["trajectories"], 2)
                     self.assertEqual(report["forecast_steps"], steps)
                     self.assertEqual(len(snapshot["membership"]["test"]), 2)
-                    self.assertEqual(set(report["physical_metrics"]["metrics"]), expected[dataset])
-                    with np.load(directory / "evaluation" / "physical_metrics.npz", allow_pickle=False) as archive:
+                    self.assertEqual(
+                        set(report["physical_metrics"]["metrics"]), expected[dataset]
+                    )
+                    with np.load(
+                        directory / "evaluation" / "physical_metrics.npz",
+                        allow_pickle=False,
+                    ) as archive:
                         self.assertEqual(set(archive.files), expected[dataset])
                         for name in archive.files:
                             self.assertEqual(archive[name].shape, (3, 2, steps))
@@ -140,7 +187,9 @@ class WellFullPipelineTests(unittest.TestCase):
                         metric = model["metrics"][f"physical_{name}_final_error"]
                         self.assertGreaterEqual(metric["mean"], 0)
                         self.assertEqual(metric["seed_std"], 0)
-                    self.assertTrue((output / f"{label.lower()}-physical_metrics.npz").is_file())
+                    self.assertTrue(
+                        (output / f"{label.lower()}-physical_metrics.npz").is_file()
+                    )
             self.assertTrue((output / "metrics.csv").is_file())
             self.assertTrue((output / "metrics.png").is_file())
 
@@ -164,7 +213,9 @@ class WellFullPipelineTests(unittest.TestCase):
                     self.assertTrue(list((evaluation / "physics").glob("*.png")))
             aggregate = self.output / dataset / "evaluation"
             for filename in ("rollout.png", "loss.png", "metrics.png"):
-                self.assertEqual((aggregate / filename).read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+                self.assertEqual(
+                    (aggregate / filename).read_bytes()[:8], b"\x89PNG\r\n\x1a\n"
+                )
             self.assertTrue(list((aggregate / "physics").glob("*.png")))
 
     def test_full_training_and_reporting_preserve_every_native_file_byte(self):
@@ -176,6 +227,8 @@ class WellFullPipelineTests(unittest.TestCase):
         Expect: Identical native filenames and bytes afterward.
         Why: Reading fields, masks and frequency metadata must not mutate the authoritative source collection.
         """
-        current = {str(path.relative_to(self.data)): path.read_bytes()
-                   for path in self.data.rglob("*.h5")}
+        current = {
+            str(path.relative_to(self.data)): path.read_bytes()
+            for path in self.data.rglob("*.h5")
+        }
         self.assertEqual(current, self.original)

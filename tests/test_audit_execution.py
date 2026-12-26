@@ -24,7 +24,9 @@ class CompletedResumeArtifactTests(unittest.TestCase):
             directory = Path(temporary) / "artifact" / "runs" / "model"
             directory.mkdir(parents=True)
             (directory / "run.json").write_text(json.dumps({"status": "completed"}))
-            (directory / "result.json").write_text(json.dumps({"test": {"relative_l2": 0.5}}))
+            (directory / "result.json").write_text(
+                json.dumps({"test": {"relative_l2": 0.5}})
+            )
             for selection in ("last", "best"):
                 with self.subTest(selection=selection), ExitStack() as stack:
                     settings = {
@@ -33,15 +35,26 @@ class CompletedResumeArtifactTests(unittest.TestCase):
                     }
                     # Isolate coordinator reuse after existing scientific/data checks pass.
                     returns = {
-                        "_settings": settings, "_run_dir": directory,
-                        "_load_case": object(), "_model": object(),
+                        "_settings": settings,
+                        "_run_dir": directory,
+                        "_load_case": object(),
+                        "_model": object(),
                     }
                     for name, value in returns.items():
-                        stack.enter_context(patch.object(execution, name, return_value=value))
-                    for name in ("_check_devices", "verify_run", "_check_batches", "_normalization_scale"):
+                        stack.enter_context(
+                            patch.object(execution, name, return_value=value)
+                        )
+                    for name in (
+                        "_check_devices",
+                        "verify_run",
+                        "_check_batches",
+                        "_normalization_scale",
+                    ):
                         stack.enter_context(patch.object(execution, name))
                     stack.enter_context(patch.object(execution.pl, "seed_everything"))
-                    with self.assertRaisesRegex((FileNotFoundError, ValueError), "checkpoint"):
+                    with self.assertRaisesRegex(
+                        (FileNotFoundError, ValueError), "checkpoint"
+                    ):
                         execution.run_experiment("unused.json", 0, resume=True)
 
 

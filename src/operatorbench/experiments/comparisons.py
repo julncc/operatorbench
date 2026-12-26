@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 from operatorbench.data.case_data import check_case_paths
 from operatorbench.experiments.experiment_config import (
+    _experiment,
     load_comparison,
     load_experiment,
     selected_case,
@@ -29,6 +30,7 @@ from operatorbench.experiments.inspection import (
     _loss_plot,
 )
 from operatorbench.experiments.execution import run_experiment
+from operatorbench.utils import check_output_tree
 
 
 def _comparison_case(settings, fold, count, *, expected=None):
@@ -78,10 +80,7 @@ def _comparison_model_settings(experiment, comparison, case, name):
     if name != "lsno":
         settings["pretraining"]["enabled"] = False
 
-    with tempfile.TemporaryDirectory(prefix="operatorbench-model-") as temporary:
-        path = Path(temporary) / "config.json"
-        path.write_text(json.dumps(settings))
-        resolved = load_experiment(path)
+    resolved = _experiment(settings, case.path / "config.json", None)
     model = _model(resolved, case)
     del model
     return resolved
@@ -113,7 +112,8 @@ def _comparison_run(
             )
         _progress(settings, f"Reusing completed model run: {directory}")
         return directory
-    with tempfile.TemporaryDirectory(prefix="operatorbench-run-") as temporary:
+    artifact = check_output_tree(selected_case(settings).artifact_path)
+    with tempfile.TemporaryDirectory(prefix=".run-config-", dir=artifact) as temporary:
         path = Path(temporary) / "config.json"
         path.write_text(json.dumps(settings))
         existing = directory.exists()

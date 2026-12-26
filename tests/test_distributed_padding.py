@@ -51,14 +51,14 @@ class RecordPaddedTraining(RecordEpochs):
 def masked_batch(*, static=False):
     """Return two real two-channel trajectories and one zero-target placeholder."""
     context = torch.tensor(
-        [[[2.0, 4.0], [4.0, 12.0]],
-         [[10.0, 20.0], [20.0, 40.0]],
-         [[4.0, 4.0], [8.0, 8.0]]]
+        [
+            [[2.0, 4.0], [4.0, 12.0]],
+            [[10.0, 20.0], [20.0, 40.0]],
+            [[4.0, 4.0], [8.0, 8.0]],
+        ]
     ).reshape(3, 2, 1, 1, 2)
     targets = torch.tensor(
-        [[[4.0, 8.0], [2.0, 12.0]],
-         [[0.0, 0.0], [0.0, 0.0]],
-         [[8.0, 4.0], [4.0, 8.0]]]
+        [[[4.0, 8.0], [2.0, 12.0]], [[0.0, 0.0], [0.0, 0.0]], [[8.0, 4.0], [4.0, 8.0]]]
     ).reshape(3, 2, 1, 1, 2)
     data = (context, targets)
     if static:
@@ -105,12 +105,18 @@ def padding_case(count):
         ids = tuple(f"{label}-{index}" for index in range(len(rows)))
         return RoleData(values, ids, ids, ("padding-source",) * len(rows))
 
-    rows = [[2.0 * (i + 1), float((i + 1) ** 2), float(2 * i + 1)]
-            for i in range(count)]
+    rows = [
+        [2.0 * (i + 1), float((i + 1) ** 2), float(2 * i + 1)] for i in range(count)
+    ]
     return CaseData(
-        "padding-case", Path("."), 0,
+        "padding-case",
+        Path("."),
+        0,
         role("train", [[2.0, 1.0, 0.5], [4.0, 2.0, 1.0]]),
-        role("val", rows), role("test", rows), np.arange(3), 1,
+        role("val", rows),
+        role("test", rows),
+        np.arange(3),
+        1,
     )
 
 
@@ -123,7 +129,7 @@ def analytic_metrics(count):
         expected = [float((index + 1) ** 2), float(2 * index + 1)]
         predictions = [last * 0.5, last * 0.25]
         squared_error = sum((p - t) ** 2 for p, t in zip(predictions, expected))
-        squared_errors.append(squared_error / (2 * 2.0 ** 2))
+        squared_errors.append(squared_error / (2 * 2.0**2))
         ratios.append(math.sqrt(squared_error / sum(t * t for t in expected)))
     return {
         "task_per_step": sum(squared_errors) / count,
@@ -143,7 +149,9 @@ def require_local_network(test):
 def distributed_metrics(count, *, role, batch_size):
     """Execute the real padded loaders and Lightning's distributed reduction."""
     module = RolloutTraining(
-        LastFrameScale(), loss="mse", checkpoint_steps=False,
+        LastFrameScale(),
+        loss="mse",
+        checkpoint_steps=False,
         normalization_scale=torch.tensor([2.0]),
     )
     data = TrajectoryData(
@@ -265,8 +273,11 @@ class MaskedEvaluationTests(unittest.TestCase):
         Expect: An error requires one validity entry per trajectory.
         Why: Broadcasting or truncating validity would silently change held-out membership.
         """
-        for valid in (torch.tensor(True), torch.ones(3, 1, dtype=torch.bool),
-                      torch.ones(2, dtype=torch.bool)):
+        for valid in (
+            torch.tensor(True),
+            torch.ones(3, 1, dtype=torch.bool),
+            torch.ones(2, dtype=torch.bool),
+        ):
             with self.subTest(shape=tuple(valid.shape)):
                 batch = masked_batch()
                 batch["valid"] = valid
@@ -370,15 +381,23 @@ class DistributedPaddingTests(unittest.TestCase):
         require_local_network(self)
         with tempfile.TemporaryDirectory() as directory:
             checkpoint = ModelCheckpoint(
-                dirpath=directory, filename="best", monitor="val/relative_l2_full",
-                mode="min", save_top_k=1,
+                dirpath=directory,
+                filename="best",
+                monitor="val/relative_l2_full",
+                mode="min",
+                save_top_k=1,
             )
             module = RolloutTraining(
-                LastFrameScale(), loss="mse", checkpoint_steps=False,
-                normalization_scale=torch.tensor([2.0]), learning_rate=1e-30,
+                LastFrameScale(),
+                loss="mse",
+                checkpoint_steps=False,
+                normalization_scale=torch.tensor([2.0]),
+                learning_rate=1e-30,
             )
             run = trainer(
-                devices=2, strategy="ddp_fork", enable_checkpointing=True,
+                devices=2,
+                strategy="ddp_fork",
+                enable_checkpointing=True,
                 callbacks=[checkpoint],
             )
             run.fit(
@@ -388,8 +407,11 @@ class DistributedPaddingTests(unittest.TestCase):
                 ),
             )
             saved = torch.load(Path(directory) / "best.ckpt", weights_only=False)
-        state = next(value for key, value in saved["callbacks"].items()
-                     if key.startswith("ModelCheckpoint"))
+        state = next(
+            value
+            for key, value in saved["callbacks"].items()
+            if key.startswith("ModelCheckpoint")
+        )
         expected = analytic_metrics(3)["relative_l2_full"]
         self.assertAlmostEqual(state["best_model_score"].item(), expected, places=6)
 
@@ -407,12 +429,16 @@ class DistributedPaddingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "padded-epochs.json"
             run = trainer(
-                devices=2, strategy="ddp_fork", max_epochs=2,
+                devices=2,
+                strategy="ddp_fork",
+                max_epochs=2,
                 callbacks=[RecordPaddedTraining(path)],
             )
             run.fit(
                 RolloutTraining(
-                    LastFrameScale(), loss="mse", checkpoint_steps=False,
+                    LastFrameScale(),
+                    loss="mse",
+                    checkpoint_steps=False,
                     normalization_scale=torch.tensor([2003.0]),
                 ),
                 datamodule=TrajectoryData(
@@ -426,8 +452,9 @@ class DistributedPaddingTests(unittest.TestCase):
             self.assertEqual([len(rank) for rank in epoch], [5, 5])
             indices = [index for rank in epoch for index in rank]
             self.assertEqual(sorted(set(indices)), list(range(9)))
-            self.assertEqual(sorted(indices.count(index) for index in range(9)),
-                             [1] * 8 + [2])
+            self.assertEqual(
+                sorted(indices.count(index) for index in range(9)), [1] * 8 + [2]
+            )
         self.assertNotEqual(recorded["epochs"][0], recorded["epochs"][1])
         self.assertEqual(len(recorded["weights"]), 2)
         self.assertTrue(all(math.isfinite(weight) for weight in recorded["weights"]))

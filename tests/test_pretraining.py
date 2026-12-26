@@ -31,6 +31,9 @@ from operatorbench.training.rollout_training import (
     TrajectoryData,
     make_trainer,
 )
+from operatorbench.data.trajectories import TrajectoryDataset
+
+from test_training_sources import source_case
 
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[2] / "lsno-bench-github" / "lsno-bench")
@@ -63,12 +66,13 @@ def make_case(train_count=4, val_count=2, test_count=2, frames=4, history=2):
     )
 
 
-def model():
+def model(*, static_channels=0):
     """Make a small LSNO with nonzero transport weights."""
     result = LSNO(
         2,
         1,
         8,
+        static_channels=static_channels,
         shears=(),
         core_width=2,
         core_layers=1,
@@ -248,9 +252,10 @@ class WindowTests(unittest.TestCase):
         """
         case = make_case()
         dataset = data_module(case).loader.dataset
-        torch.testing.assert_close(dataset.trajectories, case.train.trajectories)
+        source = dataset.trajectories.trajectories
+        self.assertIs(source, case.train.trajectories)
         self.assertLess(
-            dataset.trajectories[:, 0, 0, 0, 0].max().item(),
+            source[:, 0, 0, 0, 0].max().item(),
             case.val.trajectories[:, 0, 0, 0, 0].min().item(),
         )
 
@@ -296,17 +301,152 @@ class WindowTests(unittest.TestCase):
             indices.extend(data.loader.sampler)
         self.assertCountEqual(indices, range(8))
 
-    def test_nondivisible_windows_are_rejected(self):
-        """This test aims to verify that distributed pretraining rejects a nondivisible window count.
+    def test_nondivisible_windows_are_padded(self):
+        """This test aims to verify that distributed pretraining pads an uneven window count.
 
         Test ID: PT06
         Given: Six train windows and four ranks.
-        When: Set up the pretraining data module.
-        Expect: A ValueError identifies six windows and world size four.
-        Why: Padding the sampler would repeat a training pair.
+        When: Interleave all four rank assignments in their shared global order.
+        Expect: Every original index appears before two repeated prefix assignments.
+        Why: Equal rank lengths must synchronize optimization without dropping training windows.
         """
-        with self.assertRaisesRegex(ValueError, "6 windows.*world_size 4"):
-            data_module(make_case(train_count=3), world_size=4)
+        case = make_case(train_count=3)
+        shards = [
+            list(data_module(case, world_size=4, rank=rank).loader.sampler)
+            for rank in range(4)
+        ]
+        self.assertEqual([len(shard) for shard in shards], [2, 2, 2, 2])
+        ordered = [index for group in zip(*shards) for index in group]
+        self.assertCountEqual(ordered[:6], range(6))
+        self.assertEqual(ordered[6:], ordered[:2])
+
+    def test_generated_source_case_uses_all_one_step_starts(self):
+        """This test aims to verify that pretraining unwraps an eager generated SourceCase.
+
+        Test ID: PT42
+        Given: Two saved generated training trajectories, three frames and history one.
+        When: Build pretraining data directly from the SourceCase.
+        Expect: Four windows with each saved frame followed by exactly its next frame.
+        Why: Generated and external sources must share the same teacher-forced objective.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            case = source_case(Path(directory))
+            dataset = data_module(case).loader.dataset
+            self.assertEqual(len(dataset), 4)
+            for index in range(4):
+                trajectory, start = divmod(index, 2)
+                context, target = dataset[index]
+                torch.testing.assert_close(
+                    context,
+                    case.eager.train.trajectories[trajectory, start : start + 1],
+                )
+                torch.testing.assert_close(
+                    target,
+                    case.eager.train.trajectories[trajectory, start + 1 : start + 2],
+                )
+
+    def test_lazy_setup_never_reads_trajectory_values(self):
+        """This test aims to verify that pretraining setup uses lazy membership metadata only.
+
+        Test ID: PT43
+        Given: A real local Well SourceCase and trajectory reads that deliberately fail.
+        When: Set up one-step pretraining windows.
+        Expect: Setup succeeds with four windows and no trajectory access.
+        Why: Setup must neither materialize the collection nor inspect held-out values.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            case = source_case(Path(directory), well=True)
+            with patch.object(
+                TrajectoryDataset, "__getitem__", side_effect=AssertionError("read")
+            ):
+                data = data_module(case)
+            self.assertEqual(len(data.loader.dataset), 4)
+
+    def test_lazy_iteration_reads_only_training_role(self):
+        """This test aims to verify that lazy pretraining never fetches held-out trajectories.
+
+        Test ID: PT44
+        Given: Official Well roles with held-out access configured to fail immediately.
+        When: Consume every pretraining batch.
+        Expect: Only training datasets are accessed and all four one-step windows are returned.
+        Why: External-source pretraining must preserve official membership without leakage.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            case = source_case(Path(directory), well=True)
+            original = TrajectoryDataset.__getitem__
+            reads = []
+
+            def train_only(dataset, index):
+                self.assertIs(dataset, case.train)
+                reads.append(index)
+                return original(dataset, index)
+
+            with patch.object(TrajectoryDataset, "__getitem__", train_only):
+                data = data_module(case)
+                samples = sum(len(context) for context, _ in data.loader)
+            self.assertEqual(samples, 4)
+            self.assertCountEqual(reads, [0, 1])
+
+    def test_static_fields_follow_each_training_window(self):
+        """This test aims to verify that eager pretraining retains per-trajectory conditioning.
+
+        Test ID: PT45
+        Given: Separate role geometry tensors and two starting windows per training trajectory.
+        When: Fetch every pretraining window directly.
+        Expect: Each sample includes the unchanged geometry of its training trajectory.
+        Why: Stationary inputs must stay paired with their source across shifted histories.
+        """
+        case = make_case()
+        roles = {}
+        for name in ("train", "val", "test"):
+            role = getattr(case, name)
+            static = torch.arange(len(role.trajectories), dtype=torch.float32)
+            static = static.reshape(-1, 1, 1, 1).expand(-1, 8, 8, 1).clone()
+            roles[name] = replace(role, static_fields=static)
+        case = replace(case, **roles)
+        dataset = data_module(case).loader.dataset
+        for index in range(8):
+            _, target, static = dataset[index]
+            torch.testing.assert_close(static, case.train.static_fields[index // 2])
+            self.assertEqual(target.shape[0], 1)
+
+    def test_loader_controls_reach_common_builder(self):
+        """This test aims to verify that pretraining forwards every loader execution control.
+
+        Test ID: PT46
+        Given: Explicit worker, pinning, persistence, prefetch, context and rank settings.
+        When: Set up pretraining with the common eager builder captured.
+        Expect: All controls arrive unchanged, with one-step targets and stride one.
+        Why: Lazy and eager pretraining need the same configurable transfer and worker behavior.
+        """
+        case = make_case()
+        data = PretrainingData(
+            case,
+            batch_size=3,
+            workers=2,
+            seed=19,
+            pin_memory=True,
+            persistent_workers=False,
+            prefetch_factor=3,
+            multiprocessing_context="spawn",
+        )
+        data.trainer = SimpleNamespace(world_size=4, global_rank=2)
+        with patch("operatorbench.training.rollout_training.make_loaders") as builder:
+            data.setup("fit")
+        builder.assert_called_once_with(
+            case,
+            batch_size=3,
+            workers=2,
+            seed=19,
+            world_size=4,
+            rank=2,
+            pin_memory=True,
+            persistent_workers=False,
+            prefetch_factor=3,
+            multiprocessing_context="spawn",
+            rollout_steps=1,
+            window_stride=1,
+        )
 
     def test_overlapping_groups_are_rejected(self):
         """This test aims to verify that pretraining rejects a train group shared with validation.
@@ -328,6 +468,58 @@ class WindowTests(unittest.TestCase):
 
 
 class PretrainingTests(unittest.TestCase):
+    def test_static_pretraining_normalizes_only_dynamic_fields(self):
+        """This test aims to verify that normalized pretraining preserves static model inputs.
+
+        Test ID: PT47
+        Given: Zero transport, histories two, next targets four, scale two and a binary mask.
+        When: Compute the one-step MSE and capture the actual LSNO input.
+        Expect: Dynamic inputs are one, the mask is unchanged and normalized loss is one.
+        Why: Geometry must condition transport without entering the forecast scale or target loss.
+        """
+        original = model(static_channels=1)
+        torch.nn.init.zeros_(original.warp.proj[-1].weight)
+        torch.nn.init.zeros_(original.warp.proj[-1].bias)
+        module = TransportPretraining(
+            original, loss="mse", normalization_scale=torch.tensor([2.0])
+        )
+        context = torch.full((2, 2, 8, 8, 1), 2.0)
+        target = torch.full((2, 1, 8, 8, 1), 4.0)
+        static = torch.zeros((2, 8, 8, 1))
+        static[:, :, 3:] = 1
+        captured = []
+        handle = original.register_forward_pre_hook(
+            lambda _, inputs: captured.append(inputs[0].detach().clone())
+        )
+        try:
+            with patch.object(module, "log_dict"):
+                loss = module.training_step((context, target, static), 0)
+            torch.testing.assert_close(captured[0][:, :2], torch.ones((2, 2, 8, 8)))
+            torch.testing.assert_close(captured[0][:, 2:], static.permute(0, 3, 1, 2))
+            torch.testing.assert_close(loss, torch.tensor(1.0), rtol=1e-5, atol=1e-5)
+        finally:
+            handle.remove()
+            module.joint_model()
+
+    def test_pretraining_rejects_malformed_batch_structure(self):
+        """This test aims to verify that pretraining rejects ambiguous batch fields.
+
+        Test ID: PT48
+        Given: A batch missing its target, with an extra fourth tensor, or mapping form.
+        When: Compute a transport pretraining step.
+        Expect: ValueError names context, targets and optional static fields.
+        Why: Unexpected batch structure must not silently discard scientific inputs.
+        """
+        module = TransportPretraining(model(), loss="mse")
+        value = torch.ones((1, 2, 8, 8, 1))
+        try:
+            for batch in ((value,), (value, value, value, value), {"data": value}):
+                with self.subTest(batch_type=type(batch).__name__):
+                    with self.assertRaisesRegex(ValueError, "context, targets"):
+                        module.training_step(batch, 0)
+        finally:
+            module.joint_model()
+
     def test_nonfinite_backward_stops_before_optimizer_update(self):
         """This test aims to verify that transport pretraining rejects nonfinite gradients before updating weights.
 
@@ -884,10 +1076,11 @@ class PretrainingTests(unittest.TestCase):
         """This test aims to verify that one pretraining update matches the reference.
 
         Test ID: PT16
-        Given: Identical LSNO models and all training windows in the same seeded order.
+        Given: Identical LSNO models and the same explicit shared-loader window order.
         When: Run one teacher-forced pretraining epoch in each implementation.
         Expect: Corresponding warp parameters agree within float32 tolerance.
-        Why: The reference defines the transport-stage objective and Adam update.
+        Why: The reference defines the transport-stage objective and Adam update;
+            identical order also prevents roundoff differences in the constant stream gauge.
         """
         torch.manual_seed(44)
         case = make_case()
@@ -902,17 +1095,18 @@ class PretrainingTests(unittest.TestCase):
                 module,
                 datamodule=PretrainingData(case, batch_size=8, workers=0, seed=17),
             )
-        torch.manual_seed(17)
-        reference.pretrain_warp(
-            expected,
-            case.train.trajectories,
-            case.history,
-            1,
-            8,
-            0.001,
-            "fno",
-            lambda text: None,
-        )
+        order = torch.tensor(list(data_module(case).loader.sampler))
+        with patch.object(reference.torch, "randperm", return_value=order):
+            reference.pretrain_warp(
+                expected,
+                case.train.trajectories,
+                case.history,
+                1,
+                8,
+                0.001,
+                "fno",
+                lambda text: None,
+            )
         for (name, parameter), (_, other) in zip(
             actual.warp.named_parameters(), expected.warp.named_parameters()
         ):

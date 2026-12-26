@@ -546,31 +546,33 @@ class LSNOTests(unittest.TestCase):
         Expect: ValueError names w_align and requires a nonnegative coefficient.
         Why: An invalid alignment objective must fail before launching training.
         """
-        with self.assertRaisesRegex(ValueError, "w_align must be finite and nonnegative"):
+        with self.assertRaisesRegex(
+            ValueError, "w_align must be finite and nonnegative"
+        ):
             LSNO(1, 1, 8, w_align=-0.2)
 
     def test_zero_velocity_weight_is_accepted(self):
         """This test aims to verify that LSNO accepts a disabled velocity penalty.
 
         Test ID: LM28
-        Given: A velocity coefficient of zero.
+        Given: A velocity coefficient of zero on an 8x8 grid with two warp modes.
         When: Construct a model.
         Expect: Its velocity coefficient remains zero.
         Why: Turning off regularization is a valid experiment setting.
         """
-        model = LSNO(1, 1, 8, w_v=0)
+        model = LSNO(1, 1, 8, warp_modes=2, w_v=0)
         self.assertEqual(model.w_v, 0.0)
 
     def test_zero_alignment_weight_is_accepted(self):
         """This test aims to verify that LSNO accepts a disabled alignment loss.
 
         Test ID: LM29
-        Given: An alignment coefficient of zero.
+        Given: An alignment coefficient of zero on an 8x8 grid with two warp modes.
         When: Construct a model.
         Expect: Its alignment coefficient remains zero.
         Why: Joint training can use prediction loss without an alignment term.
         """
-        model = LSNO(1, 1, 8, w_align=0)
+        model = LSNO(1, 1, 8, warp_modes=2, w_align=0)
         self.assertEqual(model.w_align, 0.0)
 
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA is unavailable")

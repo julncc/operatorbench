@@ -22,6 +22,7 @@ from operatorbench.experiments.run_data import (
 from operatorbench.experiments.runtime import (
     _check_coordinator_environment,
     _check_devices,
+    _check_run_directory,
     _launch,
     _preparation_lock,
     _progress,
@@ -30,6 +31,8 @@ from operatorbench.experiments.runtime import (
     _status,
 )
 from operatorbench.experiments.inspection import _inspection_images, _loss_plot
+from operatorbench.utils import check_output_tree
+from operatorbench.visualization.run_plots import save_pretraining_plot
 
 
 def _settings(path, case_index):
@@ -37,7 +40,8 @@ def _settings(path, case_index):
 
 
 def _pretrain(settings, directory, *, resume):
-    stage = directory / "pretraining"
+    directory = check_output_tree(directory)
+    stage = check_output_tree(directory / "pretraining", root=directory)
     if not stage.exists():
         create_pretraining(directory)
     status = _status(stage)
@@ -71,8 +75,11 @@ def _pretrain(settings, directory, *, resume):
 
 
 def _execute(settings, directory, *, resume, inspection_count=None):
+    directory = check_output_tree(directory)
     if settings["pretraining"]["enabled"]:
         _pretrain(settings, directory, resume=resume)
+        _progress(settings, "Generating pretraining diagnostic plot")
+        save_pretraining_plot(directory, settings["training"]["loss"])
     else:
         _progress(settings, "Transport pretraining is disabled")
     _progress(settings, "Starting joint training")
@@ -85,7 +92,9 @@ def _execute(settings, directory, *, resume, inspection_count=None):
         del case
     checkpoint = _checkpoint(settings, directory)
     _progress(settings, f"Starting test evaluation using {checkpoint}")
-    with tempfile.TemporaryDirectory(prefix="operatorbench-test-") as temporary:
+    with tempfile.TemporaryDirectory(
+        prefix=".test-evaluation-", dir=directory
+    ) as temporary:
         output = Path(temporary) / "metrics.json"
         _launch(directory, "test", output=output)
         with output.open(encoding="utf-8") as file:
@@ -118,6 +127,7 @@ def run_experiment(
     settings = _settings(path, case_index)
     _check_devices(settings["execution"])
     directory = _run_dir(settings)
+    _check_run_directory(settings, directory)
     with _preparation_lock(directory.parent.parent):
         if resume:
             verify_run(directory, settings)

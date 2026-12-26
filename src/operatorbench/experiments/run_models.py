@@ -61,7 +61,9 @@ def _model(settings, case):
             raise ValueError("FNO requires an even data height")
     else:
         if params["static_channels"] != len(case.layout.static_channels):
-            raise ValueError("model static_channels must match the data static channels")
+            raise ValueError(
+                "model static_channels must match the data static channels"
+            )
         if params["channels_per_frame"] != channels:
             raise ValueError("model channels_per_frame must match the data channels")
         if (height, width) != grid_shape(params["grid_size"], "model grid_size"):

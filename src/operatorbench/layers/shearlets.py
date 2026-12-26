@@ -148,8 +148,7 @@ def shearlet_basis(size, *, reference_size=None, shears=None):
         keep = torch.ones_like(radius)
     else:
         keep = (
-            (ky.abs() < reference_shape[0] // 2)
-            & (kx.abs() < reference_shape[1] // 2)
+            (ky.abs() < reference_shape[0] // 2) & (kx.abs() < reference_shape[1] // 2)
         ).float()
     basis = torch.zeros(
         (len(windows), 4, *radius.shape), dtype=torch.complex64, device="cpu"

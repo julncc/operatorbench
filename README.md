@@ -85,6 +85,15 @@ separate `source.data_path` for the downloaded collection. Set these paths to
 absolute locations to use another filesystem. The full array trains 15 cases × 5 folds × 3 models, or
 225 model runs.
 
+Raw Well HDF5 files are opened read-only. Metrics, predictions, plots, GIFs,
+checkpoints, logs and temporary report/configuration files stay in the declared
+output tree. Training, resume and report entry points check existing destinations
+before writing. Symbolic links, including dangling links and links within the
+output tree, and multiply linked files are rejected. These checks also protect
+individual files inside nested folders. Report files are published by atomic
+replacement. Use ordinary directories and independent files for experiment
+outputs; raw source and output trees must not overlap.
+
 For a single-case example, run:
 
 ```sh
@@ -128,8 +137,10 @@ allocation to the cluster. SLURM schedules each job independently and may
 place jobs on the same physical node unless the allocation prevents it. Each
 job must see its allocated GPUs. Each case uses one node and Lightning creates its
 local workers; distributing one model over several nodes is not implemented.
-The shared filesystem must support advisory file locks. Coordinators lock each
-preparation during generation and prevent simultaneous updates to a run. Run
+The shared filesystem must support advisory file locks. Coordinators lock the
+preparation's parent directory during generation and validation, without creating
+a sibling lock file. Sibling preparations serialize during that phase; their
+training stages remain independent. Run locks prevent simultaneous updates. Run
 directories and results are not silently overwritten.
 
 For multiple devices, the runner gives Lightning an explicit local
@@ -170,16 +181,21 @@ Joint training uses no joint checkpoint for a new run. With `--resume`, it
 checks only that model and fold's `checkpoints/last.ckpt`; if absent, joint
 training starts without a joint checkpoint. Transport pretraining uses only
 the same run's `pretraining/checkpoints/last.ckpt`. Evaluation uses the
-selected checkpoint in the same run. Checkpoint links must resolve within the
-appropriate stage's checkpoint directory. The worker logs the selected resume
-paths. A checkpoint copied into that directory cannot be identified as belonging
-to a different run from its path alone.
+selected checkpoint in the same run. Managed runs require ordinary, independently
+stored checkpoint files in the appropriate stage's checkpoint directory. The
+worker logs the selected resume paths. A checkpoint copied into that directory
+cannot be identified as belonging to a different run from its path alone.
 
 Training and pretraining metrics are saved as CSV files in each stage's
 `metrics/` folder. Each trained model also saves `plots/loss.png`: one panel
 compares train and validation prediction losses per step, and another shows
 validation full-rollout relative L2. This comparison workflow saves scalar test
 metrics; the Well driver below adds complete per-trajectory and per-step reports.
+Enabled transport pretraining also saves `plots/pretraining.png`, with separate
+panels for total objective, one-step prediction loss and the already-weighted
+velocity penalty. It is written after pretraining completes, before joint
+training starts, and regenerated when plotting a saved run. Pretraining and joint
+training retain separate epoch axes and independently replace resumed log tails.
 Eight-GPU and multi-node SLURM execution have not been tested here.
 
 For generated data, each local worker loads all three roles into host memory. For 1,280
@@ -218,7 +234,9 @@ LSNO separately for each dataset and requested seed, with independent weights,
 train-only max-absolute scales and outputs. The default seeds are `17 29 43`;
 `--seeds` accepts any nonempty list of distinct integers from 0 to 4294967295.
 Use `--seeds 17` for one trial. All trials use the same official assignments,
-with no pretraining or cross-validation. Each model selects the checkpoint with
+with no cross-validation. Pretraining is disabled by default; add
+`--pretrain-epochs 10` to fit LSNO's transport for ten one-step epochs before
+joint training. FNO and SNO train directly. Each model selects the checkpoint with
 the best validation full-rollout relative L2.
 All three Helmholtz models receive the stationary mask as an additional input.
 Native rectangular grids are preserved without cropping, padding or resampling.
@@ -261,7 +279,7 @@ where `MODEL` is `fno`, `sno` or `lsno`:
 | Output | Contents |
 | --- | --- |
 | `result.json`, `normalization.json`, `data.json`, `checkpoints/` | Runner metrics, training scales, exact official membership and learned weights |
-| `plots/` | Training/validation loss curves and one forecast example per development role |
+| `plots/` | Joint loss curves, optional `pretraining.png` diagnostics and one forecast example per development role |
 | `evaluation/metrics.json` | Population means and standard deviations of full-rollout relative L2, L1/L2 norms, per-step relative L2 and final-frame diagnostics |
 | `evaluation/per_trajectory.csv` | Record/group IDs and full-rollout relative L2, L1 and L2 for every test trajectory |
 | `evaluation/per_step.csv`, `evaluation/metrics.png` | Error curve across the complete forecast horizon and final-frame summary |
@@ -273,6 +291,9 @@ The corresponding campaign directory,
 contains combined `metrics.json`, `per_trajectory.csv`, `per_step.csv` and
 `metrics.png` for all three models. `loss.png` and `loss_curves.csv` compare
 training loss, validation loss and validation full-rollout relative L2.
+When LSNO pretraining is enabled, `pretraining.png` compares its three transport
+diagnostics, and `loss_curves.csv` includes their `pretrain/` rows on the
+pretraining epoch axis. Models without that stage contribute no pretraining rows.
 Its `plots/` contains matched reference/FNO/SNO/LSNO prediction and error PNGs
 and GIFs for the same selected test trajectories and channels. Exact saved
 source, task, ordered test membership and channel layout must agree before
@@ -289,6 +310,7 @@ contains the seed-averaged reports:
 | `rollout.png`, `fno-rollout.png`, `sno-rollout.png`, `lsno-rollout.png` | Combined and individual error curves with markers and trajectory mean ± standard deviation error bars; lower bars stop at zero |
 | `metrics.png` | Model comparison table with mean ± standard deviation across seeds |
 | `loss.png`, `loss_curves.csv` | Training/validation comparisons averaged over seeds, with seed standard deviation |
+| `pretraining.png` | Enabled LSNO pretraining diagnostics, mean ± population standard deviation across seeds; numerical curves are included in `loss_curves.csv` |
 | `MODEL-per_trajectory_step_errors_mean.npy` | Each test trajectory's error curve averaged across seeds |
 
 The two sources of variation are kept separate. For scalar metrics, first
@@ -419,7 +441,10 @@ acoustic diagnostics above use the fluid mask. Relative L2 divides the flattened
 by the reference norm. L1 and L2 are full-forecast norms, not MAE or RMSE.
 Within-seed summaries weight trajectories equally, with population standard
 deviations. Final-frame mean squared field and peak/reference-peak ratios are
-descriptive diagnostics, not conservation laws.
+descriptive diagnostics, not conservation laws. Each trajectory's peak ratio
+averages only channels with a nonzero reference peak. Zero reference channels
+remain included in mean square and all forecast errors. An entirely zero
+reference frame has no defined peak ratio.
 
 Each model report makes a second complete test pass after the runner's scalar
 test evaluation, processing one trajectory at a time. `--plot-count N` limits test
@@ -428,7 +453,7 @@ field rendering only; `--plot-count 0` still evaluates every test trajectory.
 every full physical-unit forecast as `evaluation/predictions/trajectory-NNNN.npy`
 with axes `(forecast_step, x, y, channel)`; the test index is mapped to its record
 ID in `per_trajectory.csv`. Forecast arrays are not exported by default.
-Only the selected comparison forecasts are cached temporarily on disk and
+Only the selected comparison forecasts are cached temporarily inside the output tree and
 removed after reporting, including on report failure. Comparison rendering
 reuses these predictions rather than running a third inference pass.
 Explicit report reruns replace matching files; use a fresh output root to avoid
@@ -493,18 +518,22 @@ trajectory per loading worker, reusing it across consecutive batches. There is
 no full-dataset tensor or expanded-window cache. `execution.workers`, `pin_memory`, `persistent_workers`,
 `prefetch_factor` and `multiprocessing_context` control loading. Prefetch defaults
 to one batch per worker, and workers persist by default when enabled. The
-example uses zero workers, which works with the current reader on every
-supported start method. Spawn/forkserver loading workers currently reject the
-reader's unpicklable metadata; supported fork workers need an application where
-fork is appropriate. Choose loading controls for your server and measure I/O.
+example uses zero workers. Well loading also supports spawn, forkserver and
+fork workers where the platform provides them. Spawn/forkserver serialize only
+the source configuration and fixed file index; each worker opens files on demand.
+Use a guarded entry point (`if __name__ == "__main__":`) when launching workers
+from a Python script. Choose loading controls for your server and measure I/O.
 Each read still loads all stored fields/times before selection, so bounded
 prefetch does not make individual HDF5 reads smaller.
 Use `training.rollout_steps` and `training.window_stride` to select
 [sliding training windows](#sliding-training-windows) from the available prefix.
 
-Well transport pretraining is explicitly rejected until efficient random-window
-reads are implemented. Generated cases continue to support pretraining and
-cross-validation through their per-case split/fold settings.
+LSNO transport pretraining supports both generated and Well sources. Enable it
+with `"pretraining": {"enabled": true, "epochs": 10}`. It uses every one-step
+window from the training role, sharing each source read within a batch and
+retaining one recent trajectory per lazy worker. Static conditioning remains
+unchanged. Generated cases retain cross-validation through their per-case
+split/fold settings; Well cases retain their official assignments.
 
 ## Data scaling
 
@@ -599,7 +628,8 @@ The curve averages each trajectory's relative L2 at each forecast step. Its
 error bars are placed at the curve markers and show one population standard deviation across test trajectories;
 their lower ends stop at zero. The table shows means and standard deviations
 across trajectories for one-step and final-step relative L2, final mean square,
-and the per-trajectory peak ratio averaged over channels. For vorticity cases,
+and the per-trajectory peak ratio averaged over channels with nonzero reference
+peaks. For vorticity cases,
 the mean-square entry is enstrophy, defined as half the mean squared vorticity.
 Statistics and plots use physical units. With one test trajectory, all reported
 standard deviations are zero. Mean square and enstrophy values, including their
@@ -693,8 +723,8 @@ diffusion-data/
 `operatorbench.data.data_config` defines a per-case source, membership policy and
 forecast task. It supports generated Datum sources and the two supported Well
 datasets. The experiment runner consumes these declarations through
-`load_source_case`. Generated experiments retain eager loading and transport
-pretraining; Well rollout training loads complete trajectories on demand.
+`load_source_case`. Generated experiments retain eager loading; Well joint
+training and transport pretraining load complete trajectories on demand.
 
 ```python
 from operatorbench.data.data_config import parse_case_config
@@ -848,7 +878,8 @@ Generated preparation remains eager on disk; only its adaptation is deferred
 until access. Dataset memory and process serialization also depend on its
 callback. The rollout loaders and train-only fitting below can consume these
 datasets. The runner uses this on-demand path for Well sources and eager
-tensors for generated sources. Random-window Well pretraining is not supported.
+tensors for generated sources. Transport pretraining uses the same source path
+with a one-step forecast and stride one, sharing reads across adjacent windows.
 
 ### Batching on-demand trajectories
 
@@ -909,11 +940,11 @@ the source storage and available host memory; these controls do not eliminate
 the Well reader's complete-trajectory I/O.
 
 Spawn/forkserver need picklable reader callbacks and are checked before workers
-start. The current `WellCollection.read` and mappings of Datum records contain
-immutable mappings that cannot be pickled. Use zero workers, or fork workers
-where that start method is appropriate for the application. Fork worker reads
-are tested on Linux; picklable readers are also tested with spawn. The loader
-returns a clear setup error for incompatible readers instead of launching a
+start. `WellCollection.read` supports these contexts by serializing its fixed
+file index and source configuration, preserving official membership. Mappings
+of already loaded Datum records still contain immutable mappings that cannot
+be pickled; use zero workers or appropriate fork workers for those readers.
+The loader returns a clear setup error for incompatible readers instead of launching a
 worker that fails later. Server GPU throughput has not been measured.
 
 Role references must be disjoint in record and scientific-group identity.
@@ -927,8 +958,7 @@ with its own `rank`. Final partial batches are retained. The generated tensor lo
 and its existing pretraining path remain available.
 Validation and test accumulate float64 metric sums and unique-trajectory counts,
 then synchronize them once per epoch before division and checkpoint selection.
-The separate transport-only pretraining stage still requires its one-step
-window count to divide the device count.
+Transport-only pretraining uses the same padded training sampler.
 
 ### Fitting normalization from training trajectories
 
@@ -1322,6 +1352,15 @@ Each value scales by its current/reference axis ratio. Defaults are
 `(4 * height / 256, 4 * width / 256)` pixels; square grids retain the scalar
 behavior.
 
+Construction checks transport settings against the current grid. With
+`warp_modes=m`, height must be at least `2*m` and `width//2 + 1` must be at
+least `m`. An 8×8 grid supports at most four warp modes; the default eight
+requires a square grid of at least 16×16. The Gaussian radius
+`ceil(3 * effective_sigma)` must fit within each corresponding axis after
+scaling from the training grid. Incompatible settings raise a configuration
+error during construction, before comparison training starts. Modes and
+smoothing scales are never reduced automatically.
+
 ## Stream-function warp
 
 `StreamWarp` predicts periodic stream functions, converts them into velocity
@@ -1487,8 +1526,9 @@ With `T` selected frames, history `H`, training rollout `R` and start stride `S`
 the starts are `0, S, 2*S, ...` while `start + H + R <= T`. Each training
 trajectory supplies `floor((T - H - R) / S) + 1` windows. The example therefore
 has 81 windows per trajectory, with starts 0 through 80. Validation and test
-each retain one fixed 90-step forecast per trajectory. Every complete window
-selected by the stride is used once per epoch; larger strides reduce the work.
+each retain one fixed 90-step forecast per trajectory. Every original complete
+window selected by the stride is retained; distributed padding may add prefix
+repeats. Larger strides reduce the work.
 More windows mean more optimizer updates per epoch, so compare training budgets
 by updates or elapsed time as well as epochs.
 
@@ -1584,7 +1624,11 @@ remains to be added.
 For LSNO, this optional stage fits only the warp before joint training. It
 uses every one-step window from the saved training trajectories. With 50 frames
 and a history of 10, each trajectory supplies 40 windows. Validation and test
-trajectories do not contribute windows or optimizer updates.
+trajectories do not contribute windows or optimizer updates. `PretrainingData`
+accepts either eager `CaseData` or a `SourceCase`, including lazy Well data.
+It forwards the same pin-memory, persistence, prefetch and process-context
+controls as joint training. Setup checks held-out membership metadata for
+separation without iterating held-out trajectories.
 
 ```python
 from pathlib import Path
@@ -1592,10 +1636,11 @@ from operatorbench.models import LSNO
 from operatorbench.training.transport_pretraining import PretrainingData, TransportPretraining, make_pretrainer
 from operatorbench.training.rollout_training import RolloutTraining, TrajectoryData, make_trainer
 
-# `case` is a loaded Datum case. Seed Lightning before constructing the model.
+# `case` is a SourceCase from load_source_case. Seed Lightning before model creation.
 run_dir = Path("runs/diffusion-lsno")
-model = LSNO(history=case.history, channels_per_frame=case.train.trajectories.shape[-1],
-             grid_size=case.train.trajectories.shape[2])
+model = LSNO(history=case.history, channels_per_frame=case.layout.shape[-1],
+             grid_size=case.layout.shape[1:3],
+             static_channels=len(case.layout.static_channels))
 pretraining = TransportPretraining(model, loss="relative_l2", learning_rate=0.001)
 try:
     pretrainer = make_pretrainer(
@@ -1624,13 +1669,15 @@ penalty. The default is one tenth of `joint_epochs`, at least one; set
 `pretrain_epochs` explicitly to override it. Metrics and the latest checkpoint
 are saved under the pretraining output directory. Use separate directories for
 the two stages. Pretraining can resume with `ckpt_path` passed to `fit`, using
-the same model, data and settings.
+the same model, data and settings. Dynamic histories and targets use the run's
+saved train-only scales. Optional static fields condition transport unchanged;
+they are neither normalized nor forecast targets.
 
 The stage modifies the supplied model in place. `joint_model()` restores the
 core's original trainability, turns off warp-only mode, and returns the model.
-Joint training starts its own optimizer. The number of training windows must be
-divisible by the number of ranks; no windows are padded or dropped. Batch size
-is per rank. For 1,024 trajectories and the settings above, there are 40,960
+Joint training starts its own optimizer. Uneven training window counts repeat
+the seeded order's prefix to give each rank equal work, retaining every original
+window. Batch size is per rank. For 1,024 trajectories and the settings above, there are 40,960
 windows and 1,280 updates per pretraining epoch across eight ranks.
 
 ## Rollout and losses

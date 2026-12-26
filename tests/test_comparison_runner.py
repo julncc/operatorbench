@@ -975,14 +975,18 @@ class LossSeriesTests(unittest.TestCase):
         """This test aims to verify that plot_saved_run does not modify an active run's plots.
 
         Test ID: CR22
-        Given: A model run whose coordinator holds the run lock.
+        Given: A model run whose coordinator holds the run lock, with valid settings/path checks stubbed.
         When: Request plots for that run.
         Expect: A RuntimeError reports that another coordinator is using the run.
         Why: Plotting and training must not publish conflicting images and provenance.
         """
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            with runtime._run_lock(directory):
+            with (
+                runtime._run_lock(directory),
+                patch.object(inspection, "load_experiment", return_value={}),
+                patch.object(inspection, "_check_run_directory"),
+            ):
                 with self.assertRaisesRegex(RuntimeError, "another coordinator"):
                     inspection.plot_saved_run(directory, trajectories_per_role=1)
 

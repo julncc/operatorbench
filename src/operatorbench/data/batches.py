@@ -598,9 +598,10 @@ def make_trajectory_loaders(
     needed for the current batch and queued model batches.
 
     Spawn/forkserver require picklable readers and are checked before workers
-    start. Current WellCollection.read and mappings of Datum Records contain
-    immutable mappings that do not pickle; workers=0 works, as do supported fork
-    workers when appropriate for the application. No start method is forced.
+    start. WellCollection.read serializes its source configuration and fixed
+    file index; each worker opens HDF5 files on demand. Mappings of Datum Records
+    still contain immutable mappings that do not pickle. No start method is
+    forced.
     rollout_steps and window_stride affect training only, as in make_loaders.
     Validation and test each retain one fixed full forecast per trajectory.
     """

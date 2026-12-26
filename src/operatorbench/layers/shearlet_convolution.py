@@ -35,7 +35,9 @@ class ShearletConv2d(nn.Module):
         self.size = size if isinstance(size, int) else self.shape
         reference = size if reference_size is None else reference_size
         reference_shape = grid_shape(reference, "reference_size")
-        self.reference_size = reference if isinstance(reference, int) else reference_shape
+        self.reference_size = (
+            reference if isinstance(reference, int) else reference_shape
+        )
         self.shears = (
             default_shears(self.reference_size) if shears is None else tuple(shears)
         )

@@ -584,20 +584,22 @@ class ExperimentConfigTests(unittest.TestCase):
         self.assertFalse(case.source.data_path.exists())
         self.assertFalse(case.artifact_path.exists())
 
-    def test_well_pretraining_is_rejected(self):
-        """This test aims to verify that a Well case cannot enable transport-window pretraining.
+    def test_well_pretraining_is_accepted_without_reading_sources(self):
+        """This test aims to verify that LSNO transport pretraining accepts Well declarations.
 
         Test ID: EC37
         Given: A generated case and a Well case with global pretraining enabled.
-        When: Load the experiment.
-        Expect: A ValueError requires pretraining.enabled=False.
-        Why: Random temporal windows must not reread complete HDF5 trajectories.
+        When: Load the experiment while selecting either source kind.
+        Expect: Pretraining remains enabled and the absent native directory stays absent.
+        Why: The source format must not prohibit the same model's transport stage.
         """
         self.config["data"]["cases"].append(self.well_case())
-        with self.assertRaisesRegex(
-            ValueError, "Well cases require pretraining.enabled=False"
-        ):
-            self.load()
+        for name in (self.config["data"]["cases"][0]["name"], "well"):
+            with self.subTest(case=name):
+                self.config["run"].update(case=name, fold=0)
+                settings = self.load()
+                self.assertTrue(settings["pretraining"]["enabled"])
+                self.assertFalse((self.path.parent / "raw/well").exists())
 
     def test_default_selection_uses_first_case_and_its_first_fold(self):
         """This test aims to verify that omitted run selection follows explicit case ordering.

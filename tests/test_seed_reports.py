@@ -39,26 +39,56 @@ def report_fixture(root):
     reports = {}
     for seed_index, (seed, matrix) in enumerate(matrices.items()):
         report = {
-            "seed": seed, "dataset": case.name, "trajectories": 2,
-            "history": 2, "forecast_steps": 3, "models": {},
+            "seed": seed,
+            "dataset": case.name,
+            "trajectories": 2,
+            "history": 2,
+            "forecast_steps": 3,
+            "models": {},
         }
         for label in ("FNO", "SNO", "LSNO"):
             directory = root / f"seed-{seed}" / "runs" / label.lower()
-            parameters = ({"in_channels": 5, "out_channels": 2} if label == "FNO" else
-                          {"history": 2, "channels_per_frame": 2, "static_channels": 1,
-                           "grid_size": [2, 3], "shears": []})
+            parameters = (
+                {"in_channels": 5, "out_channels": 2}
+                if label == "FNO"
+                else {
+                    "history": 2,
+                    "channels_per_frame": 2,
+                    "static_channels": 1,
+                    "grid_size": [2, 3],
+                    "shears": [],
+                }
+            )
             configuration = {
-                "data": {"workers": 1, "cases": [{
-                    "name": case.name, "artifact_path": str(directory.parent),
-                    "source": snapshot["source"], "split": snapshot["split"],
-                    "task": snapshot["task"], "folds": [0],
-                }]},
+                "data": {
+                    "workers": 1,
+                    "cases": [
+                        {
+                            "name": case.name,
+                            "artifact_path": str(directory.parent),
+                            "source": snapshot["source"],
+                            "split": snapshot["split"],
+                            "task": snapshot["task"],
+                            "folds": [0],
+                        }
+                    ],
+                },
                 "model": {"model": label.lower(), "parameters": parameters},
-                "training": {"loss": "mse", "epochs": 2, "normalization": "max_abs", "rollout_steps": 1},
+                "training": {
+                    "loss": "mse",
+                    "epochs": 2,
+                    "normalization": "max_abs",
+                    "rollout_steps": 1,
+                },
                 "pretraining": {"enabled": False},
                 "execution": {"accelerator": "cpu", "devices": 1, "workers": 0},
-                "run": {"name": f"study-{label.lower()}", "seed": seed,
-                        "case": case.name, "fold": 0, "test_checkpoint": "best"},
+                "run": {
+                    "name": f"study-{label.lower()}",
+                    "seed": seed,
+                    "case": case.name,
+                    "fold": 0,
+                    "test_checkpoint": "best",
+                },
             }
             write_json(directory / "config.json", configuration)
             write_json(directory / "run.json", {"status": "completed"})
@@ -66,28 +96,52 @@ def report_fixture(root):
             rows = []
             for index, ref in enumerate(snapshot["membership"]["test"]):
                 full = float(matrix[index, 0])
-                rows.append({"test_index": index, **ref, "relative_l2_full": full,
-                             "l1": 2 * full, "l2": 3 * full})
+                rows.append(
+                    {
+                        "test_index": index,
+                        **ref,
+                        "relative_l2_full": full,
+                        "l1": 2 * full,
+                        "l2": 3 * full,
+                    }
+                )
             summary = {
-                "seed": seed, "model": label, "dataset": case.name,
-                "trajectories": 2, "history": 2, "forecast_steps": 3,
-                "prediction_units": "physical", "checkpoint": "checkpoints/best-epoch=0.ckpt",
+                "seed": seed,
+                "model": label,
+                "dataset": case.name,
+                "trajectories": 2,
+                "history": 2,
+                "forecast_steps": 3,
+                "prediction_units": "physical",
+                "checkpoint": "checkpoints/best-epoch=0.ckpt",
                 "relative_l2_per_step_mean": matrix.mean(axis=0).tolist(),
                 "relative_l2_per_step_std": matrix.std(axis=0).tolist(),
                 "full_relative_l2_mean": float(matrix[:, 0].mean()),
-                "l1_mean": float(2 * matrix[:, 0].mean()), "l2_mean": float(3 * matrix[:, 0].mean()),
+                "l1_mean": float(2 * matrix[:, 0].mean()),
+                "l2_mean": float(3 * matrix[:, 0].mean()),
                 "mean_square": float(seed_index * 4 + 2),
-                "reference_mean_square": 9.0, "peak_ratio": float(seed_index * 4 + 3),
+                "reference_mean_square": 9.0,
+                "peak_ratio": float(seed_index * 4 + 3),
             }
             write_json(directory / "evaluation" / "metrics.json", summary)
             write_csv(directory / "evaluation" / "per_trajectory.csv", rows)
-            np.save(directory / "evaluation" / "per_trajectory_step_errors.npy", matrix, allow_pickle=False)
-            write_csv(directory / "metrics" / "version_0" / "metrics.csv", [
-                {"epoch": epoch, "train/task_per_step": 1 + epoch + seed_index * 4,
-                 "val/task_per_step": 2 + epoch + seed_index * 4,
-                 "val/relative_l2_full": 3 + epoch + seed_index * 4}
-                for epoch in range(2)
-            ])
+            np.save(
+                directory / "evaluation" / "per_trajectory_step_errors.npy",
+                matrix,
+                allow_pickle=False,
+            )
+            write_csv(
+                directory / "metrics" / "version_0" / "metrics.csv",
+                [
+                    {
+                        "epoch": epoch,
+                        "train/task_per_step": 1 + epoch + seed_index * 4,
+                        "val/task_per_step": 2 + epoch + seed_index * 4,
+                        "val/relative_l2_full": 3 + epoch + seed_index * 4,
+                    }
+                    for epoch in range(2)
+                ],
+            )
             report["models"][label] = {**summary, "run_directory": str(directory)}
         destination = root / f"seed-{seed}" / "campaign" / "evaluation"
         write_json(destination / "metrics.json", report)
@@ -124,7 +178,9 @@ class SeedReportTests(unittest.TestCase):
         summary = json.loads((self.output / "metrics.json").read_text())
         self.assertEqual(summary["seeds"], [17, 29])
         for model in summary["models"].values():
-            self.assertEqual(model["metrics"]["full_relative_l2"], {"mean": 4.0, "seed_std": 2.0})
+            self.assertEqual(
+                model["metrics"]["full_relative_l2"], {"mean": 4.0, "seed_std": 2.0}
+            )
             self.assertEqual(model["metrics"]["l1"], {"mean": 8.0, "seed_std": 4.0})
 
     def test_rollout_uncertainty_uses_seed_averaged_trajectory_errors(self):
@@ -139,10 +195,18 @@ class SeedReportTests(unittest.TestCase):
         aggregate_seed_reports(self.reports, self.output)
         summary = json.loads((self.output / "metrics.json").read_text())
         for label, model in summary["models"].items():
-            np.testing.assert_array_equal(model["relative_l2_per_step_mean"], [4, 5, 7.5])
-            np.testing.assert_array_equal(model["relative_l2_per_step_trajectory_std"], [1, 2, 3])
-            np.testing.assert_array_equal(model["relative_l2_per_step_seed_std"], [2, 1, 1.5])
-            means = np.load(self.output / f"{label.lower()}-per_trajectory_step_errors_mean.npy")
+            np.testing.assert_array_equal(
+                model["relative_l2_per_step_mean"], [4, 5, 7.5]
+            )
+            np.testing.assert_array_equal(
+                model["relative_l2_per_step_trajectory_std"], [1, 2, 3]
+            )
+            np.testing.assert_array_equal(
+                model["relative_l2_per_step_seed_std"], [2, 1, 1.5]
+            )
+            means = np.load(
+                self.output / f"{label.lower()}-per_trajectory_step_errors_mean.npy"
+            )
             np.testing.assert_array_equal(means, [[3, 3, 4.5], [5, 7, 10.5]])
 
     def test_single_seed_has_zero_seed_sd_and_retains_trajectory_sd(self):
@@ -158,7 +222,9 @@ class SeedReportTests(unittest.TestCase):
         model = json.loads((self.output / "metrics.json").read_text())["models"]["FNO"]
         self.assertEqual(model["metrics"]["full_relative_l2"]["seed_std"], 0.0)
         np.testing.assert_array_equal(model["relative_l2_per_step_seed_std"], [0, 0, 0])
-        np.testing.assert_array_equal(model["relative_l2_per_step_trajectory_std"], [1, 2, 3])
+        np.testing.assert_array_equal(
+            model["relative_l2_per_step_trajectory_std"], [1, 2, 3]
+        )
 
     def test_loss_curves_average_matching_epochs_over_seeds(self):
         """This test aims to verify that loss CSVs and comparison figures include seed uncertainty.
@@ -171,12 +237,24 @@ class SeedReportTests(unittest.TestCase):
         """
         aggregate_seed_reports(self.reports, self.output)
         with (self.output / "loss_curves.csv").open(newline="") as file:
-            rows = [row for row in csv.DictReader(file)
-                    if row["model"] == "FNO" and row["metric"] == "train/task_per_step"]
+            rows = [
+                row
+                for row in csv.DictReader(file)
+                if row["model"] == "FNO" and row["metric"] == "train/task_per_step"
+            ]
         self.assertEqual([float(row["mean"]) for row in rows], [3, 4])
         self.assertEqual([float(row["seed_std"]) for row in rows], [2, 2])
-        for filename in ("metrics.csv", "per_seed_metrics.csv", "per_step.csv", "rollout.png",
-                         "metrics.png", "loss.png", "fno-rollout.png", "sno-rollout.png", "lsno-rollout.png"):
+        for filename in (
+            "metrics.csv",
+            "per_seed_metrics.csv",
+            "per_step.csv",
+            "rollout.png",
+            "metrics.png",
+            "loss.png",
+            "fno-rollout.png",
+            "sno-rollout.png",
+            "lsno-rollout.png",
+        ):
             self.assertTrue((self.output / filename).is_file(), filename)
 
     def test_rejects_noninteger_seed_keys(self):
@@ -220,7 +298,12 @@ class SeedReportTests(unittest.TestCase):
         Expect: A ValueError identifies differing experiment settings.
         Why: Architectural or optimization changes are separate experiments, not seed repetitions.
         """
-        self.alter_run(29, "FNO", "config.json", lambda config: config["training"].update(learning_rate=0.03))
+        self.alter_run(
+            29,
+            "FNO",
+            "config.json",
+            lambda config: config["training"].update(learning_rate=0.03),
+        )
         with self.assertRaisesRegex(ValueError, "experiment settings"):
             aggregate_seed_reports(self.reports, self.output)
         self.assertFalse(self.output.exists())
@@ -234,7 +317,12 @@ class SeedReportTests(unittest.TestCase):
         Expect: A ValueError identifies a saved membership mismatch.
         Why: Elementwise averaging must align scientific trajectories exactly.
         """
-        self.alter_run(29, "FNO", "data.json", lambda snapshot: snapshot["membership"]["test"].reverse())
+        self.alter_run(
+            29,
+            "FNO",
+            "data.json",
+            lambda snapshot: snapshot["membership"]["test"].reverse(),
+        )
         with self.assertRaisesRegex(ValueError, "membership"):
             aggregate_seed_reports(self.reports, self.output)
         self.assertFalse(self.output.exists())
@@ -249,7 +337,11 @@ class SeedReportTests(unittest.TestCase):
         Why: A correctly shaped error matrix cannot establish record alignment by itself.
         """
         report = json.loads((self.reports[17] / "metrics.json").read_text())
-        path = Path(report["models"]["FNO"]["run_directory"]) / "evaluation" / "per_trajectory.csv"
+        path = (
+            Path(report["models"]["FNO"]["run_directory"])
+            / "evaluation"
+            / "per_trajectory.csv"
+        )
         with path.open(newline="") as file:
             rows = list(csv.DictReader(file))
         write_csv(path, list(reversed(rows)))
@@ -266,7 +358,11 @@ class SeedReportTests(unittest.TestCase):
         Why: Truncated rollout errors must not be averaged into a full-horizon result.
         """
         report = json.loads((self.reports[17] / "metrics.json").read_text())
-        path = Path(report["models"]["FNO"]["run_directory"]) / "evaluation" / "per_trajectory_step_errors.npy"
+        path = (
+            Path(report["models"]["FNO"]["run_directory"])
+            / "evaluation"
+            / "per_trajectory_step_errors.npy"
+        )
         np.save(path, np.ones((2, 2), dtype=np.float64))
         with self.assertRaisesRegex(ValueError, "shape"):
             aggregate_seed_reports(self.reports, self.output)
@@ -281,7 +377,11 @@ class SeedReportTests(unittest.TestCase):
         Why: Invalid norms must not silently corrupt seed and trajectory summaries.
         """
         report = json.loads((self.reports[17] / "metrics.json").read_text())
-        path = Path(report["models"]["FNO"]["run_directory"]) / "evaluation" / "per_trajectory_step_errors.npy"
+        path = (
+            Path(report["models"]["FNO"]["run_directory"])
+            / "evaluation"
+            / "per_trajectory_step_errors.npy"
+        )
         for value in (np.nan, np.inf, -1.0):
             with self.subTest(value=value):
                 errors = np.ones((2, 3), dtype=np.float64)
@@ -301,7 +401,12 @@ class SeedReportTests(unittest.TestCase):
         Why: Missing epochs must not be interpolated or excluded to fabricate comparable curves.
         """
         report = json.loads((self.reports[29] / "metrics.json").read_text())
-        path = Path(report["models"]["FNO"]["run_directory"]) / "metrics" / "version_0" / "metrics.csv"
+        path = (
+            Path(report["models"]["FNO"]["run_directory"])
+            / "metrics"
+            / "version_0"
+            / "metrics.csv"
+        )
         with path.open(newline="") as file:
             rows = list(csv.DictReader(file))
         write_csv(path, rows[:1])
@@ -331,7 +436,9 @@ class SeedReportTests(unittest.TestCase):
         Expect: A ValueError requires a completed model run.
         Why: Every requested model and seed must finish before publishing its comparison.
         """
-        self.alter_run(17, "FNO", "run.json", lambda metadata: metadata.update(status="failed"))
+        self.alter_run(
+            17, "FNO", "run.json", lambda metadata: metadata.update(status="failed")
+        )
         with self.assertRaisesRegex(ValueError, "completed model run"):
             aggregate_seed_reports(self.reports, self.output)
 
@@ -348,7 +455,12 @@ class SeedReportTests(unittest.TestCase):
         report = json.loads(path.read_text())
         report["models"]["FNO"]["reference_mean_square"] = 10.0
         write_json(path, report)
-        self.alter_run(29, "FNO", "evaluation/metrics.json", lambda summary: summary.update(reference_mean_square=10.0))
+        self.alter_run(
+            29,
+            "FNO",
+            "evaluation/metrics.json",
+            lambda summary: summary.update(reference_mean_square=10.0),
+        )
         with self.assertRaisesRegex(ValueError, "reference mean square"):
             aggregate_seed_reports(self.reports, self.output)
 
@@ -375,11 +487,18 @@ class SeedReportTests(unittest.TestCase):
         Expect: Centers [400,500], lower bounds [300,300] and upper bounds [500,700].
         Why: Correct stored statistics are insufficient if comparison figures draw the wrong uncertainty.
         """
-        figure = _rollout_figure({"FNO": {
-            "relative_l2_per_step_mean": [4, 5],
-            "relative_l2_per_step_trajectory_std": [1, 2],
-            "relative_l2_per_step_seed_std": [20, 30],
-        }}, "physical_problem", 2, [17, 29])
+        figure = _rollout_figure(
+            {
+                "FNO": {
+                    "relative_l2_per_step_mean": [4, 5],
+                    "relative_l2_per_step_trajectory_std": [1, 2],
+                    "relative_l2_per_step_seed_std": [20, 30],
+                }
+            },
+            "physical_problem",
+            2,
+            [17, 29],
+        )
         try:
             axis = figure.axes[0]
             line = next(line for line in axis.lines if line.get_label() == "FNO")
@@ -402,10 +521,14 @@ class SeedReportTests(unittest.TestCase):
         """
         campaign = json.loads((self.reports[17] / "metrics.json").read_text())
         output = Path(campaign["models"]["FNO"]["run_directory"]) / "evaluation"
-        before = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
+        before = {
+            path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()
+        }
         with self.assertRaisesRegex(ValueError, "inside an input.*report"):
             aggregate_seed_reports(self.reports, output)
-        after = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
+        after = {
+            path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()
+        }
         self.assertEqual(after, before)
 
     def test_rejects_output_file_symlink_into_input_model_report(self):
@@ -418,13 +541,21 @@ class SeedReportTests(unittest.TestCase):
         Why: Validating only the output directory misses individual symlinks that overwrite source reports.
         """
         campaign = json.loads((self.reports[29] / "metrics.json").read_text())
-        source = Path(campaign["models"]["LSNO"]["run_directory"]) / "evaluation" / "metrics.json"
+        source = (
+            Path(campaign["models"]["LSNO"]["run_directory"])
+            / "evaluation"
+            / "metrics.json"
+        )
         self.output.mkdir()
         (self.output / "metrics.json").symlink_to(source)
-        before = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
+        before = {
+            path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()
+        }
         with self.assertRaisesRegex(ValueError, "inside an input.*report"):
             aggregate_seed_reports(self.reports, self.output)
-        after = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
+        after = {
+            path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()
+        }
         self.assertEqual(after, before)
 
     def test_rejects_empty_seed_selection(self):
@@ -464,11 +595,18 @@ class SeedReportTests(unittest.TestCase):
         Expect: Error-bar bounds are [0,40] at step one and [15,25] at step two.
         Why: A negative lower statistical bound should not distort the nonnegative relative-error axis.
         """
-        figure = _rollout_figure({"FNO": {
-            "relative_l2_per_step_mean": [0.1, 0.2],
-            "relative_l2_per_step_trajectory_std": [0.3, 0.05],
-            "relative_l2_per_step_seed_std": [0.01, 0.01],
-        }}, "physical_problem", 2, [17, 29])
+        figure = _rollout_figure(
+            {
+                "FNO": {
+                    "relative_l2_per_step_mean": [0.1, 0.2],
+                    "relative_l2_per_step_trajectory_std": [0.3, 0.05],
+                    "relative_l2_per_step_seed_std": [0.01, 0.01],
+                }
+            },
+            "physical_problem",
+            2,
+            [17, 29],
+        )
         try:
             axis = figure.axes[0]
             segments = np.asarray(axis.collections[0].get_segments())

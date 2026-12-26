@@ -10,6 +10,7 @@ from unittest.mock import patch
 import torch
 
 from operatorbench.data.case_data import load_source_case
+from operatorbench.data.batches import make_loaders
 from operatorbench.data.data_config import parse_case_config
 from operatorbench.training.rollout_training import TrajectoryData
 from operatorbench.data.trajectories import TrajectoryDataset
@@ -270,14 +271,21 @@ class TrainingSourceTests(unittest.TestCase):
         Test ID: TS08
         Given: A generated source and settings containing joint rollout controls.
         When: Build the pretraining data module through the experiment worker helper.
-        Expect: Its constructor receives only eager data, batch size, workers and seed.
-        Why: Transport one-step pairs must not accidentally adopt the joint forecast horizon.
+        Expect: Its constructor receives the source case and all execution controls, without joint windows.
+        Why: One-step pretraining must share source loading while retaining its own pairing policy.
         """
         case = source_case(self.root)
         with patch("operatorbench.experiments.run_data.PretrainingData") as constructor:
             _data_module(self.window_settings(), case, pretraining=True)
         constructor.assert_called_once_with(
-            case.eager, batch_size=2, workers=0, seed=17
+            case,
+            batch_size=2,
+            workers=0,
+            seed=17,
+            pin_memory=False,
+            persistent_workers=None,
+            prefetch_factor=1,
+            multiprocessing_context=None,
         )
 
     def test_eager_preflight_receives_training_window_policy(self):
@@ -311,14 +319,14 @@ class TrainingSourceTests(unittest.TestCase):
         self.assertEqual(builder.call_args.kwargs["rollout_steps"], 1)
         self.assertEqual(builder.call_args.kwargs["window_stride"], 2)
 
-    def test_pretraining_preflight_checks_its_own_window_count(self):
-        """This test aims to verify that preflight checks transport windows independently.
+    def test_pretraining_preflight_accepts_padding_with_its_one_step_windows(self):
+        """This test aims to verify that preflight uses the padded one-step transport loader.
 
         Test ID: TS11
         Given: One four-frame training trajectory, history one, two devices and joint horizon two.
         When: Preflight a case with two validation/test trajectories and pretraining enabled.
-        Expect: Joint two-window coverage is accepted but three pretraining windows are rejected.
-        Why: Valid joint sharding must not defer an incompatible transport phase to worker startup.
+        Expect: Joint settings build first, followed by the accepted one-step, stride-one loader.
+        Why: An uneven transport window count must use padding and its own forecast policy.
         """
         case = source_case(self.root)
         eager = case.eager
@@ -342,10 +350,36 @@ class TrainingSourceTests(unittest.TestCase):
         settings["training"].update(rollout_steps=2, window_stride=1)
         settings["execution"]["devices"] = 2
         settings["pretraining"]["enabled"] = True
-        with self.assertRaisesRegex(
-            ValueError, "pretraining has 3 one-step windows.*world_size 2"
-        ):
+        with patch(
+            "operatorbench.experiments.run_data.make_loaders", wraps=make_loaders
+        ) as builder:
             _check_batches(settings, case)
+        self.assertEqual(len(builder.call_args_list), 2)
+        joint, pretrain = (call.kwargs for call in builder.call_args_list)
+        self.assertEqual((joint["rollout_steps"], joint["window_stride"]), (2, 1))
+        self.assertEqual((pretrain["rollout_steps"], pretrain["window_stride"]), (1, 1))
+
+    @unittest.skipIf(h5py is None, "Optional h5py is needed for local Well fixtures")
+    def test_well_pretraining_dispatch_retains_lazy_source_and_loading_controls(self):
+        """This test aims to verify that pretraining workers receive their lazy Well source.
+
+        Test ID: TS12
+        Given: A native source and enabled pin-memory loading with zero workers.
+        When: Build its transport pretraining data module.
+        Expect: The source case and pin-memory setting are retained with one-step, stride-one windows.
+        Why: Well data must use the same pretraining entry point without eager collection loading.
+        """
+        case = source_case(self.root, well=True)
+        settings = self.window_settings()
+        settings["execution"].update(pin_memory=True, prefetch_factor=3)
+        module = _data_module(settings, case, pretraining=True)
+        self.assertIs(module.case, case)
+        module.trainer = SimpleNamespace(world_size=1, global_rank=0)
+        module.setup("fit")
+        loader = module.train_dataloader()
+        self.assertTrue(loader.pin_memory)
+        self.assertEqual(loader.dataset.rollout_steps, 1)
+        self.assertEqual(loader.dataset.starts, range(2))
 
 
 if __name__ == "__main__":

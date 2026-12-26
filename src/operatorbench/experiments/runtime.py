@@ -10,6 +10,7 @@ import sys
 import torch
 from operatorbench.data.case_data import check_case_paths
 from operatorbench.experiments.experiment_config import load_experiment, selected_case
+from operatorbench.utils import checked_output_path, check_output_tree
 
 
 def _run_dir(settings):
@@ -18,11 +19,9 @@ def _run_dir(settings):
 
 def _comparison_directory(preparation, name):
     """Keep comparison artifacts below their declared output root."""
-    root = Path(preparation).resolve() / "comparisons"
-    output = root / name
-    if root.is_symlink() or output.is_symlink():
-        raise ValueError("comparison directories must not be symbolic links")
-    return output
+    preparation = Path(os.path.abspath(preparation))
+    output = preparation / "comparisons" / name
+    return check_output_tree(output, root=preparation)
 
 
 def _progress(settings, message, *, include_model=True):
@@ -58,6 +57,19 @@ def _check_run_directory(settings, directory):
         raise ValueError(
             f"run directory must match the saved configuration: {expected}"
         )
+    artifact, forbidden = _output_roots(settings)
+    check_output_tree(actual, root=artifact, forbidden=forbidden)
+
+
+def _output_roots(settings):
+    """Return the configured artifact root and every declared Well raw root."""
+    artifact = check_case_paths(selected_case(settings))
+    forbidden = tuple(
+        Path(case["source"]["data_path"])
+        for case in settings["data"]["cases"]
+        if case["source"]["provider"] == "the_well"
+    )
+    return artifact, forbidden
 
 
 def _status(directory):
@@ -68,6 +80,7 @@ def _status(directory):
 @contextmanager
 def _file_lock(path, *, blocking):
     """Coordinate processes through a lock on a shared filesystem."""
+    path = checked_output_path(path, root=Path(path).parent)
     with path.open("a+") as file:
         try:
             flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
@@ -83,17 +96,30 @@ def _file_lock(path, *, blocking):
 @contextmanager
 def _run_lock(directory):
     """Keep multiple coordinators from updating a single run concurrently."""
+    directory = check_output_tree(directory)
     with _file_lock(directory / ".runner.lock", blocking=False):
         yield
 
 
 @contextmanager
 def _preparation_lock(preparation):
-    """Serialize generation and validation of one shared preparation."""
+    """Lock the existing parent directory without creating a sibling artifact.
+
+    Sibling preparations serialize while generation and validation run. Their
+    training stages remain independent. The destination itself is not created,
+    preserving Datum's requirement that a new preparation directory be absent.
+    """
+    preparation = checked_output_path(preparation, root=preparation)
     preparation.parent.mkdir(parents=True, exist_ok=True)
-    lock = preparation.parent / f".{preparation.name}.datum.lock"
-    with _file_lock(lock, blocking=True):
-        yield
+    descriptor = os.open(preparation.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+    finally:
+        os.close(descriptor)
 
 
 def _check_coordinator_environment():

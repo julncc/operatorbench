@@ -16,6 +16,7 @@ from operatorbench.training.losses import rollout_loss
 from operatorbench.training.rollout import Rollout, rollout
 from operatorbench.training.metrics import relative_l2_full
 from operatorbench.data.normalization import copy_scale, denormalize, normalize
+from operatorbench.utils import check_output_tree
 
 
 def _check_gradients(model):
@@ -251,7 +252,9 @@ class RolloutTraining(pl.LightningModule):
         count = context.shape[0]
         if valid is not None:
             if valid.shape != (count,):
-                raise ValueError("evaluation valid must contain one entry per trajectory")
+                raise ValueError(
+                    "evaluation valid must contain one entry per trajectory"
+                )
             if valid.device != context.device:
                 raise ValueError("evaluation valid must have the context device")
             count = int(valid.sum().item())
@@ -284,7 +287,9 @@ class RolloutTraining(pl.LightningModule):
 
     def _reset_evaluation(self):
         """Allocate rank-local error sums and count outside DDP model buffers."""
-        self._evaluation_totals = torch.zeros(3, dtype=torch.float64, device=self.device)
+        self._evaluation_totals = torch.zeros(
+            3, dtype=torch.float64, device=self.device
+        )
 
     def _finish_evaluation(self, role):
         """Reduce floating-point sums and count once before reporting epoch means."""
@@ -294,7 +299,9 @@ class RolloutTraining(pl.LightningModule):
         if torch.distributed.is_available() and torch.distributed.is_initialized():
             torch.distributed.all_reduce(totals, op=torch.distributed.ReduceOp.SUM)
         if totals[2] <= 0:
-            raise ValueError(f"{role} evaluation requires at least one valid trajectory")
+            raise ValueError(
+                f"{role} evaluation requires at least one valid trajectory"
+            )
         self.log_dict(
             {
                 f"{role}/task_per_step": totals[0] / totals[2],
@@ -353,7 +360,9 @@ def make_trainer(
     it with an identically configured model and data module. No early stopping
     or validation-based checkpoint selection is applied.
     """
-    output_dir = Path(output_dir)
+    output_dir = check_output_tree(Path(output_dir))
+    check_output_tree(output_dir / "logs", root=output_dir)
+    check_output_tree(output_dir / "checkpoints", root=output_dir)
     logger = CSVLogger(save_dir=str(output_dir), name="logs")
     checkpoint_callback = ModelCheckpoint(
         dirpath=output_dir / "checkpoints",

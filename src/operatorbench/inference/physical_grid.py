@@ -15,7 +15,9 @@ def _spacing(coordinates):
     """Validate finite, monotone cell centers and return their signed spacing."""
     supplied = np.asarray(coordinates)
     if supplied.ndim != 1 or supplied.size < 2 or supplied.dtype.kind not in "iuf":
-        raise ValueError("coordinates must be a real vector with at least two cell centers")
+        raise ValueError(
+            "coordinates must be a real vector with at least two cell centers"
+        )
     values = supplied.astype(np.float64)
     if not np.isfinite(values).all():
         raise ValueError("coordinates must be finite")
@@ -27,7 +29,11 @@ def _spacing(coordinates):
         spacing = float(values[-1] / (values.size - 1) - values[0] / (values.size - 1))
     if not np.isfinite(spacing):
         raise ValueError("coordinate spacing must be finite")
-    precision = np.finfo(supplied.dtype).eps if supplied.dtype.kind == "f" else np.finfo(np.float64).eps
+    precision = (
+        np.finfo(supplied.dtype).eps
+        if supplied.dtype.kind == "f"
+        else np.finfo(np.float64).eps
+    )
     tolerance = 4 * precision * max(float(np.max(np.abs(values))), abs(spacing))
     if not np.allclose(differences, spacing, rtol=1e-10, atol=tolerance):
         raise ValueError("coordinates must be uniformly spaced Cartesian cell centers")
@@ -56,7 +62,9 @@ def integrate(array, x, y):
     values = _values(array)
     weights = coordinate_weights(x, y)
     if values.ndim < 2 or values.shape[-2:] != weights.shape:
-        raise ValueError("integrated values must end with the declared x,y coordinate sizes")
+        raise ValueError(
+            "integrated values must end with the declared x,y coordinate sizes"
+        )
     return np.sum(values, axis=(-2, -1)) * weights[0, 0]
 
 
@@ -68,7 +76,11 @@ def derivative(array, coordinates, axis, periodic):
     """
     values = _values(array)
     spacing = _spacing(coordinates)
-    if not isinstance(axis, int) or isinstance(axis, bool) or not -values.ndim <= axis < values.ndim:
+    if (
+        not isinstance(axis, int)
+        or isinstance(axis, bool)
+        or not -values.ndim <= axis < values.ndim
+    ):
         raise ValueError("derivative axis must name an existing array axis")
     if not isinstance(periodic, bool):
         raise TypeError("periodic must be a boolean")
@@ -76,6 +88,8 @@ def derivative(array, coordinates, axis, periodic):
     if values.shape[axis] != len(coordinates):
         raise ValueError("derivative coordinate count must match its array axis")
     if periodic:
-        return (np.roll(values, -1, axis=axis) - np.roll(values, 1, axis=axis)) / (2 * spacing)
+        return (np.roll(values, -1, axis=axis) - np.roll(values, 1, axis=axis)) / (
+            2 * spacing
+        )
     order = 2 if len(coordinates) >= 3 else 1
     return np.gradient(values, spacing, axis=axis, edge_order=order)

@@ -17,7 +17,8 @@ from datum.sources.well import WellCollection
 from operatorbench.data.case_data import load_source_case
 from operatorbench.experiments import run_data, runtime
 from operatorbench.experiments.experiment_config import (
-    load_comparison, selected_case,
+    load_comparison,
+    selected_case,
 )
 from operatorbench.experiments.run_models import _checkpoint
 from operatorbench.inference.prediction import (
@@ -28,7 +29,6 @@ from operatorbench.models.model_config import build_model
 
 from test_well_baseline import baseline_spec, raw_bytes
 from test_trajectories import write_well_fixture
-
 
 SCRIPT = Path(__file__).resolve().parents[1] / "examples" / "train_well.py"
 SCRIPT_SPEC = importlib.util.spec_from_file_location("train_well_example", SCRIPT)
@@ -63,9 +63,15 @@ def small_model_parameters():
         "fno": {"hidden_channels": 2, "n_modes": [2, 2], "n_layers": 1},
         "sno": {"hidden_channels": 2, "n_layers": 1, "shears": []},
         "lsno": {
-            "core_width": 2, "core_layers": 1, "shears": [], "warp_flows": 1,
-            "warp_width": 2, "warp_modes": 1, "warp_layers": 1,
-            "warp_sigma": 0.1, "warp_steps": 0,
+            "core_width": 2,
+            "core_layers": 1,
+            "shears": [],
+            "warp_flows": 1,
+            "warp_width": 2,
+            "warp_modes": 1,
+            "warp_layers": 1,
+            "warp_sigma": 0.1,
+            "warp_steps": 0,
         },
     }
 
@@ -81,7 +87,12 @@ class WellDriverConfigurationTests(unittest.TestCase):
         Why: Every compared model must forecast the same declared native physical fields.
         """
         declarations = (
-            ("turbulent_radiative_layer_2D", ["density", "pressure", "velocity"], [], 4),
+            (
+                "turbulent_radiative_layer_2D",
+                ["density", "pressure", "velocity"],
+                [],
+                4,
+            ),
             ("helmholtz_staircase", ["pressure_re", "pressure_im"], ["mask"], 2),
         )
         with tempfile.TemporaryDirectory(prefix="well-script-config-") as temporary:
@@ -102,7 +113,101 @@ class WellDriverConfigurationTests(unittest.TestCase):
                     self.assertEqual(case["task"]["fields"], fields)
                     self.assertEqual(case["task"].get("static_fields", []), static)
                     self.assertEqual(case["task"]["frames"], 5)
-                    self.assertEqual(tuple(configuration["models"]), ("fno", "sno", "lsno"))
+                    self.assertEqual(
+                        tuple(configuration["models"]), ("fno", "sno", "lsno")
+                    )
+
+    def test_cli_persists_requested_transport_pretraining_epochs(self):
+        """This test aims to verify that the Well CLI enables the requested LSNO transport stage.
+
+        Test ID: WRUN28
+        Given: Native headers for both problems and a request for three pretraining epochs.
+        When: Write both campaign configurations without starting models.
+        Expect: Both resolved campaigns enable three transport epochs and no training is launched.
+        Why: The server script must expose pretraining without manual configuration edits.
+        """
+        with tempfile.TemporaryDirectory(prefix="well-script-pretrain-") as temporary:
+            root = Path(temporary)
+            data_root, output = root / "datasets", root / "runs"
+            for dataset in train_well.DATASETS:
+                header_collection(data_root / dataset, dataset)
+            arguments = [
+                str(SCRIPT),
+                "--data-root",
+                str(data_root),
+                "--output-root",
+                str(output),
+                "--history",
+                "2",
+                "--rollout-steps",
+                "1",
+                "--accelerator",
+                "cpu",
+                "--pretrain-epochs",
+                "3",
+                "--seeds",
+                "17",
+                "--write-configs-only",
+            ]
+            with (
+                patch("sys.argv", arguments),
+                patch.object(
+                    train_well,
+                    "run_dataset",
+                    side_effect=AssertionError("unexpected training"),
+                ),
+            ):
+                train_well.main()
+            paths = sorted((output / "configs").glob("*/seed-17.json"))
+            self.assertEqual(len(paths), 2)
+            for path in paths:
+                with self.subTest(dataset=path.parent.name):
+                    settings = load_comparison(path)["experiment"]
+                    self.assertTrue(settings["pretraining"]["enabled"])
+                    self.assertEqual(settings["pretraining"]["epochs"], 3)
+
+    def test_cli_rejects_nonpositive_pretraining_epochs_before_writing(self):
+        """This test aims to verify that invalid requested pretraining durations leave no artifacts.
+
+        Test ID: WRUN29
+        Given: Native Helmholtz headers and zero or negative requested transport epochs.
+        When: Request configuration-only generation at a new output path.
+        Expect: Epoch validation raises before the output directory is created.
+        Why: A rejected transport stage must not reserve an unusable campaign configuration.
+        """
+        with tempfile.TemporaryDirectory(
+            prefix="well-script-pretrain-invalid-"
+        ) as temporary:
+            root = Path(temporary)
+            data_root = root / "datasets"
+            header_collection(data_root / "helmholtz_staircase", "helmholtz_staircase")
+            for epochs in (0, -1):
+                with self.subTest(epochs=epochs):
+                    output = root / f"runs-{epochs}"
+                    arguments = [
+                        str(SCRIPT),
+                        "--data-root",
+                        str(data_root),
+                        "--output-root",
+                        str(output),
+                        "--dataset",
+                        "helmholtz_staircase",
+                        "--history",
+                        "2",
+                        "--rollout-steps",
+                        "1",
+                        "--pretrain-epochs",
+                        str(epochs),
+                        "--seeds",
+                        "17",
+                        "--write-configs-only",
+                    ]
+                    with (
+                        patch("sys.argv", arguments),
+                        self.assertRaisesRegex(ValueError, "pretraining.epochs"),
+                    ):
+                        train_well.main()
+                    self.assertFalse(output.exists())
 
     def test_later_test_shard_cannot_silently_shorten_the_forecast(self):
         """This test aims to verify that configuration checks every native test shard length.
@@ -121,7 +226,11 @@ class WellDriverConfigurationTests(unittest.TestCase):
                 handle.create_dataset("dimensions/time", data=np.arange(6))
             with self.assertRaisesRegex(ValueError, "frame|length|time"):
                 train_well.build_configuration(
-                    "helmholtz_staircase", source, root / "runs", history=2, rollout_steps=1
+                    "helmholtz_staircase",
+                    source,
+                    root / "runs",
+                    history=2,
+                    rollout_steps=1,
                 )
 
     def test_cli_rejects_raw_output_overlap_before_creating_artifacts(self):
@@ -136,23 +245,35 @@ class WellDriverConfigurationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="well-script-overlap-") as temporary:
             root = Path(temporary)
             data_root = root / "datasets"
-            source = header_collection(data_root / "helmholtz_staircase", "helmholtz_staircase")
+            source = header_collection(
+                data_root / "helmholtz_staircase", "helmholtz_staircase"
+            )
             original = {
                 str(path.relative_to(source)): path.read_bytes()
-                for path in source.rglob("*") if path.is_file()
+                for path in source.rglob("*")
+                if path.is_file()
             }
             arguments = [
-                str(SCRIPT), "--data-root", str(data_root),
-                "--output-root", str(source / "reports"),
-                "--dataset", "helmholtz_staircase", "--history", "2",
-                "--rollout-steps", "1", "--write-configs-only",
+                str(SCRIPT),
+                "--data-root",
+                str(data_root),
+                "--output-root",
+                str(source / "reports"),
+                "--dataset",
+                "helmholtz_staircase",
+                "--history",
+                "2",
+                "--rollout-steps",
+                "1",
+                "--write-configs-only",
             ]
             with patch("sys.argv", arguments):
                 with self.assertRaisesRegex(ValueError, "overlap|raw|data_path"):
                     train_well.main()
             actual = {
                 str(path.relative_to(source)): path.read_bytes()
-                for path in source.rglob("*") if path.is_file()
+                for path in source.rglob("*")
+                if path.is_file()
             }
             self.assertEqual(set(actual), set(original))
             for name in original:
@@ -173,9 +294,20 @@ class WellDriverConfigurationTests(unittest.TestCase):
             header_collection(data_root / "helmholtz_staircase", "helmholtz_staircase")
             output = root / "runs"
             arguments = [
-                str(SCRIPT), "--data-root", str(data_root), "--output-root", str(output),
-                "--dataset", "helmholtz_staircase", "--history", "2",
-                "--rollout-steps", "1", "--epochs", "0", "--write-configs-only",
+                str(SCRIPT),
+                "--data-root",
+                str(data_root),
+                "--output-root",
+                str(output),
+                "--dataset",
+                "helmholtz_staircase",
+                "--history",
+                "2",
+                "--rollout-steps",
+                "1",
+                "--epochs",
+                "0",
+                "--write-configs-only",
             ]
             with patch("sys.argv", arguments):
                 with self.assertRaisesRegex(ValueError, "epochs"):
@@ -198,18 +330,35 @@ class WellDriverConfigurationTests(unittest.TestCase):
             for dataset in datasets:
                 header_collection(data_root / dataset, dataset)
             arguments = [
-                str(SCRIPT), "--data-root", str(data_root), "--output-root", str(output),
-                "--history", "2", "--rollout-steps", "1", "--accelerator", "cpu",
-                "--write-configs-only", "--seeds", "17",
+                str(SCRIPT),
+                "--data-root",
+                str(data_root),
+                "--output-root",
+                str(output),
+                "--history",
+                "2",
+                "--rollout-steps",
+                "1",
+                "--accelerator",
+                "cpu",
+                "--write-configs-only",
+                "--seeds",
+                "17",
             ]
             with (
                 patch("sys.argv", arguments),
-                patch.object(train_well, "run_dataset", side_effect=AssertionError("unexpected training")) as train,
+                patch.object(
+                    train_well,
+                    "run_dataset",
+                    side_effect=AssertionError("unexpected training"),
+                ) as train,
             ):
                 train_well.main()
             train.assert_not_called()
             configurations = sorted((output / "configs").glob("*/seed-17.json"))
-            self.assertEqual({path.parent.name for path in configurations}, set(datasets))
+            self.assertEqual(
+                {path.parent.name for path in configurations}, set(datasets)
+            )
             for path in configurations:
                 plan = load_comparison(path)
                 settings = plan["experiment"]
@@ -218,7 +367,9 @@ class WellDriverConfigurationTests(unittest.TestCase):
                 case = settings["data"]["cases"][0]
                 dataset = path.parent.name
                 self.assertEqual(case["source"]["dataset_name"], dataset)
-                self.assertEqual(Path(case["artifact_path"]), output / dataset / "seed-17")
+                self.assertEqual(
+                    Path(case["artifact_path"]), output / dataset / "seed-17"
+                )
                 self.assertFalse((output / dataset).exists())
 
     def test_cli_rejects_config_directory_symlink_into_raw_before_writing(self):
@@ -230,27 +381,42 @@ class WellDriverConfigurationTests(unittest.TestCase):
         Expect: Resolved-path overlap raises and every native filename and byte remains unchanged.
         Why: Checking only the output root would allow configuration writes to follow a link into raw data.
         """
-        with tempfile.TemporaryDirectory(prefix="well-script-config-link-") as temporary:
+        with tempfile.TemporaryDirectory(
+            prefix="well-script-config-link-"
+        ) as temporary:
             root = Path(temporary)
             data_root, output = root / "datasets", root / "runs"
-            source = header_collection(data_root / "helmholtz_staircase", "helmholtz_staircase")
+            source = header_collection(
+                data_root / "helmholtz_staircase", "helmholtz_staircase"
+            )
             original = {
                 str(path.relative_to(source)): path.read_bytes()
-                for path in source.rglob("*") if path.is_file()
+                for path in source.rglob("*")
+                if path.is_file()
             }
             output.mkdir()
             (output / "configs").symlink_to(source, target_is_directory=True)
             arguments = [
-                str(SCRIPT), "--data-root", str(data_root), "--output-root", str(output),
-                "--dataset", "helmholtz_staircase", "--history", "2",
-                "--rollout-steps", "1", "--write-configs-only",
+                str(SCRIPT),
+                "--data-root",
+                str(data_root),
+                "--output-root",
+                str(output),
+                "--dataset",
+                "helmholtz_staircase",
+                "--history",
+                "2",
+                "--rollout-steps",
+                "1",
+                "--write-configs-only",
             ]
             with patch("sys.argv", arguments):
                 with self.assertRaisesRegex(ValueError, "overlap|raw|data_path"):
                     train_well.main()
             actual = {
                 str(path.relative_to(source)): path.read_bytes()
-                for path in source.rglob("*") if path.is_file()
+                for path in source.rglob("*")
+                if path.is_file()
             }
             self.assertEqual(set(actual), set(original))
             for name in original:
@@ -265,13 +431,21 @@ class WellDriverConfigurationTests(unittest.TestCase):
         Expect: The first campaign receives resume=True and the second receives resume=False.
         Why: An interrupted two-problem command must continue into a previously unstarted problem.
         """
-        with tempfile.TemporaryDirectory(prefix="well-script-partial-resume-") as temporary:
+        with tempfile.TemporaryDirectory(
+            prefix="well-script-partial-resume-"
+        ) as temporary:
             root = Path(temporary)
             data_root, output = root / "datasets", root / "runs"
             datasets = ("turbulent_radiative_layer_2D", "helmholtz_staircase")
             for dataset in datasets:
                 header_collection(data_root / dataset, dataset)
-            campaign = output / datasets[0] / "seed-17" / "comparisons" / "well-history-2-rollout-1-stride-1"
+            campaign = (
+                output
+                / datasets[0]
+                / "seed-17"
+                / "comparisons"
+                / "well-history-2-rollout-1-stride-1"
+            )
             campaign.mkdir(parents=True)
             calls = []
 
@@ -280,14 +454,29 @@ class WellDriverConfigurationTests(unittest.TestCase):
                 return output / path.parent.name / "observed-evaluation"
 
             arguments = [
-                str(SCRIPT), "--data-root", str(data_root), "--output-root", str(output),
-                "--history", "2", "--rollout-steps", "1", "--accelerator", "cpu", "--resume",
-                "--seeds", "17",
+                str(SCRIPT),
+                "--data-root",
+                str(data_root),
+                "--output-root",
+                str(output),
+                "--history",
+                "2",
+                "--rollout-steps",
+                "1",
+                "--accelerator",
+                "cpu",
+                "--resume",
+                "--seeds",
+                "17",
             ]
             with (
                 patch("sys.argv", arguments),
                 patch.object(train_well, "run_dataset", observe),
-                patch.object(train_well, "aggregate_seed_reports", return_value=output / "evaluation"),
+                patch.object(
+                    train_well,
+                    "aggregate_seed_reports",
+                    return_value=output / "evaluation",
+                ),
             ):
                 train_well.main()
             self.assertEqual(calls, [(datasets[0], True), (datasets[1], False)])
@@ -301,24 +490,41 @@ class WellDriverConfigurationTests(unittest.TestCase):
         Expect: FileNotFoundError identifies missing campaigns without creating output or starting training.
         Why: A mistaken resume destination must not become a silently new experiment.
         """
-        with tempfile.TemporaryDirectory(prefix="well-script-empty-resume-") as temporary:
+        with tempfile.TemporaryDirectory(
+            prefix="well-script-empty-resume-"
+        ) as temporary:
             root = Path(temporary)
             data_root, output = root / "datasets", root / "runs"
             for dataset in ("turbulent_radiative_layer_2D", "helmholtz_staircase"):
                 header_collection(data_root / dataset, dataset)
             arguments = [
-                str(SCRIPT), "--data-root", str(data_root), "--output-root", str(output),
-                "--history", "2", "--rollout-steps", "1", "--accelerator", "cpu", "--resume",
+                str(SCRIPT),
+                "--data-root",
+                str(data_root),
+                "--output-root",
+                str(output),
+                "--history",
+                "2",
+                "--rollout-steps",
+                "1",
+                "--accelerator",
+                "cpu",
+                "--resume",
             ]
             with (
                 patch("sys.argv", arguments),
-                patch.object(train_well, "run_dataset", side_effect=AssertionError("unexpected training")) as train,
+                patch.object(
+                    train_well,
+                    "run_dataset",
+                    side_effect=AssertionError("unexpected training"),
+                ) as train,
             ):
-                with self.assertRaisesRegex(FileNotFoundError, "no existing.*campaigns"):
+                with self.assertRaisesRegex(
+                    FileNotFoundError, "no existing.*campaigns"
+                ):
                     train_well.main()
             train.assert_not_called()
             self.assertFalse(output.exists())
-
 
 
 class WellDriverWorkflowTests(unittest.TestCase):
@@ -335,8 +541,14 @@ class WellDriverWorkflowTests(unittest.TestCase):
         cls.spec = baseline_spec(cls.root)
         cls.native_bytes = raw_bytes(cls.root)
         configuration = train_well.build_configuration(
-            "helmholtz_staircase", cls.root / "raw", cls.root / "runs",
-            history=2, rollout_steps=1, epochs=1, batch_size=4, accelerator="cpu",
+            "helmholtz_staircase",
+            cls.root / "raw",
+            cls.root / "runs",
+            history=2,
+            rollout_steps=1,
+            epochs=1,
+            batch_size=4,
+            accelerator="cpu",
         )
         configuration["models"] = small_model_parameters()
         cls.path = cls.root / "helmholtz.json"
@@ -362,11 +574,15 @@ class WellDriverWorkflowTests(unittest.TestCase):
             return output
 
         def plots(trajectory, predictions, output, index, history, gif_stride):
-            cls.rendered.append((
-                trajectory.ref.record_id,
-                {label: values.copy() for label, values in predictions.items()},
-            ))
-            return original_plots(trajectory, predictions, output, index, history, gif_stride)
+            cls.rendered.append(
+                (
+                    trajectory.ref.record_id,
+                    {label: values.copy() for label, values in predictions.items()},
+                )
+            )
+            return original_plots(
+                trajectory, predictions, output, index, history, gif_stride
+            )
 
         def metrics(description, results, *args, **kwargs):
             cls.metric_labels.append(tuple(results))
@@ -392,7 +608,8 @@ class WellDriverWorkflowTests(unittest.TestCase):
         cls.initial_prediction_exports = list(cls.root.glob("**/predictions/*.npy"))
         settings, directory, _ = cls.runs[0]
         cls.case = load_source_case(
-            selected_case(settings), 0,
+            selected_case(settings),
+            0,
             expected=json.loads((directory / "data.json").read_text()),
         )
 
@@ -428,25 +645,34 @@ class WellDriverWorkflowTests(unittest.TestCase):
             with self.subTest(model=label):
                 model, scale = restored_best_model(settings, directory)
                 full, steps, l1, l2 = [], [], [], []
-                diagnostics = {name: [] for name in (
-                    "mean_square", "reference_mean_square", "peak_ratio"
-                )}
+                diagnostics = {
+                    name: []
+                    for name in ("mean_square", "reference_mean_square", "peak_ratio")
+                }
                 for index in range(self.case.role_count("test")):
                     values, static = self.case.trajectory("test", index)
                     prediction = predict_trajectory(
-                        model, torch.device("cpu"), values, self.case.history,
-                        normalization_scale=scale, static_fields=static,
+                        model,
+                        torch.device("cpu"),
+                        values,
+                        self.case.history,
+                        normalization_scale=scale,
+                        static_fields=static,
                     ).astype(np.float64)
-                    reference = values[self.case.history:].numpy().astype(np.float64)
+                    reference = values[self.case.history :].numpy().astype(np.float64)
                     difference = prediction - reference
                     full.append(np.linalg.norm(difference) / np.linalg.norm(reference))
                     l1.append(np.abs(difference).sum())
                     l2.append(np.linalg.norm(difference))
                     diagnostics["mean_square"].append(np.mean(prediction[-1] ** 2))
-                    diagnostics["reference_mean_square"].append(np.mean(reference[-1] ** 2))
+                    diagnostics["reference_mean_square"].append(
+                        np.mean(reference[-1] ** 2)
+                    )
                     predicted_peak = np.max(np.abs(prediction[-1]), axis=(0, 1))
                     reference_peak = np.max(np.abs(reference[-1]), axis=(0, 1))
-                    diagnostics["peak_ratio"].append(np.mean(predicted_peak / reference_peak))
+                    diagnostics["peak_ratio"].append(
+                        np.mean(predicted_peak / reference_peak)
+                    )
                     steps.append(
                         np.linalg.norm(difference.reshape(3, -1), axis=1)
                         / np.linalg.norm(reference.reshape(3, -1), axis=1)
@@ -455,26 +681,44 @@ class WellDriverWorkflowTests(unittest.TestCase):
                 metrics = json.loads((report / "metrics.json").read_text())
                 self.assertEqual(metrics["prediction_units"], "physical")
                 self.assertEqual(metrics["forecast_steps"], 3)
-                for name, values in (("full_relative_l2", full), ("l1", l1), ("l2", l2)):
-                    np.testing.assert_allclose(metrics[f"{name}_mean"], np.mean(values), rtol=1e-12)
-                    np.testing.assert_allclose(metrics[f"{name}_std"], np.std(values), rtol=1e-12)
+                for name, values in (
+                    ("full_relative_l2", full),
+                    ("l1", l1),
+                    ("l2", l2),
+                ):
+                    np.testing.assert_allclose(
+                        metrics[f"{name}_mean"], np.mean(values), rtol=1e-12
+                    )
+                    np.testing.assert_allclose(
+                        metrics[f"{name}_std"], np.std(values), rtol=1e-12
+                    )
                 for name, values in diagnostics.items():
-                    np.testing.assert_allclose(metrics[name], np.mean(values), rtol=1e-12, atol=1e-10)
-                    np.testing.assert_allclose(metrics[f"{name}_std"], np.std(values), rtol=1e-12, atol=1e-10)
+                    np.testing.assert_allclose(
+                        metrics[name], np.mean(values), rtol=1e-12, atol=1e-10
+                    )
+                    np.testing.assert_allclose(
+                        metrics[f"{name}_std"], np.std(values), rtol=1e-12, atol=1e-10
+                    )
                 with (report / "per_step.csv").open(newline="") as file:
                     rows = list(csv.DictReader(file))
                 self.assertEqual([int(row["forecast_step"]) for row in rows], [1, 2, 3])
                 np.testing.assert_allclose(
-                    [float(row["relative_l2_mean"]) for row in rows], np.mean(steps, axis=0),
-                    rtol=1e-12, atol=1e-12,
+                    [float(row["relative_l2_mean"]) for row in rows],
+                    np.mean(steps, axis=0),
+                    rtol=1e-12,
+                    atol=1e-12,
                 )
                 np.testing.assert_allclose(
-                    [float(row["relative_l2_std"]) for row in rows], np.std(steps, axis=0),
-                    rtol=1e-12, atol=1e-12,
+                    [float(row["relative_l2_std"]) for row in rows],
+                    np.std(steps, axis=0),
+                    rtol=1e-12,
+                    atol=1e-12,
                 )
                 result = json.loads((directory / "result.json").read_text())
                 self.assertAlmostEqual(
-                    metrics["full_relative_l2_mean"], result["test"]["test/relative_l2_full"], places=6
+                    metrics["full_relative_l2_mean"],
+                    result["test"]["test/relative_l2_full"],
+                    places=6,
                 )
 
     def test_field_figures_and_gifs_are_limited_to_selected_examples(self):
@@ -495,7 +739,9 @@ class WellDriverWorkflowTests(unittest.TestCase):
                 animations = list(report.rglob("trajectory-*.gif"))
                 self.assertEqual(len(figures), 2)
                 self.assertEqual(len(animations), 2)
-                self.assertTrue(all("trajectory-0000" in path.name for path in figures + animations))
+                self.assertTrue(
+                    all("trajectory-0000" in path.name for path in figures + animations)
+                )
 
     def test_native_inputs_remain_unchanged_through_training_and_evaluation(self):
         """This test aims to verify that three-model training never rewrites native input data.
@@ -557,9 +803,16 @@ class WellDriverWorkflowTests(unittest.TestCase):
                 self.assertEqual(settings["training"]["normalization"], "max_abs")
                 statistics = json.loads((directory / "normalization.json").read_text())
                 self.assertEqual(statistics["scale"], [38.0, 76.0])
-                self.assertEqual([record["record_id"] for record in statistics["training"]], expected_ids)
-                state = torch.load(checkpoint, map_location="cpu", weights_only=True)["state_dict"]
-                torch.testing.assert_close(state["normalization_scale"], torch.tensor([38.0, 76.0]))
+                self.assertEqual(
+                    [record["record_id"] for record in statistics["training"]],
+                    expected_ids,
+                )
+                state = torch.load(checkpoint, map_location="cpu", weights_only=True)[
+                    "state_dict"
+                ]
+                torch.testing.assert_close(
+                    state["normalization_scale"], torch.tensor([38.0, 76.0])
+                )
 
     def test_z_requested_prediction_export_keeps_every_full_forecast(self):
         """This test aims to verify that optional export saves every model's complete physical predictions.
@@ -571,18 +824,32 @@ class WellDriverWorkflowTests(unittest.TestCase):
         Why: Exporting results must remain optional without sampling records or saving scaled outputs.
         """
         train_well.run_dataset(
-            self.path, resume=True, device="cpu", plot_count=0, gif_stride=2, save_predictions=True
+            self.path,
+            resume=True,
+            device="cpu",
+            plot_count=0,
+            gif_stride=2,
+            save_predictions=True,
         )
         for label, (settings, directory, _) in self.by_model.items():
             with self.subTest(model=label):
-                files = sorted((self.reports[label] / "predictions").glob("trajectory-*.npy"))
-                self.assertEqual([path.name for path in files], ["trajectory-0000.npy", "trajectory-0001.npy"])
+                files = sorted(
+                    (self.reports[label] / "predictions").glob("trajectory-*.npy")
+                )
+                self.assertEqual(
+                    [path.name for path in files],
+                    ["trajectory-0000.npy", "trajectory-0001.npy"],
+                )
                 model, scale = restored_best_model(settings, directory)
                 for index, path in enumerate(files):
                     values, static = self.case.trajectory("test", index)
                     expected = predict_trajectory(
-                        model, torch.device("cpu"), values, self.case.history,
-                        normalization_scale=scale, static_fields=static,
+                        model,
+                        torch.device("cpu"),
+                        values,
+                        self.case.history,
+                        normalization_scale=scale,
+                        static_fields=static,
                     )
                     actual = np.load(path, allow_pickle=False)
                     self.assertEqual(actual.shape, (3, 2, 3, 2))
@@ -640,10 +907,13 @@ class WellDriverWorkflowTests(unittest.TestCase):
                 selected = [row for row in trajectories if row["model"] == label]
                 self.assertEqual([row["record_id"] for row in selected], expected_ids)
                 selected_steps = [row for row in steps if row["model"] == label]
-                self.assertEqual([int(row["forecast_step"]) for row in selected_steps], [1, 2, 3])
+                self.assertEqual(
+                    [int(row["forecast_step"]) for row in selected_steps], [1, 2, 3]
+                )
                 individual = json.loads((report / "metrics.json").read_text())
                 self.assertEqual(
-                    metrics["models"][label]["full_relative_l2_mean"], individual["full_relative_l2_mean"]
+                    metrics["models"][label]["full_relative_l2_mean"],
+                    individual["full_relative_l2_mean"],
                 )
 
     def test_matched_comparison_figures_and_gifs_use_all_three_predictions(self):
@@ -655,14 +925,19 @@ class WellDriverWorkflowTests(unittest.TestCase):
         Expect: The same record and predictions feed a three-model comparison with two PNGs and GIFs.
         Why: Side-by-side comparisons must not mix trajectory identities or regenerate different forecasts.
         """
-        combined = [(identity, values) for identity, values in self.rendered if len(values) == 3]
+        combined = [
+            (identity, values) for identity, values in self.rendered if len(values) == 3
+        ]
         self.assertEqual(len(combined), 1)
         identity, predictions = combined[0]
         self.assertEqual(identity, self.case.membership.test[0].record_id)
         self.assertEqual(set(predictions), {"FNO", "SNO", "LSNO"})
         for label in predictions:
-            original = [values[label] for record, values in self.rendered
-                        if record == identity and tuple(values) == (label,)]
+            original = [
+                values[label]
+                for record, values in self.rendered
+                if record == identity and tuple(values) == (label,)
+            ]
             self.assertEqual(len(original), 1)
             np.testing.assert_array_equal(predictions[label], original[0])
         pngs = sorted((self.output / "plots").glob("*.png"))
@@ -685,15 +960,23 @@ class WellDriverWorkflowTests(unittest.TestCase):
         """
         with (self.output / "loss_curves.csv").open(newline="") as file:
             rows = list(csv.DictReader(file))
-        expected_metrics = {"train/task_per_step", "val/task_per_step", "val/relative_l2_full"}
+        expected_metrics = {
+            "train/task_per_step",
+            "val/task_per_step",
+            "val/relative_l2_full",
+        }
         self.assertEqual(
             {(row["model"], row["metric"]) for row in rows},
             {(label, metric) for label in self.by_model for metric in expected_metrics},
         )
         self.assertTrue(all(int(row["epoch"]) == 0 for row in rows))
         self.assertTrue(all(np.isfinite(float(row["value"])) for row in rows))
-        self.assertTrue((self.output / "loss.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
-        self.assertTrue((self.output / "metrics.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertTrue(
+            (self.output / "loss.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+        )
+        self.assertTrue(
+            (self.output / "metrics.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+        )
 
     def test_default_run_removes_example_cache_without_exporting_forecasts(self):
         """This test aims to verify that the default driver removes temporary full prediction caches.
@@ -716,13 +999,22 @@ class WellDriverWorkflowTests(unittest.TestCase):
         Expect: Resume succeeds while saved source, architecture, scale and checkpoint bytes are identical.
         Why: Generating fresh comparisons from completed runs must retain the original fitted models.
         """
-        paths = [directory / name for _, directory, _ in self.runs
-                 for name in ("data.json", "architecture.json", "normalization.json")]
+        paths = [
+            directory / name
+            for _, directory, _ in self.runs
+            for name in ("data.json", "architecture.json", "normalization.json")
+        ]
         paths.extend(checkpoint for _, _, checkpoint in self.runs)
         before = {path: path.read_bytes() for path in paths}
         with (
-            patch.object(runtime, "_launch", side_effect=AssertionError("unexpected worker")) as launch,
-            patch.object(run_data, "_fit_normalization", side_effect=AssertionError("unexpected refit")) as fit,
+            patch.object(
+                runtime, "_launch", side_effect=AssertionError("unexpected worker")
+            ) as launch,
+            patch.object(
+                run_data,
+                "_fit_normalization",
+                side_effect=AssertionError("unexpected refit"),
+            ) as fit,
         ):
             output = train_well.run_dataset(
                 self.path, resume=True, device="cpu", plot_count=0, gif_stride=2
@@ -745,7 +1037,11 @@ class WellDriverWorkflowTests(unittest.TestCase):
         changed["training"]["epochs"] = 2
         path = self.root / "changed-plan.json"
         path.write_text(json.dumps(changed), encoding="utf-8")
-        with patch.object(train_well, "evaluate_test", side_effect=AssertionError("unexpected evaluation")) as evaluate:
+        with patch.object(
+            train_well,
+            "evaluate_test",
+            side_effect=AssertionError("unexpected evaluation"),
+        ) as evaluate:
             with self.assertRaisesRegex(ValueError, "settings.*saved plan"):
                 train_well.run_dataset(path, resume=True, device="cpu", plot_count=0)
         evaluate.assert_not_called()
@@ -759,11 +1055,15 @@ class WellDriverWorkflowTests(unittest.TestCase):
         Expect: ValueError identifies different ordered test records before any metrics are combined.
         Why: Compatible counts alone do not establish comparable scientific test populations.
         """
-        with tempfile.TemporaryDirectory(prefix="well-script-bad-report-") as temporary:
+        with tempfile.TemporaryDirectory(
+            prefix=".bad-report-", dir=self.case.path
+        ) as temporary:
             root = Path(temporary)
             report = root / "bad-report"
             report.mkdir()
-            (report / "metrics.json").write_bytes((self.reports["FNO"] / "metrics.json").read_bytes())
+            (report / "metrics.json").write_bytes(
+                (self.reports["FNO"] / "metrics.json").read_bytes()
+            )
             with (self.reports["FNO"] / "per_trajectory.csv").open(newline="") as file:
                 reader = csv.DictReader(file)
                 columns, rows = reader.fieldnames, list(reader)
@@ -775,8 +1075,13 @@ class WellDriverWorkflowTests(unittest.TestCase):
             reports = {**self.reports, "FNO": report}
             with self.assertRaisesRegex(ValueError, "ordered test records"):
                 train_well.compare_reports(
-                    self.runs, reports, self.case, root / "output",
-                    caches={}, plot_count=0, gif_stride=2,
+                    self.runs,
+                    reports,
+                    self.case,
+                    root / "output",
+                    caches={},
+                    plot_count=0,
+                    gif_stride=2,
                 )
 
     def test_prediction_cache_is_removed_after_report_failure(self):
@@ -788,6 +1093,7 @@ class WellDriverWorkflowTests(unittest.TestCase):
         Expect: The report error propagates and no .plot-predictions directory remains.
         Why: Failed comparisons must not leave large hidden full-trajectory caches behind.
         """
+
         def fail(settings, directory, **kwargs):
             cache = kwargs["plot_cache"]
             cache.mkdir(parents=True)
@@ -842,13 +1148,21 @@ class RadiativeWellDriverWorkflowTests(unittest.TestCase):
                     )
             original = raw_bytes(root)
             configuration = train_well.build_configuration(
-                dataset, root / "raw", root / "runs", history=2, rollout_steps=1,
-                epochs=1, batch_size=4, accelerator="cpu",
+                dataset,
+                root / "raw",
+                root / "runs",
+                history=2,
+                rollout_steps=1,
+                epochs=1,
+                batch_size=4,
+                accelerator="cpu",
             )
             configuration["models"] = small_model_parameters()
             path = root / "radiative.json"
             path.write_text(json.dumps(configuration), encoding="utf-8")
-            with patch.dict(os.environ, {"OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}):
+            with patch.dict(
+                os.environ, {"OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
+            ):
                 output = train_well.run_dataset(path, device="cpu", plot_count=0)
             runs = train_well.campaign_runs(load_comparison(path))
             summary = json.loads((output / "metrics.json").read_text())
@@ -862,17 +1176,25 @@ class RadiativeWellDriverWorkflowTests(unittest.TestCase):
                 with self.subTest(model=label):
                     self.assertTrue(checkpoint.is_file())
                     self.assertEqual(
-                        json.loads((directory / "run.json").read_text())["status"], "completed"
+                        json.loads((directory / "run.json").read_text())["status"],
+                        "completed",
                     )
                     snapshot = json.loads((directory / "data.json").read_text())
                     self.assertEqual(snapshot["layout"]["shape"], [4, 2, 3, 4])
                     self.assertEqual(snapshot["layout"]["static_channels"], [])
-                    self.assertEqual(snapshot["task"]["fields"], ["density", "pressure", "velocity"])
                     self.assertEqual(
-                        [channel["field_name"] for channel in snapshot["layout"]["channels"]],
+                        snapshot["task"]["fields"], ["density", "pressure", "velocity"]
+                    )
+                    self.assertEqual(
+                        [
+                            channel["field_name"]
+                            for channel in snapshot["layout"]["channels"]
+                        ],
                         ["density", "pressure", "velocity", "velocity"],
                     )
-                    identities = [record["record_id"] for record in snapshot["membership"]["test"]]
+                    identities = [
+                        record["record_id"] for record in snapshot["membership"]["test"]
+                    ]
                     if expected_ids is None:
                         expected_ids = identities
                     self.assertEqual(identities, expected_ids)

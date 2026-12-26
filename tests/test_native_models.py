@@ -157,7 +157,9 @@ class NativeLSNOTests(unittest.TestCase):
         model = small_lsno()
         model.warp_only = True
         history = conditioned_history()
-        with patch.object(model.core, "forward", side_effect=AssertionError("core ran")):
+        with patch.object(
+            model.core, "forward", side_effect=AssertionError("core ran")
+        ):
             prediction, _ = model(history)
         torch.testing.assert_close(prediction, history[:, 2:4], rtol=0, atol=2e-6)
 
@@ -238,7 +240,9 @@ class AnisotropicWarpTests(unittest.TestCase):
                 expected[0, 0, y % 8, x % 12] += (
                     value_y * value_x / (sum(vertical) * sum(horizontal))
                 )
-        torch.testing.assert_close(_smooth(impulse, (0.5, 1)), expected, rtol=0, atol=3e-8)
+        torch.testing.assert_close(
+            _smooth(impulse, (0.5, 1)), expected, rtol=0, atol=3e-8
+        )
 
     def test_kernel_fit_checks_the_corresponding_axis(self):
         """This test aims to verify that StreamWarp accepts kernels fitting each separate axis.
@@ -303,7 +307,10 @@ class AnisotropicWarpTests(unittest.TestCase):
         Why: Nonfinite Gaussian widths cannot produce a valid smoothing kernel.
         """
         for sigma in ((float("inf"), 1), (1, float("nan"))):
-            with self.subTest(sigma=sigma), self.assertRaisesRegex(ValueError, "finite"):
+            with (
+                self.subTest(sigma=sigma),
+                self.assertRaisesRegex(ValueError, "finite"),
+            ):
                 StreamWarp(1, sigma=sigma)
 
     def test_sigma_pair_requires_positive_values(self):
@@ -316,7 +323,10 @@ class AnisotropicWarpTests(unittest.TestCase):
         Why: Gaussian normalization divides by both pixel widths.
         """
         for sigma in ((0, 1), (1, -0.5)):
-            with self.subTest(sigma=sigma), self.assertRaisesRegex(ValueError, "positive"):
+            with (
+                self.subTest(sigma=sigma),
+                self.assertRaisesRegex(ValueError, "positive"),
+            ):
                 StreamWarp(1, sigma=sigma)
 
 

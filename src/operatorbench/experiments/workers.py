@@ -20,9 +20,11 @@ from operatorbench.experiments.run_models import (
 )
 from operatorbench.experiments.runtime import (
     _check_run_directory,
+    _output_roots,
     _progress,
     _scale_progress,
 )
+from operatorbench.utils import checked_output_path, check_output_tree
 from operatorbench.experiments.run_data import (
     _data_module,
     _load_case,
@@ -31,11 +33,15 @@ from operatorbench.experiments.run_data import (
 
 
 def _logger(trainer, directory):
+    directory = check_output_tree(directory)
+    check_output_tree(directory / "metrics", root=directory)
     trainer.loggers = [CSVLogger(save_dir=str(directory), name="metrics")]
 
 
 def _best_callback(trainer, directory):
     """Save the final epoch and the smallest validation full-rollout error."""
+    directory = check_output_tree(directory)
+    check_output_tree(directory / "checkpoints", root=directory)
     trainer.callbacks = [
         callback
         for callback in trainer.callbacks
@@ -86,7 +92,8 @@ def _trainer(settings, directory):
 def _pretrain_worker(
     settings, case, model, directory, resume, normalization_scale=None
 ):
-    stage = directory / "pretraining"
+    directory = check_output_tree(directory)
+    stage = check_output_tree(directory / "pretraining", root=directory)
     execution = settings["execution"]
     trainer = make_pretrainer(
         output_dir=stage,
@@ -178,6 +185,11 @@ def _test_worker(settings, case, model, directory, output, normalization_scale=N
 def _worker(stage, directory, *, resume=False, output=None):
     settings = load_experiment(directory / "config.json")
     _check_run_directory(settings, directory)
+    if stage == "test":
+        if output is None:
+            raise ValueError("test worker requires an output path")
+        artifact, forbidden = _output_roots(settings)
+        output = checked_output_path(output, root=artifact, forbidden=forbidden)
     verify_run(directory, settings)
     case = _load_case(settings, directory)
     scale = _normalization_scale(settings, directory, case)
@@ -199,8 +211,6 @@ def _worker(stage, directory, *, resume=False, output=None):
         )
         _fit_worker(settings, case, model, directory, resume, scale)
     elif stage == "test":
-        if output is None:
-            raise ValueError("test worker requires an output path")
         _scale_progress(settings, "Normalizing test histories and targets", scale)
         _scale_progress(
             settings,

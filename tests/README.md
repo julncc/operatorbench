@@ -13,6 +13,300 @@ test and why it matters. The two-worker training checks also need local
 networking; a sandbox that blocks socket creation must run those checks with
 local IPC permitted.
 
+## Pretraining diagnostic plots and seed curves — 25 December 2026
+
+Saved histories retain `pretrain/loss`, `pretrain/task` and `pretrain/velocity`
+from the separate pretraining logger. Numeric logger versions replace resumed
+epoch tails independently for joint training and pretraining. All three
+pretraining diagnostics must share their recorded epoch axis; absent histories
+stay empty. Nonfinite epoch values are rejected, while zero-valued diagnostics
+and epoch zero remain valid.
+
+Dedicated `pretraining.png` plots show total objective, one-step prediction loss
+and weighted velocity penalty. Model plots live under `plots/`; campaign and
+aggregate plots live beside their existing `loss.png`. Existing CSV columns stay
+unchanged while `loss_curves.csv` gains the three pretraining metric rows for
+LSNO. Aggregation averages each epoch across the explicit seeds and uses
+population SD (`ddof=0`). Pretraining axes must agree across seeds independently
+of joint axes. Enabled stages require complete logs; unexpected logs for a
+disabled stage are rejected before aggregate publication. FNO/SNO receive no
+invented pretraining values or curves.
+
+| Cases | Contract |
+| --- | --- |
+| PD01–PD06 | Epoch zero, zero values, numeric resume order, independent stage tails, unrelated logger versions and complete finite diagnostic histories |
+| PD07–PD10 | Correct three-panel values/labels, standalone pretraining publication, joint replotting and explicit missing-history errors |
+| PSR01–PSR06 | Hand-computed seed means/SDs, independent stage axes, actual PNG publication, missing/partial/misaligned stage rejection, resumed values and disabled-stage conflicts |
+| PCP01–PCP02 | Actual Well campaign CSV/PNG publication and protection against an aggregate pretraining image linked to raw data |
+| WPT13–WPT14 | Real native pretraining image saved before an intentional joint failure, plus automatic separate stage figures for both datasets |
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q \
+  operatorbench/tests/test_pretraining_diagnostics.py
+
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q \
+  operatorbench/tests/test_pretraining_seed_reports.py \
+  operatorbench/tests/test_seed_reports.py
+
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q \
+  operatorbench/tests/test_pretraining_plot_pipeline.py \
+  operatorbench/tests/test_well_pretraining.py::NativePretrainingRunnerTests
+```
+
+The completed focused verification covers **104 distinct passing test methods
+and 76 subtests across separate runs**. The clean plotting, campaign, saved-loss,
+progress and output-protection regression passed **68 tests and 54 subtests** in
+11.20 seconds. New and existing seed-report checks passed **28 tests and eight
+subtests** in 12.99 seconds. The real native runner batch contributed another
+**eight passing tests and 14 subtests**, including both datasets and resumed
+Helmholtz training. These counts do not add repeated PD or PCP checks twice.
+
+Most new checks use explicit logger CSVs with real readers, tables and PNG
+renderers. The native runner checks also perform actual CPU transport and joint
+training, decode both saved stage figures and capture a complete pretraining PNG
+before a deliberate joint-worker failure. The new aggregate image is tested
+against raw-data aliases with exact input bytes and directory membership.
+Diagnostic values describe logged training units and the weighted penalty,
+rather than new physical test metrics. The full package suite, production
+training throughput and GPU/NCCL behavior were not tested in this unit.
+
+## LSNO grid validation before training — 25 December 2026
+
+LSNO construction checks its fixed runtime grid before allocating transport or
+shearlet layers. Fourier modes require `height >= 2*warp_modes` and
+`width//2 + 1 >= warp_modes`. Each Gaussian radius `ceil(3*effective_sigma)`
+must fit its current axis after scaling explicit training-grid sigmas.
+Automatic sigmas retain their current-grid rule. Invalid settings raise clear
+errors; modes and smoothing scales are never reduced automatically.
+
+LGP01–LGP17 cover independent height/width constraints, even and odd real-FFT
+widths, exact executable boundaries, automatic sigmas, per-axis resolution
+scaling, numerical overflow/underflow and mode type/range errors. A guarded
+constructor check verifies rejection before layer allocation. Accepted cases
+check unchanged parameters; small forward passes also preserve the known frame
+at zero initialization.
+LCP01–LCP02 place LSNO last in an FNO/SNO/LSNO comparison, construct models for
+real, and guard every training entry point. Invalid modes and scaled sigmas
+must fail before any model run or comparison campaign directory is created.
+Generated preparation may already exist because its grid defines preflight.
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q \
+  operatorbench/tests/test_lsno_preflight.py
+
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q \
+  operatorbench/tests/test_lsno_comparison_preflight.py \
+  operatorbench/tests/test_lsno.py \
+  operatorbench/tests/test_stream_warp.py \
+  operatorbench/tests/test_native_models.py \
+  -k 'not lightning_distributed_training_synchronizes_weights'
+```
+
+Before the fix, both comparison regressions failed in 4.36 seconds: invalid
+LSNO construction passed preflight and reached the guarded first FNO run. After
+the fix, the constructor suite passed **17 tests and ten subtests** in 2.06
+seconds without skips. The comparison and existing LSNO/StreamWarp/native-model
+regression run passed **76 tests and 48 subtests** in 5.65 seconds, with three
+skips and one deselection. Two skips require CUDA; the other requires local
+networking for StreamWarp distributed execution. LSNO's unchanged two-CPU
+distributed training test was explicitly deselected. LM28/LM29 retain zero
+regularization/alignment acceptance using two modes on their eight-by-eight grid.
+
+These checks use small CPU models and generated preparations. The new comparison
+regressions launch no trainers. This unit does not validate production training
+throughput, CUDA/NCCL behavior or scientific forecast accuracy.
+
+## Native Well spawn and forkserver workers — 25 December 2026
+
+WWC01–WWC04 verify actual native HDF5 loading in serialized DataLoader workers.
+Both supported datasets use two five-frame trajectories per official role on an
+asymmetric 8-by-6 grid. Joint training retains all two-step sliding windows;
+transport pretraining retains all one-step starts. Validation and test retain
+their complete three-frame targets. Independent native tensor slices and the
+zero-worker path give exact expected dynamic values and static Helmholtz masks.
+Immutable in-memory Datum Record mappings still fail serialization preflight;
+the loader does not silently switch their start method.
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q operatorbench/tests/test_well_worker_contexts.py
+```
+
+The focused run passed **four tests and 18 subtests** in 30.11 seconds on Linux
+with local IPC enabled. Both `spawn` and `forkserver` ran, with no skips. Existing
+lazy-batching checks outside `WorkerIntegrationTests` separately passed **41
+tests and 59 subtests**; these retain closure-reader and default-spawn rejection.
+The worker tests disable persistence, set a finite queue timeout and explicitly
+shut down each iterator. Tensor transfers require local resource-sharing sockets;
+an IPC-restricted sandbox stalled during that transfer and was stopped before
+rerunning with IPC access. A queue timeout cannot bound a blocked socket handoff.
+
+These synthetic fixtures verify process interoperability, exact batches and
+official membership. They do not measure downloaded-dataset throughput or test
+CUDA, NCCL, distributed training, persistent-worker reuse or optimizer updates.
+Unavailable start methods are skipped on other platforms. No production files
+are modified or downloaded.
+
+## Zero reference channels in peak diagnostics — 25 December 2026
+
+Final-frame peak ratios average only channels with nonzero reference peaks,
+separately within each trajectory. Every trajectory then has equal weight in
+the reported mean and population standard deviation. Eligibility depends only
+on reference values, so all models and seeds use the same channel subset. Mean
+square and forecast errors still include every channel. There is no epsilon
+denominator or invented ratio for an undefined channel. An entirely zero
+reference frame remains undefined and is rejected.
+
+MC23–MC25 verify exact multichannel predictions, false values in a zero-reference
+channel, and independent trajectory weighting with different eligible-channel
+counts. MC02 retains all-zero-frame rejection. The focused statistics run passed
+**nine tests and two subtests** in 5.83 seconds. Existing seed and physical report
+regressions passed **54 tests and 22 subtests** in 16.71 seconds. These checks
+exercise reporting arithmetic and formats without training new models.
+
+ZCR01–ZCR03 passed **three tests and three subtests** in 8.64 seconds. Synthetic
+native Helmholtz files have zero imaginary pressure only in the test role;
+training and validation fields stay nonzero. Exact forecasts produce zero
+errors and real tables, PNGs and GIFs. False imaginary forecasts retain positive
+full and per-step errors. Actual model reports for three models and two seeds
+also pass through the saved-report aggregator with finite metrics and plots.
+Only checkpoint/model restoration and prediction are replaced by deterministic
+test forecasts; native reading, metric arithmetic and output writers are real.
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests MPLBACKEND=Agg \
+python -B -m pytest -q operatorbench/tests/test_model_comparison.py \
+  -k 'final_statistics or peak_ratio or mean_square_standard_deviation'
+
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests MPLBACKEND=Agg \
+python -B -m pytest -q \
+  operatorbench/tests/test_zero_channel_reports.py \
+  operatorbench/tests/test_seed_reports.py \
+  operatorbench/tests/test_physical_reports.py
+```
+
+## Raw data and output protection — 25 December 2026
+
+Experiment entry points validate output roots and existing artifact trees before
+locks, training, resume or reporting can write. Symbolic links, dangling links,
+multiply linked files, nonregular entries and destinations outside the declared
+output tree are rejected. Raw Well input trees cannot overlap output trees.
+Validation preserves original path components before normalizing `..`, so an
+alias cannot disappear during configuration resolution. Text and NumPy reports
+use atomic replacement; temporary reports and resolved configurations stay in
+the output tree. Preparation locking uses the parent directory descriptor and
+creates no sibling lock file. Only sibling preparation phases serialize;
+training remains independent.
+
+| Cases | Contract |
+| --- | --- |
+| ROUT01–ROUT06 | Explicit roots, raw exclusion, live/dangling/deep aliases, hardlinks and FIFO rejection |
+| ROUT07–ROUT14 | Both native datasets, prediction and plot paths, scalar/array reports, cache confinement, safe reruns and seed aggregation |
+| ROUT15–ROUT23 | Direct PNG/GIF and physical-array writers, hardlinks, successful atomic publication and cleanup after writer/commit failures |
+| ROUT24–ROUT26 | Plotting a raw directory creates no lock; configuration parsing rejects root aliases and aliases hidden before `..` |
+| TOP01–TOP11 | Lock, logger and checkpoint destinations cannot follow linked files or directories; valid CPU training still writes its artifacts |
+| TOP12–TOP20 | Configured run trees and worker-result destinations are checked before data/status side effects, including hardlinks and unrelated sibling lock files |
+| TOP21–TOP26 | Nested comparison paths, explicit root aliases, directory-descriptor locking, real subprocess exclusion and exception release |
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q \
+  operatorbench/tests/test_report_output_paths.py \
+  operatorbench/tests/test_training_output_paths.py
+```
+
+The safety checks compare exact source bytes and complete directory membership,
+including linked targets outside the output folder. Both native problems also
+complete real report reruns with PNGs, GIFs and NumPy exports. Atomic-publication
+tests deliberately fail a writer and its final replacement to verify that old
+reports survive and temporary files are removed. Writers are coordinated by the
+runner; these checks do not protect against unrelated processes replacing paths
+while a stage runs. No production collection or GPU is required.
+
+Verification passed:
+
+- Configuration, case paths, physical/seed reports and plotting regressions:
+  **195 tests and 93 subtests**, 18.61 seconds.
+- Final artifact/report checks, including all **52 new safety tests**, real native
+  report reruns, saved-model comparison and experiment files: **140 tests and
+  26 subtests**, 89.46 seconds.
+- Both native datasets through actual FNO/SNO/LSNO training, full reporting and
+  transport pretraining: **16 tests and 52 subtests**, 159.09 seconds. The one
+  distributed test initially skipped by the sandbox subsequently passed with
+  local IPC enabled: **one test**, 4.74 seconds.
+- Progress-message isolation after adding worker output validation: **18 tests
+  and eight subtests**, 4.42 seconds.
+- Existing runner/training checks: **72 passes and 13 subtests** with actual CPU
+  distributed execution. The unchanged RU20 test still expects uneven splits to
+  be rejected, which conflicts with the implemented padding contract.
+
+The full suite was not rerun after this fix. RU20 and the earlier audit's SR13
+logging assertions remain outside this output-protection unit. Production
+files, GPU/NCCL behavior and throughput were not exercised.
+
+## Source-independent transport pretraining — 25 December 2026
+
+Transport pretraining accepts eager generated data and lazy Well `SourceCase`
+inputs. It shares the joint loader's window indexing, one recent trajectory per
+lazy worker, source reads within each batch, static conditioning, execution
+controls and distributed padding. Its forecast is always one step at stride
+one, independently of joint rollout settings. Only training trajectories enter
+optimization. Static fields remain unscaled; dynamic histories and targets use
+the run's saved training-only scale. The transport objective and optimizer are
+unchanged.
+
+The runner and comparison parsers accept Well pretraining. The server driver
+exposes it with `--pretrain-epochs N`, retaining disabled pretraining when that
+option is absent. FNO and SNO continue to bypass the transport stage.
+
+| Cases | Contract |
+| --- | --- |
+| EC37, CC34 | Enabled pretraining accepts native or mixed source declarations without reading data or changing per-case membership policies |
+| TS08, TS11–TS12 | Worker dispatch forwards the source and execution controls; preflight validates separate one-step transport windows with padding |
+| WRUN28–WRUN29 | The CLI persists requested transport epochs and rejects nonpositive durations before writing artifacts |
+| PT06, PT42–PT48 | Shared padded windows, eager/lazy source setup, train-only cached reads, static pairing, execution controls, dynamic-only normalization and tuple validation |
+| WPT01–WPT05 | Both native layouts, metadata-only setup, exact one-step starts, training-only reads, scale/mask handling and uneven rank populations |
+| WPT06–WPT11 | Both problems through actual pretrain → joint → test workers, frozen core then restored core updates, saved scales/official roles, interrupted resume and unchanged native bytes |
+| WPT12 | Real two-rank CPU pretraining with padded lazy Helmholtz windows, static conditioning and joint handoff |
+
+```sh
+PYTHONPATH=operatorbench/src:datum/src:operatorbench/tests \
+MPLBACKEND=Agg OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python -B -m pytest -q \
+  operatorbench/tests/test_experiment_config.py \
+  operatorbench/tests/test_comparison_config.py \
+  operatorbench/tests/test_training_sources.py \
+  operatorbench/tests/test_train_well_script.py::WellDriverConfigurationTests \
+  operatorbench/tests/test_pretraining.py \
+  operatorbench/tests/test_well_pretraining.py \
+  operatorbench/tests/test_runner.py::CheckpointScopeTests \
+  operatorbench/tests/test_runner.py::RunnerTests::test_lsno_pretraining_and_joint_training_finish \
+  operatorbench/tests/test_runner.py::RunnerTests::test_two_cpu_workers_complete_lsno_pretraining_and_training
+```
+
+The focused runs passed **189 distinct tests**: configuration/dispatch/CLI,
+80 tests and 50 subtests in 5.04 seconds; generated comparison/runner/checkpoint
+regressions, 49 tests and eight subtests in 45.17 seconds; transport regressions,
+48 tests and 59 subtests in 5.85 seconds; native Well checks, 12 tests and 28
+subtests across 4.37-second window, 33.54-second runner and 4.64-second distributed
+runs. The completed distributed checks used approved local IPC, with no skips.
+The transport regressions retain reference-objective/optimizer agreement,
+checkpoint resume and distributed-to-joint handoff. CLI help and source
+syntax/whitespace checks passed. Native fixtures are small; these checks do not
+measure production GPU throughput or train on downloaded Well data.
+
 ## Distributed padding — 25 December 2026
 
 Joint training accepts window counts that do not divide the rank count. Its
@@ -588,9 +882,9 @@ the two new cross-case path checks and four comparison path checks. The new
 comparison-image output guard also passed its focused regression. The complete
 suite was not repeated after these corrections.
 
-These tests use small synthetic HDF5 files, not downloaded production Well
-collections. GPU throughput, eight-GPU execution, model boundary suitability and
-Well random-window pretraining remain unverified or unsupported. The reader
+These tests used small synthetic HDF5 files, not downloaded production Well
+collections. They did not measure GPU throughput, eight-GPU execution or model
+boundary suitability, and did not exercise Well transport pretraining. The reader
 still loads complete source trajectories before field/frame selection. Raw
 identity snapshots detect membership changes, not same-identity changes to
 numerical values. Existing saved runs need the current configuration and

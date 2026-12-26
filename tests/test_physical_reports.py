@@ -12,25 +12,39 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from operatorbench.inference.physical_reports import (
-    aggregate_physics, physical_comparison_plots, summarize_physics,
-    validate_physics, write_physics_arrays,
+    aggregate_physics,
+    physical_comparison_plots,
+    summarize_physics,
+    validate_physics,
+    write_physics_arrays,
 )
 from operatorbench.inference.seed_reports import aggregate_seed_reports, _metric_table
 
 from test_seed_reports import report_fixture, write_json
 
-
 SELECTION = {"dataset": "flow", "metrics": ["momentum"], "options": {}}
-DESCRIPTOR = {"label": "X momentum", "unit": "kg m s^-1",
-              "error_label": "Absolute momentum error", "error_unit": "kg m s^-1"}
+DESCRIPTOR = {
+    "label": "X momentum",
+    "unit": "kg m s^-1",
+    "error_label": "Absolute momentum error",
+    "error_unit": "kg m s^-1",
+}
 
 
 def records(errors=((1, 1), (1, 3)), offset=0):
     references = ([-2, -2], [2, 4])
     predictions = ([-1 + offset, -3 + offset], [3 + offset, 7 + offset])
-    return [{"momentum_x": {**DESCRIPTOR, "prediction": prediction,
-                            "reference": reference, "error": error}}
-            for prediction, reference, error in zip(predictions, references, errors)]
+    return [
+        {
+            "momentum_x": {
+                **DESCRIPTOR,
+                "prediction": prediction,
+                "reference": reference,
+                "error": error,
+            }
+        }
+        for prediction, reference, error in zip(predictions, references, errors)
+    ]
 
 
 def attach_physics(reports):
@@ -39,12 +53,28 @@ def attach_physics(reports):
         report = json.loads((path / "metrics.json").read_text())
         errors = np.array([[1, 2, 3], [3, 6, 9]], dtype=np.float64) + 4 * seed_index
         reference = np.array([[1, 2, 3], [3, 4, 5]], dtype=np.float64)
-        descriptor = {"label": "Pressure amplitude RMS", "unit": "native pressure",
-                      "error_label": "Pressure-amplitude RMS error", "error_unit": "native pressure"}
-        supplied = [{"amplitude": {**descriptor, "prediction": reference[index] + errors[index],
-                                   "reference": reference[index], "error": errors[index]}}
-                    for index in range(2)]
-        selection = {"dataset": "helmholtz_staircase", "metrics": ["amplitude"], "options": {}}
+        descriptor = {
+            "label": "Pressure amplitude RMS",
+            "unit": "native pressure",
+            "error_label": "Pressure-amplitude RMS error",
+            "error_unit": "native pressure",
+        }
+        supplied = [
+            {
+                "amplitude": {
+                    **descriptor,
+                    "prediction": reference[index] + errors[index],
+                    "reference": reference[index],
+                    "error": errors[index],
+                }
+            }
+            for index in range(2)
+        ]
+        selection = {
+            "dataset": "helmholtz_staircase",
+            "metrics": ["amplitude"],
+            "options": {},
+        }
         summary, arrays = summarize_physics(selection, supplied)
         for model in report["models"].values():
             directory = Path(model["run_directory"]) / "evaluation"
@@ -115,7 +145,9 @@ class PhysicalReductionTests(unittest.TestCase):
         Expect: None and an empty array mapping.
         Why: Existing field-only experiments should retain their report format.
         """
-        self.assertEqual(summarize_physics({**SELECTION, "metrics": []}, []), (None, {}))
+        self.assertEqual(
+            summarize_physics({**SELECTION, "metrics": []}, []), (None, {})
+        )
 
     def test_seed_reductions_separate_scalar_and_trajectory_variation(self):
         """This test aims to verify that physical seed summaries use two distinct populations.
@@ -196,7 +228,9 @@ class PhysicalReductionTests(unittest.TestCase):
         """
         for value in (-1, np.nan, np.inf):
             with self.subTest(value=value):
-                with self.assertRaisesRegex(ValueError, "finite curves and nonnegative"):
+                with self.assertRaisesRegex(
+                    ValueError, "finite curves and nonnegative"
+                ):
                     summarize_physics(SELECTION, records(((value, 1), (1, 3))))
 
     def test_rejects_summary_array_disagreement(self):
@@ -227,7 +261,9 @@ class PhysicalReductionTests(unittest.TestCase):
             path = write_physics_arrays(Path(temporary), arrays)
             with np.load(path, allow_pickle=False) as archive:
                 self.assertEqual(archive.files, ["momentum_x"])
-                np.testing.assert_array_equal(archive["momentum_x"], arrays["momentum_x"])
+                np.testing.assert_array_equal(
+                    archive["momentum_x"], arrays["momentum_x"]
+                )
                 self.assertEqual(archive["momentum_x"].dtype, np.float64)
 
     def test_rejects_nonfinite_signed_observables(self):
@@ -258,7 +294,10 @@ class PhysicalReductionTests(unittest.TestCase):
         """
         summary, arrays = summarize_physics(SELECTION, records())
         with self.assertRaisesRegex(ValueError, "float64"):
-            validate_physics(summary, {name: values.astype(np.float32) for name, values in arrays.items()})
+            validate_physics(
+                summary,
+                {name: values.astype(np.float32) for name, values in arrays.items()},
+            )
 
     def test_rejects_incomplete_record_metric_set(self):
         """This test aims to verify that every trajectory supplies every selected observable.
@@ -300,7 +339,10 @@ class PhysicalReductionTests(unittest.TestCase):
         figures = []
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "report"
-            with patch("operatorbench.inference.physical_reports.save_figure", side_effect=lambda figure, path: figures.append((figure, path))):
+            with patch(
+                "operatorbench.inference.physical_reports.save_figure",
+                side_effect=lambda figure, path: figures.append((figure, path)),
+            ):
                 physical_comparison_plots({"FNO": summary}, output, 2)
             try:
                 figure, path = figures[0]
@@ -308,8 +350,12 @@ class PhysicalReductionTests(unittest.TestCase):
                 curves = {line.get_label(): line for line in figure.axes[0].lines}
                 np.testing.assert_array_equal(curves["Reference"].get_ydata(), [0, 1])
                 np.testing.assert_array_equal(curves["FNO"].get_ydata(), [1, 2])
-                self.assertIn("kg m s^-1", figure.axes[0].get_ylabel().replace("\n", " "))
-                self.assertIn("kg m s^-1", figure.axes[1].get_ylabel().replace("\n", " "))
+                self.assertIn(
+                    "kg m s^-1", figure.axes[0].get_ylabel().replace("\n", " ")
+                )
+                self.assertIn(
+                    "kg m s^-1", figure.axes[1].get_ylabel().replace("\n", " ")
+                )
                 self.assertEqual(figure.axes[1].lines[0].get_label(), "FNO")
             finally:
                 for figure, _ in figures:
@@ -328,12 +374,19 @@ class PhysicalReductionTests(unittest.TestCase):
         metric = summary["metrics"]["momentum_x"]
         metric["label"] = "Approximate stored-frame mass-balance residual"
         metric["unit"] = "native density × area"
-        metric["error_label"] = "Absolute approximate stored-frame mass-balance residual error"
+        metric["error_label"] = (
+            "Absolute approximate stored-frame mass-balance residual error"
+        )
         metric["error_unit"] = "native density × area"
         figures = []
         with tempfile.TemporaryDirectory() as temporary:
-            with patch("operatorbench.inference.physical_reports.save_figure", side_effect=lambda figure, path: figures.append(figure)):
-                physical_comparison_plots({"FNO": summary}, Path(temporary), 2, seeds=[17, 29])
+            with patch(
+                "operatorbench.inference.physical_reports.save_figure",
+                side_effect=lambda figure, path: figures.append(figure),
+            ):
+                physical_comparison_plots(
+                    {"FNO": summary}, Path(temporary), 2, seeds=[17, 29]
+                )
             try:
                 figure = figures[0]
                 figure.canvas.draw()
@@ -360,25 +413,53 @@ class PhysicalReductionTests(unittest.TestCase):
         """
         descriptors = {
             "mass": ("Mass", "native density × area"),
-            "mass_balance": ("Approximate stored-frame mass-balance residual", "native density × area"),
+            "mass_balance": (
+                "Approximate stored-frame mass-balance residual",
+                "native density × area",
+            ),
             "momentum_x": ("Momentum x", "native density × velocity × area"),
             "momentum_y": ("Momentum y", "native density × velocity × area"),
             "kinetic_energy": ("Kinetic energy", "native density × velocity² × area"),
             "enstrophy": ("Enstrophy", "native vorticity² × area"),
             "vorticity": ("Vorticity RMS", "native vorticity"),
             "density_nonpositive_fraction": ("Nonpositive density area fraction", "1"),
-            "pressure_nonpositive_fraction": ("Nonpositive pressure area fraction", "1"),
+            "pressure_nonpositive_fraction": (
+                "Nonpositive pressure area fraction",
+                "1",
+            ),
         }
-        physical = {"metrics": {name: {"label": label, "unit": unit,
-                                       "error_label": "Absolute observable error", "error_unit": unit}
-                                 for name, (label, unit) in descriptors.items()}}
-        ordinary = ("full_relative_l2", "one_step_relative_l2", "final_step_relative_l2",
-                    "l1", "l2", "mean_square", "reference_mean_square", "peak_ratio")
+        physical = {
+            "metrics": {
+                name: {
+                    "label": label,
+                    "unit": unit,
+                    "error_label": "Absolute observable error",
+                    "error_unit": unit,
+                }
+                for name, (label, unit) in descriptors.items()
+            }
+        }
+        ordinary = (
+            "full_relative_l2",
+            "one_step_relative_l2",
+            "final_step_relative_l2",
+            "l1",
+            "l2",
+            "mean_square",
+            "reference_mean_square",
+            "peak_ratio",
+        )
         metrics = {name: {"mean": 1.2345, "seed_std": 0.0432} for name in ordinary}
         for name in descriptors:
             for reduction in ("final", "rollout"):
-                metrics[f"physical_{name}_{reduction}_error"] = {"mean": 2.3456, "seed_std": 0.0543}
-        models = {label: {"metrics": metrics, "physical_metrics": physical} for label in ("FNO", "SNO", "LSNO")}
+                metrics[f"physical_{name}_{reduction}_error"] = {
+                    "mean": 2.3456,
+                    "seed_std": 0.0543,
+                }
+        models = {
+            label: {"metrics": metrics, "physical_metrics": physical}
+            for label in ("FNO", "SNO", "LSNO")
+        }
         figure = _metric_table(models, "turbulent_radiative_layer_2D", [17, 29, 43])
         try:
             figure.canvas.draw()
@@ -397,8 +478,10 @@ class PhysicalReductionTests(unittest.TestCase):
                 self.assertGreaterEqual(extent.y0, figure.bbox.y0)
                 self.assertLessEqual(extent.x1, figure.bbox.x1)
                 self.assertLessEqual(extent.y1, figure.bbox.y1)
-            self.assertLess(table.get_window_extent(renderer).y1,
-                            axis.title.get_window_extent(renderer).y0)
+            self.assertLess(
+                table.get_window_extent(renderer).y1,
+                axis.title.get_window_extent(renderer).y0,
+            )
         finally:
             plt.close(figure)
 
@@ -426,13 +509,19 @@ class PhysicalSeedPublicationTests(unittest.TestCase):
         metric = report["models"]["FNO"]["metrics"]["physical_amplitude_final_error"]
         self.assertEqual(metric, {"mean": 8, "seed_std": 2})
         self.assertTrue((self.output / "physics/amplitude.png").is_file())
-        with np.load(self.output / "fno-physical_metrics.npz", allow_pickle=False) as archive:
-            np.testing.assert_array_equal(archive["amplitude"][2], [[3, 4, 5], [5, 8, 11]])
+        with np.load(
+            self.output / "fno-physical_metrics.npz", allow_pickle=False
+        ) as archive:
+            np.testing.assert_array_equal(
+                archive["amplitude"][2], [[3, 4, 5], [5, 8, 11]]
+            )
         with (self.output / "metrics.csv").open(newline="") as file:
             metrics = {row["metric"]: row for row in csv.DictReader(file)}
         self.assertIn("physical_amplitude_final_error", metrics)
         self.assertIn("physical_amplitude_rollout_error", metrics)
-        self.assertEqual(metrics["physical_amplitude_final_error"]["unit"], "native pressure")
+        self.assertEqual(
+            metrics["physical_amplitude_final_error"]["unit"], "native pressure"
+        )
 
     def test_rejects_missing_physical_report_for_one_model(self):
         """This test aims to verify that model comparisons cannot mix selected and absent physics.
@@ -466,7 +555,10 @@ class PhysicalSeedPublicationTests(unittest.TestCase):
         Why: Valid curve dimensions alone cannot permit dropping an official test member.
         """
         report = json.loads((self.reports[17] / "metrics.json").read_text())
-        path = Path(report["models"]["FNO"]["run_directory"]) / "evaluation/physical_metrics.npz"
+        path = (
+            Path(report["models"]["FNO"]["run_directory"])
+            / "evaluation/physical_metrics.npz"
+        )
         with np.load(path, allow_pickle=False) as archive:
             arrays = {name: archive[name][:, :1] for name in archive.files}
         np.savez(path, **arrays)
@@ -484,7 +576,10 @@ class PhysicalSeedPublicationTests(unittest.TestCase):
         Why: Newly added physical artifacts need the same input protection as scalar JSON.
         """
         report = json.loads((self.reports[17] / "metrics.json").read_text())
-        source = Path(report["models"]["FNO"]["run_directory"]) / "evaluation/physical_metrics.npz"
+        source = (
+            Path(report["models"]["FNO"]["run_directory"])
+            / "evaluation/physical_metrics.npz"
+        )
         before = source.read_bytes()
         self.output.mkdir()
         (self.output / "fno-physical_metrics.npz").symlink_to(source)
@@ -502,7 +597,9 @@ class PhysicalSeedPublicationTests(unittest.TestCase):
         Why: Report path safety must also cover newly introduced observable plots.
         """
         self.output.mkdir()
-        (self.output / "physics").symlink_to(self.root / "raw", target_is_directory=True)
+        (self.output / "physics").symlink_to(
+            self.root / "raw", target_is_directory=True
+        )
         with self.assertRaisesRegex(ValueError, "raw Well"):
             aggregate_seed_reports(self.reports, self.output)
         self.assertFalse((self.root / "raw/amplitude.png").exists())
@@ -519,7 +616,9 @@ class PhysicalSeedPublicationTests(unittest.TestCase):
         path = self.reports[17] / "metrics.json"
         report = json.loads(path.read_text())
         model = report["models"]["FNO"]
-        model["physical_metrics"]["selection"]["dataset"] = "turbulent_radiative_layer_2D"
+        model["physical_metrics"]["selection"][
+            "dataset"
+        ] = "turbulent_radiative_layer_2D"
         directory = Path(model["run_directory"]) / "evaluation"
         value = {key: item for key, item in model.items() if key != "run_directory"}
         write_json(directory / "metrics.json", value)
@@ -538,7 +637,9 @@ class PhysicalSeedPublicationTests(unittest.TestCase):
         Why: New manifest publication must protect authoritative reports just like NPZ outputs.
         """
         report = json.loads((self.reports[17] / "metrics.json").read_text())
-        source = Path(report["models"]["FNO"]["run_directory"]) / "evaluation/metrics.json"
+        source = (
+            Path(report["models"]["FNO"]["run_directory"]) / "evaluation/metrics.json"
+        )
         before = source.read_bytes()
         (self.output / "physics").mkdir(parents=True)
         (self.output / "physics/manifest.json").symlink_to(source)
@@ -562,7 +663,9 @@ class PhysicalSeedPublicationTests(unittest.TestCase):
         for label in ("fno", "sno", "lsno"):
             self.assertFalse((self.output / f"{label}-physical_metrics.npz").exists())
         self.assertFalse((self.output / "physics/amplitude.png").exists())
-        self.assertEqual(json.loads((self.output / "physics/manifest.json").read_text())["plots"], [])
+        self.assertEqual(
+            json.loads((self.output / "physics/manifest.json").read_text())["plots"], []
+        )
         report = json.loads((self.output / "metrics.json").read_text())
         self.assertNotIn("physical_metrics", report["models"]["FNO"])
 
@@ -576,7 +679,10 @@ class PhysicalSeedPublicationTests(unittest.TestCase):
         Why: Disabled-output cleanup must not bypass authoritative input protection.
         """
         report = json.loads((self.reports[17] / "metrics.json").read_text())
-        source = Path(report["models"]["FNO"]["run_directory"]) / "evaluation/physical_metrics.npz"
+        source = (
+            Path(report["models"]["FNO"]["run_directory"])
+            / "evaluation/physical_metrics.npz"
+        )
         before = source.read_bytes()
         remove_physical_summaries(self.reports)
         self.output.mkdir()
@@ -614,8 +720,10 @@ class PhysicalPlotOwnershipTests(unittest.TestCase):
         self.assertFalse((self.output / "physics/momentum_x.png").exists())
         self.assertTrue((self.output / "physics/mass.png").is_file())
         self.assertEqual(unrelated.read_bytes(), b"user bytes")
-        self.assertEqual(json.loads((self.output / "physics/manifest.json").read_text()),
-                         {"schema": 1, "plots": ["mass.png"]})
+        self.assertEqual(
+            json.loads((self.output / "physics/manifest.json").read_text()),
+            {"schema": 1, "plots": ["mass.png"]},
+        )
 
     def test_disabled_physics_removes_owned_plots(self):
         """This test aims to verify that disabling physical diagnostics clears their owned figures.
@@ -629,7 +737,9 @@ class PhysicalPlotOwnershipTests(unittest.TestCase):
         physical_comparison_plots({"FNO": self.summary}, self.output, 2)
         self.assertEqual(physical_comparison_plots({}, self.output, 2), [])
         self.assertFalse((self.output / "physics/momentum_x.png").exists())
-        self.assertEqual(json.loads((self.output / "physics/manifest.json").read_text())["plots"], [])
+        self.assertEqual(
+            json.loads((self.output / "physics/manifest.json").read_text())["plots"], []
+        )
 
     def test_rejects_manifest_names_outside_owned_png_contract(self):
         """This test aims to verify that physical plot manifests cannot name arbitrary deletion paths.
@@ -701,8 +811,11 @@ class PhysicalPlotOwnershipTests(unittest.TestCase):
         """
         directory = self.output / "physics"
         directory.mkdir()
-        for value in ({"schema": 1}, {"schema": True, "plots": []},
-                      {"schema": 1, "plots": "mass.png"}):
+        for value in (
+            {"schema": 1},
+            {"schema": True, "plots": []},
+            {"schema": 1, "plots": "mass.png"},
+        ):
             with self.subTest(value=value):
                 path = directory / "manifest.json"
                 write_json(path, value)

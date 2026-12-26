@@ -22,9 +22,15 @@ def native_models():
         "fno": {"hidden_channels": 2, "n_modes": [2, 2], "n_layers": 1},
         "sno": {"hidden_channels": 2, "n_layers": 1, "shears": []},
         "lsno": {
-            "shears": [], "core_width": 2, "core_layers": 1,
-            "warp_flows": 1, "warp_width": 2, "warp_modes": 2,
-            "warp_layers": 1, "warp_sigma": 0.5, "warp_steps": 1,
+            "shears": [],
+            "core_width": 2,
+            "core_layers": 1,
+            "warp_flows": 1,
+            "warp_width": 2,
+            "warp_modes": 2,
+            "warp_layers": 1,
+            "warp_sigma": 0.5,
+            "warp_steps": 1,
         },
     }
 
@@ -45,8 +51,12 @@ class NativeComparisonSettingsTests(unittest.TestCase):
         configuration.pop("models")
         configuration.pop("visualization")
         values = {
-            "history": 2, "channels_per_frame": 2, "static_channels": 1,
-            "grid_size": [2, 3], **native_models()[name], **parameters,
+            "history": 2,
+            "channels_per_frame": 2,
+            "static_channels": 1,
+            "grid_size": [2, 3],
+            **native_models()[name],
+            **parameters,
         }
         configuration["model"] = {"model": name, "parameters": values}
         self.path.write_text(json.dumps(configuration), encoding="utf-8")
@@ -98,7 +108,9 @@ class NativeComparisonSettingsTests(unittest.TestCase):
         for name in ("sno", "lsno"):
             for size in (1, True, "2", [2], [2, 3, 4], [2, True], [2, 0]):
                 with self.subTest(model=name, grid_size=size):
-                    with self.assertRaisesRegex((TypeError, ValueError), "model.parameters.grid_size"):
+                    with self.assertRaisesRegex(
+                        (TypeError, ValueError), "model.parameters.grid_size"
+                    ):
                         self.single_settings(name, grid_size=size)
 
     def test_shearlet_config_rejects_malformed_training_grid(self):
@@ -112,7 +124,9 @@ class NativeComparisonSettingsTests(unittest.TestCase):
         """
         for name in ("sno", "lsno"):
             with self.subTest(model=name):
-                with self.assertRaisesRegex(ValueError, "model.parameters.train_grid_size"):
+                with self.assertRaisesRegex(
+                    ValueError, "model.parameters.train_grid_size"
+                ):
                     self.single_settings(name, train_grid_size=[2, 0])
 
     def test_shearlet_config_requires_declared_static_input_capacity(self):
@@ -126,7 +140,9 @@ class NativeComparisonSettingsTests(unittest.TestCase):
         """
         for name in ("sno", "lsno"):
             with self.subTest(model=name):
-                with self.assertRaisesRegex(ValueError, "static_channels.*selected static fields"):
+                with self.assertRaisesRegex(
+                    ValueError, "static_channels.*selected static fields"
+                ):
                     self.single_settings(name, static_channels=0)
 
     def test_shearlet_config_rejects_static_channels_without_static_selection(self):
@@ -141,7 +157,9 @@ class NativeComparisonSettingsTests(unittest.TestCase):
         self.configuration["data"]["cases"][0]["task"]["static_fields"] = []
         for name in ("sno", "lsno"):
             with self.subTest(model=name):
-                with self.assertRaisesRegex(ValueError, "static_channels requires selected static fields"):
+                with self.assertRaisesRegex(
+                    ValueError, "static_channels requires selected static fields"
+                ):
                     self.single_settings(name)
 
     def test_loaded_layout_requires_exact_shearlet_static_channel_count(self):
@@ -156,7 +174,9 @@ class NativeComparisonSettingsTests(unittest.TestCase):
         for name in ("sno", "lsno"):
             with self.subTest(model=name):
                 settings = self.single_settings(name, static_channels=2)
-                with self.assertRaisesRegex(ValueError, "static_channels must match the data static channels"):
+                with self.assertRaisesRegex(
+                    ValueError, "static_channels must match the data static channels"
+                ):
                     run_models._model(settings, self.case)
 
     def test_loaded_layout_requires_both_shearlet_spatial_axes(self):
@@ -171,10 +191,14 @@ class NativeComparisonSettingsTests(unittest.TestCase):
         for name in ("sno", "lsno"):
             with self.subTest(model=name):
                 settings = self.single_settings(name, grid_size=[2, 4])
-                with self.assertRaisesRegex(ValueError, "grid_size must match the data grid"):
+                with self.assertRaisesRegex(
+                    ValueError, "grid_size must match the data grid"
+                ):
                     run_models._model(settings, self.case)
 
-    def test_campaign_derives_native_dimensions_and_static_channels_for_every_model(self):
+    def test_campaign_derives_native_dimensions_and_static_channels_for_every_model(
+        self,
+    ):
         """This test aims to verify that campaigns construct all models on one native layout.
 
         Test ID: NC09
@@ -187,7 +211,10 @@ class NativeComparisonSettingsTests(unittest.TestCase):
         for name in ("fno", "sno", "lsno"):
             with self.subTest(model=name):
                 settings = comparisons._comparison_model_settings(
-                    plan["experiment"], plan["comparison"], self.case, name,
+                    plan["experiment"],
+                    plan["comparison"],
+                    self.case,
+                    name,
                 )
                 parameters = settings["model"]["parameters"]
                 self.assertEqual(settings["run"]["test_checkpoint"], "best")

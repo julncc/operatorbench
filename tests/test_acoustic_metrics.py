@@ -18,10 +18,17 @@ def acoustic_trajectory():
     pressure = amplitude[None] * np.exp(1j * phase[None] - 1j * times[:, None, None])
     values = np.stack((pressure.real, pressure.imag), axis=-1)
     trajectory = SimpleNamespace(
-        values=values, targets=values[1:], history=1, times=times,
-        x=np.array([1.0, 3.0]), y=np.array([-2.0, 1.0]),
+        values=values,
+        targets=values[1:],
+        history=1,
+        times=times,
+        x=np.array([1.0, 3.0]),
+        y=np.array([-2.0, 1.0]),
         coordinate_units={"time": "s", "x": "m", "y": "m"},
-        channels=(Channel("pressure_re", None, "Pa"), Channel("pressure_im", None, "Pa")),
+        channels=(
+            Channel("pressure_re", None, "Pa"),
+            Channel("pressure_im", None, "Pa"),
+        ),
         static_values=np.array([[[1.0], [1.0]], [[0.0], [1.0]]]),
         static_channels=(Channel("mask", None, None),),
         provenance={"scalars": {"omega": {"values": 1.0}}},
@@ -51,7 +58,9 @@ class AcousticMetricTests(unittest.TestCase):
         pressure = complex_values(trajectory)
         pressure[:, 0, 0] *= 3
         pressure[:, 1, 1] /= 3
-        result = evaluate_acoustic(trajectory, packed(pressure), ["amplitude"], {})["amplitude"]
+        result = evaluate_acoustic(trajectory, packed(pressure), ["amplitude"], {})[
+            "amplitude"
+        ]
         np.testing.assert_allclose(result["prediction"], np.sqrt(14 / 3))
         np.testing.assert_allclose(result["reference"], np.sqrt(14 / 3))
         np.testing.assert_allclose(result["error"], np.sqrt(8 / 3))
@@ -88,7 +97,9 @@ class AcousticMetricTests(unittest.TestCase):
         trajectory = acoustic_trajectory()
         shifts = np.array([[0.2, 0.3], [2.0, -0.5]])
         prediction = packed(complex_values(trajectory) * np.exp(1j * shifts))
-        result = evaluate_acoustic(trajectory, prediction, ["phase"], {"phase_amplitude_floor": 2.5})
+        result = evaluate_acoustic(
+            trajectory, prediction, ["phase"], {"phase_amplitude_floor": 2.5}
+        )
         np.testing.assert_allclose(result["phase"]["error"], 0.5)
 
     def test_harmonic_residual_anchors_to_observed_pressure_and_fixed_scale(self):
@@ -101,7 +112,9 @@ class AcousticMetricTests(unittest.TestCase):
         Why: Rescaling by predicted amplitude or omitting the observed anchor would conceal the first-step violation.
         """
         trajectory = acoustic_trajectory()
-        result = evaluate_acoustic(trajectory, 2 * trajectory.targets, ["harmonic"], {})["harmonic"]
+        result = evaluate_acoustic(
+            trajectory, 2 * trajectory.targets, ["harmonic"], {}
+        )["harmonic"]
         np.testing.assert_allclose(result["prediction"], [1, 0], atol=2e-15)
         np.testing.assert_allclose(result["reference"], [0, 0], atol=2e-15)
         np.testing.assert_allclose(result["error"], [1, 0], atol=2e-15)
@@ -118,7 +131,9 @@ class AcousticMetricTests(unittest.TestCase):
         """
         trajectory = acoustic_trajectory()
         trajectory.values[-1] *= 1.1
-        result = evaluate_acoustic(trajectory, trajectory.targets.copy(), ["harmonic"], {})["harmonic"]
+        result = evaluate_acoustic(
+            trajectory, trajectory.targets.copy(), ["harmonic"], {}
+        )["harmonic"]
         np.testing.assert_allclose(result["prediction"], [0, 0.1], atol=2e-15)
         np.testing.assert_allclose(result["reference"], [0, 0.1], atol=2e-15)
         np.testing.assert_array_equal(result["error"], [0, 0])
@@ -133,7 +148,9 @@ class AcousticMetricTests(unittest.TestCase):
         Why: Including the solid sentinel or treating coordinates as endpoint nodes changes the integral.
         """
         trajectory = acoustic_trajectory()
-        result = evaluate_acoustic(trajectory, 2 * trajectory.targets, ["pressure_power"], {})["pressure_power"]
+        result = evaluate_acoustic(
+            trajectory, 2 * trajectory.targets, ["pressure_power"], {}
+        )["pressure_power"]
         np.testing.assert_allclose(result["reference"], 84)
         np.testing.assert_allclose(result["prediction"], 336)
         np.testing.assert_allclose(result["error"], 252)
@@ -153,7 +170,12 @@ class AcousticMetricTests(unittest.TestCase):
         trajectory.values[:, 1, 0] = np.nan
         prediction = trajectory.targets.copy()
         prediction[:, 1, 0] = np.inf
-        results = evaluate_acoustic(trajectory, prediction, ["amplitude", "phase", "harmonic", "pressure_power"], {})
+        results = evaluate_acoustic(
+            trajectory,
+            prediction,
+            ["amplitude", "phase", "harmonic", "pressure_power"],
+            {},
+        )
         for result in results.values():
             for key in ("prediction", "reference", "error"):
                 self.assertEqual(result[key].dtype, np.float64)
@@ -173,7 +195,9 @@ class AcousticMetricTests(unittest.TestCase):
         trajectory.values = trajectory.values[..., ::-1]
         trajectory.targets = trajectory.values[1:]
         trajectory.channels = trajectory.channels[::-1]
-        result = evaluate_acoustic(trajectory, trajectory.targets.copy(), ["amplitude"], {})["amplitude"]
+        result = evaluate_acoustic(
+            trajectory, trajectory.targets.copy(), ["amplitude"], {}
+        )["amplitude"]
         np.testing.assert_allclose(result["reference"], np.sqrt(14 / 3))
         np.testing.assert_array_equal(result["error"], [0, 0])
 
@@ -187,7 +211,12 @@ class AcousticMetricTests(unittest.TestCase):
         Why: Mask polarity must be declared rather than inferred from pressure magnitudes.
         """
         trajectory = acoustic_trajectory()
-        result = evaluate_acoustic(trajectory, trajectory.targets.copy(), ["amplitude"], {"fluid_mask_value": 0})
+        result = evaluate_acoustic(
+            trajectory,
+            trajectory.targets.copy(),
+            ["amplitude"],
+            {"fluid_mask_value": 0},
+        )
         np.testing.assert_allclose(result["amplitude"]["reference"], 1000)
         np.testing.assert_array_equal(result["amplitude"]["error"], [0, 0])
 
@@ -204,7 +233,9 @@ class AcousticMetricTests(unittest.TestCase):
         trajectory.values[:] = 0
         prediction = np.zeros_like(trajectory.targets)
         prediction[..., 0] = 1
-        result = evaluate_acoustic(trajectory, prediction, ["amplitude", "pressure_power"], {})
+        result = evaluate_acoustic(
+            trajectory, prediction, ["amplitude", "pressure_power"], {}
+        )
         np.testing.assert_array_equal(result["amplitude"]["reference"], [0, 0])
         np.testing.assert_array_equal(result["amplitude"]["error"], [1, 1])
         np.testing.assert_array_equal(result["pressure_power"]["error"], [18, 18])
@@ -235,7 +266,9 @@ class AcousticMetricTests(unittest.TestCase):
         """
         trajectory = acoustic_trajectory()
         with self.assertRaisesRegex(ValueError, "no reference amplitude"):
-            evaluate_acoustic(trajectory, trajectory.targets, ["phase"], {"phase_amplitude_floor": 4})
+            evaluate_acoustic(
+                trajectory, trajectory.targets, ["phase"], {"phase_amplitude_floor": 4}
+            )
 
     def test_harmonic_rejects_zero_observed_normalization(self):
         """This test aims to verify that normalized harmonic residuals require nonzero observed pressure.
@@ -262,7 +295,9 @@ class AcousticMetricTests(unittest.TestCase):
         """
         trajectory = acoustic_trajectory()
         trajectory.provenance = {"scalars": {}}
-        result = evaluate_acoustic(trajectory, trajectory.targets, ["harmonic"], {"omega": 1.0})
+        result = evaluate_acoustic(
+            trajectory, trajectory.targets, ["harmonic"], {"omega": 1.0}
+        )
         np.testing.assert_allclose(result["harmonic"]["prediction"], 0, atol=2e-15)
 
     def test_harmonic_requires_declared_frequency(self):
@@ -292,7 +327,9 @@ class AcousticMetricTests(unittest.TestCase):
         for omega in (0, -1, np.inf, np.nan):
             with self.subTest(omega=omega):
                 with self.assertRaisesRegex(ValueError, "omega.*finite and positive"):
-                    evaluate_acoustic(trajectory, trajectory.targets, ["harmonic"], {"omega": omega})
+                    evaluate_acoustic(
+                        trajectory, trajectory.targets, ["harmonic"], {"omega": omega}
+                    )
 
     def test_harmonic_requires_increasing_physical_times(self):
         """This test aims to verify that harmonic rotation uses strictly increasing physical observations.
@@ -361,7 +398,10 @@ class AcousticMetricTests(unittest.TestCase):
         Why: Adding unlike component units would produce a physically meaningless complex pressure.
         """
         trajectory = acoustic_trajectory()
-        trajectory.channels = (trajectory.channels[0], replace(trajectory.channels[1], unit="bar"))
+        trajectory.channels = (
+            trajectory.channels[0],
+            replace(trajectory.channels[1], unit="bar"),
+        )
         with self.assertRaisesRegex(ValueError, "matching units"):
             evaluate_acoustic(trajectory, trajectory.targets, ["amplitude"], {})
 
@@ -389,7 +429,12 @@ class AcousticMetricTests(unittest.TestCase):
         """
         trajectory = acoustic_trajectory()
         with self.assertRaisesRegex(ValueError, "unsupported.*source_position"):
-            evaluate_acoustic(trajectory, trajectory.targets, ["amplitude"], {"source_position": [0, 0]})
+            evaluate_acoustic(
+                trajectory,
+                trajectory.targets,
+                ["amplitude"],
+                {"source_position": [0, 0]},
+            )
 
     def test_empty_metric_selection_performs_no_physical_evaluation(self):
         """This test aims to verify that an explicit empty metric selection returns no measurements.

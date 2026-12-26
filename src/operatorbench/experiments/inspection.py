@@ -8,6 +8,7 @@ import torch
 from operatorbench.experiments.experiment_config import load_experiment, selected_case
 from operatorbench.experiments.experiment_files import _write_json, verify_run
 from operatorbench.inference.prediction import predict_trajectory
+from operatorbench.utils import checked_output_path, check_output_tree
 from operatorbench.visualization import run_plots
 from operatorbench.experiments.runtime import (
     _check_run_directory,
@@ -31,6 +32,7 @@ def _loss_plot(settings, directory):
 
 def _inspection_images(settings, case, directory, count, *, device=None):
     """Save best-checkpoint predictions for the first train and validation records."""
+    _check_run_directory(settings, directory)
     _progress(
         settings,
         f"Generating train and validation field plots and GIFs "
@@ -102,8 +104,9 @@ def plot_saved_run(directory, *, trajectories_per_role=5, device="cpu"):
         raise ValueError("trajectories_per_role must be a positive integer")
     if device not in ("cpu", "cuda"):
         raise ValueError("plot device must be cpu or cuda")
+    settings = load_experiment(directory / "config.json")
+    _check_run_directory(settings, directory)
     with _run_lock(directory):
-        settings = load_experiment(directory / "config.json")
         _check_run_directory(settings, directory)
         verify_run(directory, settings)
         _checkpoint(settings, directory)
@@ -123,6 +126,7 @@ def plot_saved_run(directory, *, trajectories_per_role=5, device="cpu"):
 
 def _comparison_images(case, models, output, *, device=None):
     """Compare best checkpoints on one common test trajectory in a fold."""
+    output = check_output_tree(output, root=case.path)
     print(
         f"[problem={case.name} fold={case.fold}] Generating multi-model "
         f"test comparison in {output}",
@@ -184,7 +188,7 @@ def _comparison_images(case, models, output, *, device=None):
 
 def plot_saved_comparisons(preparation, *, device="cpu"):
     """Compare completed saved models on the first test record of each fold."""
-    preparation = Path(preparation).resolve()
+    preparation = checked_output_path(preparation, root=preparation)
     if device not in ("cpu", "cuda"):
         raise ValueError("plot device must be cpu or cuda")
     groups = {}

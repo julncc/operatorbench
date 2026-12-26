@@ -13,7 +13,7 @@ from datum.config import GeneratedSourceConfig
 
 from operatorbench.data.case_data import check_case_paths, validate_snapshot
 from operatorbench.experiments.experiment_config import _run, selected_case
-from operatorbench.utils import file_sha256
+from operatorbench.utils import checked_output_path, file_sha256
 
 _PREPARATION_FILES = (
     "preparation.json",
@@ -40,6 +40,7 @@ def _json_bytes(value):
 def _write_json(path, value, *, replace=False):
     """Publish a complete JSON file, optionally replacing an existing file."""
     content = _json_bytes(value)
+    path = checked_output_path(path, root=Path(path).parent)
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(

@@ -23,7 +23,7 @@ from datum.splits import FoldMembership, RecordRef
 
 from operatorbench.data.batches import TrajectoryLayout
 from operatorbench.data.containers import CaseData, RoleData
-from operatorbench.utils import read_json
+from operatorbench.utils import checked_output_path, read_json
 from operatorbench.data.data_config import CaseConfig
 from operatorbench.data.trajectories import Channel, TrajectoryDataset, adapt_record
 
@@ -65,8 +65,10 @@ def check_case_paths(spec):
     """Resolve output location and reject overlap with raw Well data before writes.
 
     Both containment directions are rejected, including existing symlink aliases
-    and unresolved child paths beneath them. This check does not create folders,
-    acquire locks or guarantee safety against concurrent filesystem changes.
+    and unresolved child paths beneath them. Output paths cannot contain symbolic
+    links, even when their targets are outside the raw collection. This check
+    does not create folders, acquire locks or guarantee safety against concurrent
+    filesystem changes.
     """
     if not isinstance(spec, CaseConfig):
         raise TypeError("spec must be a CaseConfig")
@@ -75,7 +77,7 @@ def check_case_paths(spec):
         source = spec.source.data_path.resolve()
         if output.is_relative_to(source) or source.is_relative_to(output):
             raise ValueError("artifact_path and raw Well data_path must not overlap")
-    return output
+    return checked_output_path(spec.artifact_path, root=spec.artifact_path)
 
 
 def _source_description(source):

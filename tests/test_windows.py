@@ -546,9 +546,7 @@ class WindowSamplerTests(unittest.TestCase):
             eager_case(frames=4, history=1), rollout_steps=2
         ).train.dataset
         samplers = [
-            TrajectoryWindowSampler(
-                dataset, num_replicas=8, rank=rank, shuffle=False
-            )
+            TrajectoryWindowSampler(dataset, num_replicas=8, rank=rank, shuffle=False)
             for rank in range(8)
         ]
         self.assertEqual([len(sampler) for sampler in samplers], [1] * 8)
@@ -588,9 +586,7 @@ class WindowSamplerTests(unittest.TestCase):
             eager_case(frames=4, history=1), rollout_steps=2
         ).train.dataset
         samplers = [
-            TrajectoryWindowSampler(
-                dataset, num_replicas=8, rank=rank, drop_last=True
-            )
+            TrajectoryWindowSampler(dataset, num_replicas=8, rank=rank, drop_last=True)
             for rank in range(8)
         ]
         self.assertEqual([len(sampler) for sampler in samplers], [0] * 8)

@@ -507,7 +507,7 @@ class ComparisonConfigTests(unittest.TestCase):
 
         Test ID: CC34
         Given: A generated case with folds [3, 1] and a Well case with official fold zero.
-        When: Load with pretraining disabled and select the Well case by index.
+        When: Select Well by index with transport pretraining enabled or disabled.
         Expect: The run selects Well fold zero while both cases retain their own policies.
         Why: Adding a benchmark must not resample its official membership or remove generated experiments.
         """
@@ -529,17 +529,20 @@ class ComparisonConfigTests(unittest.TestCase):
                 "task": {"fields": ["pressure"], "history": 2, "frames": 4},
             }
         )
-        self.config["pretraining"]["enabled"] = False
-        self.path.write_text(json.dumps(self.config))
-        plan = load_comparison(self.path, case_index=1)
-        experiment = plan["experiment"]
-        self.assertEqual(
-            (experiment["run"]["case"], experiment["run"]["fold"]), ("well", 0)
-        )
-        self.assertEqual(
-            [case["split"]["policy"] for case in experiment["data"]["cases"]],
-            ["group_kfold", "official"],
-        )
+        for enabled in (False, True):
+            with self.subTest(pretraining=enabled):
+                self.config["pretraining"]["enabled"] = enabled
+                self.path.write_text(json.dumps(self.config))
+                plan = load_comparison(self.path, case_index=1)
+                experiment = plan["experiment"]
+                self.assertEqual(
+                    (experiment["run"]["case"], experiment["run"]["fold"]), ("well", 0)
+                )
+                self.assertEqual(
+                    [case["split"]["policy"] for case in experiment["data"]["cases"]],
+                    ["group_kfold", "official"],
+                )
+                self.assertEqual(experiment["pretraining"]["enabled"], enabled)
 
     def test_global_fold_selection_is_rejected(self):
         """This test aims to verify that campaigns reject removed global fold settings.

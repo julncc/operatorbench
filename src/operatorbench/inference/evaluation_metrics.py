@@ -8,7 +8,14 @@ import numpy as np
 
 
 def final_statistics(prediction, reference):
-    """Return means and standard deviations of final-frame statistics by trajectory."""
+    """Return means and population standard deviations of final-frame statistics.
+
+    Each trajectory's peak ratio averages its per-channel ratios over channels
+    with nonzero reference peaks. A zero reference channel has no defined peak
+    ratio and is excluded from that diagnostic, independently of its prediction.
+    Mean square and forecast error metrics still include every channel. An
+    entirely zero reference frame has no peak ratio and is rejected.
+    """
     prediction = np.asarray(prediction, dtype=np.float64)
     reference = np.asarray(reference, dtype=np.float64)
     if prediction.shape != reference.shape or prediction.ndim != 4:
@@ -18,11 +25,20 @@ def final_statistics(prediction, reference):
     if not np.isfinite(prediction).all() or not np.isfinite(reference).all():
         raise ValueError("final predictions and references must be finite")
     true_peak = np.max(np.abs(reference), axis=(1, 2))
-    if np.any(true_peak == 0):
+    nonzero_reference = true_peak > 0
+    channel_counts = nonzero_reference.sum(axis=1)
+    if np.any(channel_counts == 0):
         raise ValueError("peak ratio is undefined for an all-zero reference frame")
     predicted_peak = np.max(np.abs(prediction), axis=(1, 2))
     squares = np.mean(prediction**2, axis=(1, 2, 3))
-    ratios = np.mean(predicted_peak / true_peak, axis=1)
+    channel_ratios = np.zeros_like(true_peak)
+    np.divide(
+        predicted_peak,
+        true_peak,
+        out=channel_ratios,
+        where=nonzero_reference,
+    )
+    ratios = channel_ratios.sum(axis=1) / channel_counts
     return {
         "mean_square": float(np.mean(squares)),
         "mean_square_std": float(np.std(squares)),

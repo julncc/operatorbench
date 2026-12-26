@@ -10,6 +10,7 @@ import numpy as np
 
 from operatorbench.data.data_config import ForecastConfig
 from operatorbench.data.trajectories import adapt_record
+from operatorbench.utils import checked_output_path
 from operatorbench.visualization.experiment_plots import save_figure
 from operatorbench.visualization.rollout_plots import (
     _display_values,
@@ -19,6 +20,7 @@ from operatorbench.visualization.rollout_plots import (
 
 def save_evaluation_gif(reference, predictions, times, path, *, history, stride):
     """Animate sampled forecasts with their original step and observation time."""
+    path = checked_output_path(path, root=Path(path).parent)
     frames = list(range(0, len(reference), stride))
     if frames[-1] != len(reference) - 1:
         frames.append(len(reference) - 1)
@@ -50,6 +52,7 @@ def save_evaluation_gif(reference, predictions, times, path, *, history, stride)
                 axes[0, 1].set_title(f"Error · step {step + 1}\nframe {history + step}")
                 heading.set_text(f"Time {times[step]:.4g}")
                 writer.grab_frame()
+        checked_output_path(path, root=path.parent)
         os.replace(temporary, path)
     finally:
         plt.close(figure)

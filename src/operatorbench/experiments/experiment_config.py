@@ -9,7 +9,7 @@ from pathlib import Path
 from datum.config import WellSourceConfig
 
 from operatorbench.data.data_config import parse_case_config
-from operatorbench.utils import grid_shape, read_json
+from operatorbench.utils import checked_output_path, grid_shape, read_json
 from operatorbench.layers.shearlets import default_shears
 from operatorbench.models.model_config import MODEL_TYPES
 
@@ -65,8 +65,10 @@ def _data(value, base_dir):
     if not isinstance(cases, list) or not cases:
         raise ValueError("data.cases must be a nonempty list")
     names, paths = set(), set()
+    declared_paths = []
     for specification in cases:
         case = parse_case_config(specification, base_dir=base_dir)
+        declared_paths.append(case.artifact_path)
         if case.name in names:
             raise ValueError("case names must be unique")
         names.add(case.name)
@@ -85,6 +87,8 @@ def _data(value, base_dir):
         # Recheck after resolving paths, including aliases to the same directory.
         parse_case_config(specification)
     _check_source_artifact_paths(cases)
+    for path in declared_paths:
+        checked_output_path(path, root=path)
 
 
 def _check_source_artifact_paths(cases):
@@ -138,18 +142,6 @@ def _select_case(settings, case_index):
     return selected_case(settings)
 
 
-def _check_pretraining_sources(settings):
-    """Prevent repeated full-source reads from temporal-window pretraining."""
-    if not settings["pretraining"]["enabled"]:
-        return
-    for case in settings["data"]["cases"]:
-        if case["source"]["provider"] == "the_well":
-            raise ValueError(
-                "Well cases require pretraining.enabled=False; on-demand "
-                "transport-window pretraining is not supported"
-            )
-
-
 def _model(value, task):
     _keys(value, ("model", "parameters"), "model")
     name = value["model"]
@@ -193,7 +185,9 @@ def _model(value, task):
         if not task.static_fields and parameters["static_channels"]:
             raise ValueError("model static_channels requires selected static fields")
         if parameters["static_channels"] < len(task.static_fields):
-            raise ValueError("model static_channels must include selected static fields")
+            raise ValueError(
+                "model static_channels must include selected static fields"
+            )
         grid_shape(parameters["grid_size"], "model.parameters.grid_size")
         if parameters["train_grid_size"] is None:
             parameters["train_grid_size"] = parameters["grid_size"]
@@ -373,7 +367,6 @@ def _experiment(config, path, case_index):
         config["pretraining"], name, config["training"]["epochs"]
     )
     config["execution"] = _execution(config["execution"])
-    _check_pretraining_sources(config)
     return config
 
 
@@ -468,7 +461,6 @@ def _comparison_experiment(config, path, case_index):
         config["pretraining"], "lsno", config["training"]["epochs"]
     )
     config["execution"] = _execution(config["execution"])
-    _check_pretraining_sources(config)
     comparison = {
         "models": list(models),
         "model_parameters": models,

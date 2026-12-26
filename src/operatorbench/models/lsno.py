@@ -76,6 +76,11 @@ class LSNO(nn.Module):
     warp_sigma is a scalar or (height, width) pair in training-grid pixels.
     Each axis is scaled by its current/training grid ratio; defaults are
     4*height/256 and 4*width/256 pixels.
+
+    Construction requires height >= 2*warp_modes and width//2+1 >= warp_modes.
+    The Gaussian radius ceil(3*effective_sigma) must fit within each current
+    grid axis after scaling. Incompatible settings fail before layers are built;
+    modes and smoothing scales are not reduced automatically.
     """
 
     def __init__(
@@ -106,6 +111,7 @@ class LSNO(nn.Module):
             ("static_channels", static_channels, 0),
             ("core_width", core_width, 1),
             ("core_layers", core_layers, 1),
+            ("warp_modes", warp_modes, 1),
         ):
             if not isinstance(value, int) or isinstance(value, bool):
                 raise TypeError(f"{name} must be an integer")
@@ -132,6 +138,23 @@ class LSNO(nn.Module):
             )
         else:
             sigmas = (4.0 * shape[0] / 256, 4.0 * shape[1] / 256)
+        sigmas = _gaussian_sigmas(sigmas, "effective warp_sigma")
+        height, width = shape
+        maximum_modes = min(height // 2, width // 2 + 1)
+        if warp_modes > maximum_modes:
+            raise ValueError(
+                f"warp_modes={warp_modes} is incompatible with grid_size={shape}; "
+                f"requires height >= {2 * warp_modes} and width//2 + 1 >= {warp_modes}; "
+                f"maximum warp_modes for this grid is {maximum_modes}"
+            )
+        for axis, size, effective_sigma in zip(("height", "width"), shape, sigmas):
+            radius = 3 * effective_sigma
+            if not math.isfinite(radius) or math.ceil(radius) > size:
+                raise ValueError(
+                    f"warp_sigma gives effective {axis} sigma {effective_sigma:g} "
+                    f"on grid_size={shape}; Gaussian radius ceil(3*sigma) "
+                    f"must not exceed {axis}={size}"
+                )
         sigma = sigmas[0] if sigmas[0] == sigmas[1] else sigmas
 
         self.history, self.channels_per_frame = history, channels_per_frame

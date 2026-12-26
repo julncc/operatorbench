@@ -127,7 +127,8 @@ class TrainingNormalizationTests(unittest.TestCase):
             module.on_validation_epoch_end()
         metrics = log.call_args.args[0]
         torch.testing.assert_close(
-            metrics["val/relative_l2_full"], torch.tensor(math.sqrt(68) / 8, dtype=torch.float64)
+            metrics["val/relative_l2_full"],
+            torch.tensor(math.sqrt(68) / 8, dtype=torch.float64),
         )
 
     def test_test_relative_error_uses_physical_units(self):
@@ -148,7 +149,8 @@ class TrainingNormalizationTests(unittest.TestCase):
             module.on_test_epoch_end()
         metrics = log.call_args.args[0]
         torch.testing.assert_close(
-            metrics["test/relative_l2_full"], torch.tensor(math.sqrt(68) / 8, dtype=torch.float64)
+            metrics["test/relative_l2_full"],
+            torch.tensor(math.sqrt(68) / 8, dtype=torch.float64),
         )
 
     def test_scale_is_saved_in_checkpoint_state(self):

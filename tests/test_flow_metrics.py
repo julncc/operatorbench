@@ -15,16 +15,27 @@ def flow_trajectory(values, *, x=None, y=None, times=None, history=1, channels=N
     x = np.arange(values.shape[1], dtype=float) if x is None else np.asarray(x)
     y = np.arange(values.shape[2], dtype=float) if y is None else np.asarray(y)
     if channels is None:
-        channels = (Channel("density", None, None), Channel("pressure", None, None),
-                    Channel("velocity", "x", None), Channel("velocity", "y", None))
+        channels = (
+            Channel("density", None, None),
+            Channel("pressure", None, None),
+            Channel("velocity", "x", None),
+            Channel("velocity", "y", None),
+        )
     return SimpleNamespace(
-        values=values, context=values[:history], targets=values[history:],
-        x=x, y=y, times=np.arange(len(values), dtype=float) if times is None else np.asarray(times),
-        history=history, channels=tuple(channels),
+        values=values,
+        context=values[:history],
+        targets=values[history:],
+        x=x,
+        y=y,
+        times=(
+            np.arange(len(values), dtype=float) if times is None else np.asarray(times)
+        ),
+        history=history,
+        channels=tuple(channels),
     )
 
 
-def constant_flow(*, frames=3, nx=3, ny=3, density=2., pressure=6., vx=3., vy=4.):
+def constant_flow(*, frames=3, nx=3, ny=3, density=2.0, pressure=6.0, vx=3.0, vy=4.0):
     """Provide constant manufactured states with independently chosen primitive values."""
     return np.broadcast_to([density, pressure, vx, vy], (frames, nx, ny, 4)).copy()
 
@@ -39,13 +50,15 @@ class FlowMetricTests(unittest.TestCase):
         Expect: Reference mass 108, prediction 162 and absolute discrepancy 54 at every step.
         Why: A raw pixel sum would misstate physical mass and its forecast error.
         """
-        trajectory = flow_trajectory(constant_flow(), x=[-1., 1., 3.], y=[-3., 0., 3.])
+        trajectory = flow_trajectory(
+            constant_flow(), x=[-1.0, 1.0, 3.0], y=[-3.0, 0.0, 3.0]
+        )
         prediction = trajectory.targets.copy()
-        prediction[..., 0] = 3.
+        prediction[..., 0] = 3.0
         result = evaluate_flow(trajectory, prediction, ["mass"], {})["mass"]
-        np.testing.assert_array_equal(result["reference"], [108., 108.])
-        np.testing.assert_array_equal(result["prediction"], [162., 162.])
-        np.testing.assert_array_equal(result["error"], [54., 54.])
+        np.testing.assert_array_equal(result["reference"], [108.0, 108.0])
+        np.testing.assert_array_equal(result["prediction"], [162.0, 162.0])
+        np.testing.assert_array_equal(result["error"], [54.0, 54.0])
 
     def test_momentum_uses_channel_descriptors_instead_of_fixed_positions(self):
         """This test aims to verify that momentum components follow named channels after storage reordering.
@@ -56,13 +69,18 @@ class FlowMetricTests(unittest.TestCase):
         Expect: Momentum x equals 54 and momentum y equals minus 72.
         Why: Physical components must not be inferred from a hardcoded packed-channel offset.
         """
-        original = flow_trajectory(constant_flow(vy=-4.))
+        original = flow_trajectory(constant_flow(vy=-4.0))
         order = [3, 1, 0, 2]
-        trajectory = flow_trajectory(original.values[..., order], channels=[original.channels[index] for index in order])
+        trajectory = flow_trajectory(
+            original.values[..., order],
+            channels=[original.channels[index] for index in order],
+        )
         result = evaluate_flow(trajectory, trajectory.targets, ["momentum"], {})
-        np.testing.assert_array_equal(result["momentum_x"]["prediction"], [54., 54.])
-        np.testing.assert_array_equal(result["momentum_y"]["prediction"], [-72., -72.])
-        np.testing.assert_array_equal(result["momentum_y"]["error"], [0., 0.])
+        np.testing.assert_array_equal(result["momentum_x"]["prediction"], [54.0, 54.0])
+        np.testing.assert_array_equal(
+            result["momentum_y"]["prediction"], [-72.0, -72.0]
+        )
+        np.testing.assert_array_equal(result["momentum_y"]["error"], [0.0, 0.0])
 
     def test_kinetic_energy_is_density_weighted_velocity_squared(self):
         """This test aims to verify that kinetic_energy is half the integral of density times speed squared.
@@ -75,7 +93,9 @@ class FlowMetricTests(unittest.TestCase):
         """
         trajectory = flow_trajectory(constant_flow())
         result = evaluate_flow(trajectory, trajectory.targets, ["kinetic_energy"], {})
-        np.testing.assert_array_equal(result["kinetic_energy"]["prediction"], [225., 225.])
+        np.testing.assert_array_equal(
+            result["kinetic_energy"]["prediction"], [225.0, 225.0]
+        )
 
     def test_enstrophy_uses_open_y_shear_derivatives(self):
         """This test aims to verify that enstrophy differentiates the nonperiodic shear direction without wrapping.
@@ -86,13 +106,13 @@ class FlowMetricTests(unittest.TestCase):
         Expect: Reference enstrophy 18, prediction 40.5 and discrepancy 22.5.
         Why: Periodically joining the y endpoints would corrupt a laminar open-boundary shear profile.
         """
-        values = constant_flow(vx=0., vy=0.)
-        values[..., 2] = 2 * np.arange(3.)[None, None, :]
+        values = constant_flow(vx=0.0, vy=0.0)
+        values[..., 2] = 2 * np.arange(3.0)[None, None, :]
         trajectory = flow_trajectory(values)
         prediction = trajectory.targets.copy()
-        prediction[..., 2] = 3 * np.arange(3.)[None, None, :]
+        prediction[..., 2] = 3 * np.arange(3.0)[None, None, :]
         result = evaluate_flow(trajectory, prediction, ["enstrophy"], {})["enstrophy"]
-        np.testing.assert_array_equal(result["reference"], [18., 18.])
+        np.testing.assert_array_equal(result["reference"], [18.0, 18.0])
         np.testing.assert_array_equal(result["prediction"], [40.5, 40.5])
         np.testing.assert_array_equal(result["error"], [22.5, 22.5])
 
@@ -105,15 +125,15 @@ class FlowMetricTests(unittest.TestCase):
         Expect: Both observable RMS curves equal two but their field RMSE equals four.
         Why: Opposite rotational structure must not appear accurate merely because its magnitude matches.
         """
-        values = constant_flow(vx=0., vy=0.)
-        values[..., 2] = 2 * np.arange(3.)[None, None, :]
+        values = constant_flow(vx=0.0, vy=0.0)
+        values[..., 2] = 2 * np.arange(3.0)[None, None, :]
         trajectory = flow_trajectory(values)
         prediction = trajectory.targets.copy()
         prediction[..., 2] *= -1
         result = evaluate_flow(trajectory, prediction, ["vorticity"], {})["vorticity"]
-        np.testing.assert_array_equal(result["prediction"], [2., 2.])
-        np.testing.assert_array_equal(result["reference"], [2., 2.])
-        np.testing.assert_array_equal(result["error"], [4., 4.])
+        np.testing.assert_array_equal(result["prediction"], [2.0, 2.0])
+        np.testing.assert_array_equal(result["reference"], [2.0, 2.0])
+        np.testing.assert_array_equal(result["error"], [4.0, 4.0])
         self.assertEqual(result["error_label"], "Vorticity field RMSE")
 
     def test_turbulent_rms_removes_the_density_weighted_mean_shear_profile(self):
@@ -125,15 +145,17 @@ class FlowMetricTests(unittest.TestCase):
         Expect: Reference turbulence is zero and prediction RMS is sqrt(3/4).
         Why: A global mean would count mean shear as turbulence and an unweighted mean would give the wrong variance.
         """
-        values = constant_flow(nx=4, vx=0., vy=0.)
-        values[..., 0] = np.array([1., 3., 1., 3.])[None, :, None]
-        values[..., 2] = 7 * np.arange(3.)[None, None, :]
+        values = constant_flow(nx=4, vx=0.0, vy=0.0)
+        values[..., 0] = np.array([1.0, 3.0, 1.0, 3.0])[None, :, None]
+        values[..., 2] = 7 * np.arange(3.0)[None, None, :]
         trajectory = flow_trajectory(values)
         prediction = trajectory.targets.copy()
-        prediction[..., 2] += np.array([-1., 1., -1., 1.])[None, :, None]
-        result = evaluate_flow(trajectory, prediction, ["turbulent_rms"], {})["turbulent_rms"]
-        np.testing.assert_allclose(result["reference"], 0., atol=1e-15)
-        np.testing.assert_allclose(result["prediction"], np.sqrt(.75), rtol=1e-14)
+        prediction[..., 2] += np.array([-1.0, 1.0, -1.0, 1.0])[None, :, None]
+        result = evaluate_flow(trajectory, prediction, ["turbulent_rms"], {})[
+            "turbulent_rms"
+        ]
+        np.testing.assert_allclose(result["reference"], 0.0, atol=1e-15)
+        np.testing.assert_allclose(result["prediction"], np.sqrt(0.75), rtol=1e-14)
 
     def test_positivity_reports_zero_and_negative_states_without_clipping(self):
         """This test aims to verify that positivity counts nonpositive density and pressure independently.
@@ -146,11 +168,15 @@ class FlowMetricTests(unittest.TestCase):
         """
         trajectory = flow_trajectory(constant_flow())
         prediction = trajectory.targets.copy()
-        prediction[:, 0, 0, 0], prediction[:, 0, 1, 0] = 0., -1.
-        prediction[:, 1, 1, 1] = 0.
+        prediction[:, 0, 0, 0], prediction[:, 0, 1, 0] = 0.0, -1.0
+        prediction[:, 1, 1, 1] = 0.0
         result = evaluate_flow(trajectory, prediction, ["positivity"], {})
-        np.testing.assert_allclose(result["density_nonpositive_fraction"]["prediction"], 2 / 9)
-        np.testing.assert_allclose(result["pressure_nonpositive_fraction"]["error"], 1 / 9)
+        np.testing.assert_allclose(
+            result["density_nonpositive_fraction"]["prediction"], 2 / 9
+        )
+        np.testing.assert_allclose(
+            result["pressure_nonpositive_fraction"]["error"], 1 / 9
+        )
 
     def test_temperature_proxy_is_mass_weighted_in_native_units(self):
         """This test aims to verify that temperature reports the mass-weighted native pressure/density proxy.
@@ -162,10 +188,12 @@ class FlowMetricTests(unittest.TestCase):
         Why: Thermodynamic diagnostics must state their normalization and preserve source units.
         """
         values = constant_flow(nx=2, ny=2)
-        values[..., 0] = [[1., 2.], [3., 4.]]
-        values[..., 1] = values[..., 0] * [[.5, 1.5], [2.5, 5.]]
+        values[..., 0] = [[1.0, 2.0], [3.0, 4.0]]
+        values[..., 1] = values[..., 0] * [[0.5, 1.5], [2.5, 5.0]]
         trajectory = flow_trajectory(values)
-        result = evaluate_flow(trajectory, trajectory.targets, ["temperature"], {})["temperature"]
+        result = evaluate_flow(trajectory, trajectory.targets, ["temperature"], {})[
+            "temperature"
+        ]
         np.testing.assert_allclose(result["prediction"], 3.1)
         self.assertIn("native p/rho", result["label"])
         self.assertEqual(result["unit"], "native pressure / density")
@@ -180,11 +208,16 @@ class FlowMetricTests(unittest.TestCase):
         Why: Threshold equality and density weighting must not be inferred from plotting conventions.
         """
         values = constant_flow(nx=2, ny=2)
-        values[..., 0] = [[1., 2.], [3., 4.]]
-        values[..., 1] = values[..., 0] * [[.5, 2.], [4., 5.]]
+        values[..., 0] = [[1.0, 2.0], [3.0, 4.0]]
+        values[..., 1] = values[..., 0] * [[0.5, 2.0], [4.0, 5.0]]
         trajectory = flow_trajectory(values)
-        result = evaluate_flow(trajectory, trajectory.targets, ["cold_mass_fraction"], {"cold_temperature": 2.})
-        np.testing.assert_allclose(result["cold_mass_fraction"]["prediction"], .1)
+        result = evaluate_flow(
+            trajectory,
+            trajectory.targets,
+            ["cold_mass_fraction"],
+            {"cold_temperature": 2.0},
+        )
+        np.testing.assert_allclose(result["cold_mass_fraction"]["prediction"], 0.1)
 
     def test_temperature_histogram_accounts_for_underflow_edges_and_overflow(self):
         """This test aims to verify that temperature_histogram retains all mass including outside explicit bin edges.
@@ -196,15 +229,26 @@ class FlowMetricTests(unittest.TestCase):
         Why: Excluding out-of-range cells or misplacing edge-equal temperatures silently loses mass.
         """
         values = constant_flow(nx=2, ny=2)
-        values[..., 0] = [[1., 2.], [3., 4.]]
-        values[..., 1] = values[..., 0] * [[.5, 2.], [4., 5.]]
+        values[..., 0] = [[1.0, 2.0], [3.0, 4.0]]
+        values[..., 1] = values[..., 0] * [[0.5, 2.0], [4.0, 5.0]]
         trajectory = flow_trajectory(values)
-        result = evaluate_flow(trajectory, trajectory.targets, ["temperature_histogram"], {"temperature_bins": [1., 2., 4.]})
-        names = ["temperature_histogram_underflow", "temperature_histogram_000",
-                 "temperature_histogram_001", "temperature_histogram_overflow"]
+        result = evaluate_flow(
+            trajectory,
+            trajectory.targets,
+            ["temperature_histogram"],
+            {"temperature_bins": [1.0, 2.0, 4.0]},
+        )
+        names = [
+            "temperature_histogram_underflow",
+            "temperature_histogram_000",
+            "temperature_histogram_001",
+            "temperature_histogram_overflow",
+        ]
         fractions = np.array([result[name]["prediction"] for name in names])
-        np.testing.assert_allclose(fractions, np.repeat(np.array([.1, 0., .5, .4])[:, None], 2, axis=1))
-        np.testing.assert_allclose(fractions.sum(axis=0), 1.)
+        np.testing.assert_allclose(
+            fractions, np.repeat(np.array([0.1, 0.0, 0.5, 0.4])[:, None], 2, axis=1)
+        )
+        np.testing.assert_allclose(fractions.sum(axis=0), 1.0)
 
     def test_internal_energy_uses_explicit_gamma(self):
         """This test aims to verify that internal_energy follows the declared ideal-gas gamma.
@@ -216,8 +260,10 @@ class FlowMetricTests(unittest.TestCase):
         Why: Guessing gamma changes the physical energy scale even when pressure predictions are identical.
         """
         trajectory = flow_trajectory(constant_flow())
-        result = evaluate_flow(trajectory, trajectory.targets, ["internal_energy"], {"gamma": 5 / 3})
-        np.testing.assert_allclose(result["internal_energy"]["prediction"], 81.)
+        result = evaluate_flow(
+            trajectory, trajectory.targets, ["internal_energy"], {"gamma": 5 / 3}
+        )
+        np.testing.assert_allclose(result["internal_energy"]["prediction"], 81.0)
 
     def test_total_energy_adds_internal_and_kinetic_integrals(self):
         """This test aims to verify that total_energy sums physically distinct internal and kinetic energies.
@@ -229,10 +275,14 @@ class FlowMetricTests(unittest.TestCase):
         Why: A mean square of all primitive channels is not a total-energy observable.
         """
         trajectory = flow_trajectory(constant_flow())
-        result = evaluate_flow(trajectory, trajectory.targets, ["total_energy"], {"gamma": 5 / 3})
-        np.testing.assert_allclose(result["total_energy"]["prediction"], 306.)
+        result = evaluate_flow(
+            trajectory, trajectory.targets, ["total_energy"], {"gamma": 5 / 3}
+        )
+        np.testing.assert_allclose(result["total_energy"]["prediction"], 306.0)
 
-    def test_mass_balance_uses_observed_anchor_actual_times_and_oriented_boundary_flux(self):
+    def test_mass_balance_uses_observed_anchor_actual_times_and_oriented_boundary_flux(
+        self,
+    ):
         """This test aims to verify that mass_balance integrates outward boundary flux from the observed history anchor.
 
         Test ID: FLOW13
@@ -241,15 +291,23 @@ class FlowMetricTests(unittest.TestCase):
         Expect: Reference residuals (48,144), prediction residuals (96,240) and errors (48,96).
         Why: Replacing physical times, reversing boundary signs or anchoring to predicted mass would change the budget.
         """
-        values = constant_flow(frames=4, vx=0., vy=0.)
-        values[..., 3] = np.array([4., 2., 0.])[None, None, :]
-        trajectory = flow_trajectory(values, x=[1., 3., 5.], y=[4., 2., 0.], times=[0., 1., 2., 4.], history=2)
+        values = constant_flow(frames=4, vx=0.0, vy=0.0)
+        values[..., 3] = np.array([4.0, 2.0, 0.0])[None, None, :]
+        trajectory = flow_trajectory(
+            values,
+            x=[1.0, 3.0, 5.0],
+            y=[4.0, 2.0, 0.0],
+            times=[0.0, 1.0, 2.0, 4.0],
+            history=2,
+        )
         prediction = trajectory.targets.copy()
-        prediction[..., 0] = 3.
-        result = evaluate_flow(trajectory, prediction, ["mass_balance"], {})["mass_balance"]
-        np.testing.assert_allclose(result["reference"], [48., 144.])
-        np.testing.assert_allclose(result["prediction"], [96., 240.])
-        np.testing.assert_allclose(result["error"], [48., 96.])
+        prediction[..., 0] = 3.0
+        result = evaluate_flow(trajectory, prediction, ["mass_balance"], {})[
+            "mass_balance"
+        ]
+        np.testing.assert_allclose(result["reference"], [48.0, 144.0])
+        np.testing.assert_allclose(result["prediction"], [96.0, 240.0])
+        np.testing.assert_allclose(result["error"], [48.0, 96.0])
 
     def test_basic_kinetic_energy_does_not_clip_negative_density(self):
         """This test aims to verify that basic kinetic-energy reporting preserves signed invalid density states.
@@ -262,10 +320,12 @@ class FlowMetricTests(unittest.TestCase):
         """
         trajectory = flow_trajectory(constant_flow())
         prediction = trajectory.targets.copy()
-        prediction[..., 0] = -2.
-        result = evaluate_flow(trajectory, prediction, ["kinetic_energy"], {})["kinetic_energy"]
-        np.testing.assert_array_equal(result["prediction"], [-225., -225.])
-        np.testing.assert_array_equal(result["error"], [450., 450.])
+        prediction[..., 0] = -2.0
+        result = evaluate_flow(trajectory, prediction, ["kinetic_energy"], {})[
+            "kinetic_energy"
+        ]
+        np.testing.assert_array_equal(result["prediction"], [-225.0, -225.0])
+        np.testing.assert_array_equal(result["error"], [450.0, 450.0])
 
     def test_thermodynamic_metrics_reject_nonpositive_density(self):
         """This test aims to verify that thermodynamic metrics refuse undefined pressure/density proxies.
@@ -277,10 +337,13 @@ class FlowMetricTests(unittest.TestCase):
         Why: Dividing by or silently repairing invalid density would make thermodynamic results misleading.
         """
         trajectory = flow_trajectory(constant_flow())
-        for value in (0., -1.):
+        for value in (0.0, -1.0):
             prediction = trajectory.targets.copy()
             prediction[:, 0, 0, 0] = value
-            with self.subTest(density=value), self.assertRaisesRegex(ValueError, "density.*nonpositive states"):
+            with (
+                self.subTest(density=value),
+                self.assertRaisesRegex(ValueError, "density.*nonpositive states"),
+            ):
                 evaluate_flow(trajectory, prediction, ["temperature"], {})
 
     def test_thermodynamic_metrics_reject_nonpositive_pressure(self):
@@ -294,7 +357,7 @@ class FlowMetricTests(unittest.TestCase):
         """
         trajectory = flow_trajectory(constant_flow())
         prediction = trajectory.targets.copy()
-        prediction[:, 0, 0, 1] = 0.
+        prediction[:, 0, 0, 1] = 0.0
         with self.assertRaisesRegex(ValueError, "pressure.*nonpositive states"):
             evaluate_flow(trajectory, prediction, ["internal_energy"], {"gamma": 5 / 3})
 
@@ -308,9 +371,14 @@ class FlowMetricTests(unittest.TestCase):
         Why: Thermodynamic constants must remain explicit scientific inputs rather than guessed defaults.
         """
         trajectory = flow_trajectory(constant_flow())
-        for options in ({}, {"gamma": True}, {"gamma": 1.}, {"gamma": np.inf}):
-            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "gamma"):
-                evaluate_flow(trajectory, trajectory.targets, ["internal_energy"], options)
+        for options in ({}, {"gamma": True}, {"gamma": 1.0}, {"gamma": np.inf}):
+            with (
+                self.subTest(options=options),
+                self.assertRaisesRegex(ValueError, "gamma"),
+            ):
+                evaluate_flow(
+                    trajectory, trajectory.targets, ["internal_energy"], options
+                )
 
     def test_cold_fraction_rejects_missing_or_nonpositive_threshold(self):
         """This test aims to verify that cold_mass_fraction requires an explicit positive finite threshold.
@@ -322,9 +390,19 @@ class FlowMetricTests(unittest.TestCase):
         Why: The definition of cold gas must not depend on an implicit dataset-specific guess.
         """
         trajectory = flow_trajectory(constant_flow())
-        for options in ({}, {"cold_temperature": 0.}, {"cold_temperature": -1.}, {"cold_temperature": np.nan}):
-            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "cold_temperature"):
-                evaluate_flow(trajectory, trajectory.targets, ["cold_mass_fraction"], options)
+        for options in (
+            {},
+            {"cold_temperature": 0.0},
+            {"cold_temperature": -1.0},
+            {"cold_temperature": np.nan},
+        ):
+            with (
+                self.subTest(options=options),
+                self.assertRaisesRegex(ValueError, "cold_temperature"),
+            ):
+                evaluate_flow(
+                    trajectory, trajectory.targets, ["cold_mass_fraction"], options
+                )
 
     def test_histogram_rejects_nonincreasing_or_missing_edges(self):
         """This test aims to verify that temperature_histogram uses only explicit positive increasing bin edges.
@@ -336,12 +414,24 @@ class FlowMetricTests(unittest.TestCase):
         Why: Ambiguous histogram bins would make cross-model distributions incomparable.
         """
         trajectory = flow_trajectory(constant_flow())
-        for options in ({}, {"temperature_bins": [1., 1.]}, {"temperature_bins": [2., 1.]},
-                        {"temperature_bins": [0., 1.]}, {"temperature_bins": [1., np.inf]}):
-            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "temperature_bins"):
-                evaluate_flow(trajectory, trajectory.targets, ["temperature_histogram"], options)
+        for options in (
+            {},
+            {"temperature_bins": [1.0, 1.0]},
+            {"temperature_bins": [2.0, 1.0]},
+            {"temperature_bins": [0.0, 1.0]},
+            {"temperature_bins": [1.0, np.inf]},
+        ):
+            with (
+                self.subTest(options=options),
+                self.assertRaisesRegex(ValueError, "temperature_bins"),
+            ):
+                evaluate_flow(
+                    trajectory, trajectory.targets, ["temperature_histogram"], options
+                )
 
-    def test_every_descriptor_has_finite_float64_step_curves_and_explicit_error_units(self):
+    def test_every_descriptor_has_finite_float64_step_curves_and_explicit_error_units(
+        self,
+    ):
         """This test aims to verify that every flow diagnostic follows the common numerical report contract.
 
         Test ID: FLOW20
@@ -351,11 +441,31 @@ class FlowMetricTests(unittest.TestCase):
         Why: Reports must aggregate signed observables and nonnegative discrepancies without retaining spatial fields.
         """
         trajectory = flow_trajectory(constant_flow())
-        metrics = ["mass", "mass_balance", "momentum", "kinetic_energy", "enstrophy", "vorticity",
-                   "turbulent_rms", "positivity", "temperature", "cold_mass_fraction", "temperature_histogram",
-                   "internal_energy", "total_energy"]
-        result = evaluate_flow(trajectory, trajectory.targets, metrics,
-                               {"gamma": 5 / 3, "cold_temperature": 1., "temperature_bins": [1., 2., 4.]})
+        metrics = [
+            "mass",
+            "mass_balance",
+            "momentum",
+            "kinetic_energy",
+            "enstrophy",
+            "vorticity",
+            "turbulent_rms",
+            "positivity",
+            "temperature",
+            "cold_mass_fraction",
+            "temperature_histogram",
+            "internal_energy",
+            "total_energy",
+        ]
+        result = evaluate_flow(
+            trajectory,
+            trajectory.targets,
+            metrics,
+            {
+                "gamma": 5 / 3,
+                "cold_temperature": 1.0,
+                "temperature_bins": [1.0, 2.0, 4.0],
+            },
+        )
         for name, descriptor in result.items():
             with self.subTest(metric=name):
                 for key in ("label", "unit", "error_label", "error_unit"):
@@ -376,9 +486,11 @@ class FlowMetricTests(unittest.TestCase):
         Expect: Density is integrated successfully without requiring unrelated fields.
         Why: Generated problems and reduced field selections should retain reusable independent diagnostics.
         """
-        trajectory = flow_trajectory(constant_flow()[..., :1], channels=[Channel("density", None, None)])
+        trajectory = flow_trajectory(
+            constant_flow()[..., :1], channels=[Channel("density", None, None)]
+        )
         result = evaluate_flow(trajectory, trajectory.targets, ["mass"], {})
-        np.testing.assert_array_equal(result["mass"]["reference"], [18., 18.])
+        np.testing.assert_array_equal(result["mass"]["reference"], [18.0, 18.0])
 
     def test_flow_scoring_preserves_caller_arrays(self):
         """This test aims to verify that flow diagnostics do not mutate source observations or predictions.
@@ -394,7 +506,9 @@ class FlowMetricTests(unittest.TestCase):
         before = trajectory.values.tobytes(), prediction.tobytes()
         trajectory.values.flags.writeable = False
         prediction.flags.writeable = False
-        evaluate_flow(trajectory, prediction, ["vorticity", "kinetic_energy", "mass_balance"], {})
+        evaluate_flow(
+            trajectory, prediction, ["vorticity", "kinetic_energy", "mass_balance"], {}
+        )
         self.assertEqual((trajectory.values.tobytes(), prediction.tobytes()), before)
 
     def test_unknown_metric_selection_is_rejected(self):
@@ -443,7 +557,9 @@ class FlowMetricTests(unittest.TestCase):
         Expect: A missing velocity-x channel ValueError.
         Why: Density, array shape and source aliases do not identify an unstored physical vector.
         """
-        trajectory = flow_trajectory(constant_flow()[..., :1], channels=[Channel("density", None, None)])
+        trajectory = flow_trajectory(
+            constant_flow()[..., :1], channels=[Channel("density", None, None)]
+        )
         with self.assertRaisesRegex(ValueError, "velocity.*x"):
             evaluate_flow(trajectory, trajectory.targets, ["momentum"], {})
 
@@ -473,7 +589,7 @@ class FlowMetricTests(unittest.TestCase):
         """
         trajectory = flow_trajectory(constant_flow())
         prediction = trajectory.targets.copy()
-        prediction[:, 0, 0, 0] = 0.
+        prediction[:, 0, 0, 0] = 0.0
         with self.assertRaisesRegex(ValueError, "Favre.*density"):
             evaluate_flow(trajectory, prediction, ["turbulent_rms"], {})
 
@@ -486,6 +602,8 @@ class FlowMetricTests(unittest.TestCase):
         Expect: An observation-time ValueError.
         Why: Flux accumulation cannot invent elapsed time from frame indices or repeated timestamps.
         """
-        trajectory = flow_trajectory(constant_flow(), times=[0., 1., 1.])
-        with self.assertRaisesRegex(ValueError, "increasing physical observation times"):
+        trajectory = flow_trajectory(constant_flow(), times=[0.0, 1.0, 1.0])
+        with self.assertRaisesRegex(
+            ValueError, "increasing physical observation times"
+        ):
             evaluate_flow(trajectory, trajectory.targets, ["mass_balance"], {})

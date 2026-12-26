@@ -33,7 +33,7 @@ from operatorbench.inference.saved_models import (
 )
 from operatorbench.models.model_config import build_model
 from operatorbench.training.metrics import relative_l2_full, relative_l2_per_step
-from operatorbench.utils import file_sha256
+from operatorbench.utils import checked_output_path, file_sha256
 from operatorbench.visualization import evaluation_plots
 from operatorbench.visualization.experiment_plots import save_figure
 from operatorbench.visualization.metric_plots import metric_comparison_figure
@@ -240,7 +240,8 @@ def evaluate(
     Well sources cannot generate independent populations; evaluate them through
     the experiment runner using their official test membership.
     """
-    problem, output = Path(problem).resolve(), Path(output).resolve()
+    problem = Path(problem).resolve()
+    output = checked_output_path(output, root=output, forbidden=[problem / "data"])
     for name, value, minimum in (
         ("fold", fold, 0),
         ("grid_size", grid_size, 2),

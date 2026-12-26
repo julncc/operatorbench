@@ -8,6 +8,7 @@ import tempfile
 
 import matplotlib.pyplot as plt
 import numpy as np
+from operatorbench.utils import checked_output_path
 
 
 def _trajectory(values, name):
@@ -180,7 +181,7 @@ def save_rollout_gif(reference, prediction, path, *, first_frame, model_name):
         "Prediction − numerical",
     )
 
-    path = Path(path)
+    path = checked_output_path(path, root=Path(path).parent)
     path.parent.mkdir(parents=True, exist_ok=True)
     figure, axes = plt.subplots(1, 3, figsize=(9, 3), layout="constrained")
     images = []
@@ -214,6 +215,7 @@ def save_rollout_gif(reference, prediction, path, *, first_frame, model_name):
                     f"Forecast step {step + 1} · frame {first_frame + step}"
                 )
                 writer.grab_frame()
+        checked_output_path(path, root=path.parent)
         os.replace(temporary, path)
     finally:
         plt.close(figure)

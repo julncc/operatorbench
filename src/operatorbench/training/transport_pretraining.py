@@ -5,72 +5,60 @@ from numbers import Real
 
 import lightning.pytorch as pl
 import torch
-from torch.utils.data import DataLoader, Dataset, DistributedSampler
 
-from operatorbench.data.batches import _integer, validate_case_data
 from operatorbench.training.losses import rollout_loss
 from operatorbench.training.rollout import rollout
 from operatorbench.models import LSNO
 from operatorbench.data.normalization import copy_scale, normalize
-from operatorbench.training.rollout_training import _check_gradients, make_trainer
-
-
-class _TrainingWindows(Dataset):
-    """Index one context and next frame without materializing all windows."""
-
-    def __init__(self, trajectories, history):
-        self.trajectories = trajectories
-        self.history = history
-        self.windows_per_trajectory = trajectories.shape[1] - history
-
-    def __len__(self):
-        return len(self.trajectories) * self.windows_per_trajectory
-
-    def __getitem__(self, index):
-        trajectory, start = divmod(index, self.windows_per_trajectory)
-        values = self.trajectories[trajectory]
-        end = start + self.history
-        return values[start:end], values[end : end + 1]
+from operatorbench.training.rollout_training import (
+    TrajectoryData,
+    _check_gradients,
+    make_trainer,
+)
 
 
 class PretrainingData(pl.LightningDataModule):
-    """Shuffle one-step windows made solely from saved training trajectories."""
+    """Expose only train-role one-step windows of an eager or on-demand case.
 
-    def __init__(self, case, *, batch_size, workers, seed):
+    The common trajectory loader retains source membership, static conditioning,
+    lazy read sharing, distributed padding and execution controls. Pretraining
+    always uses every valid one-step start, independent of the joint-training
+    rollout length and stride. Setup checks held-out metadata for separation;
+    held-out trajectories are never iterated or used as pretraining examples.
+    """
+
+    def __init__(
+        self,
+        case,
+        *,
+        batch_size,
+        workers,
+        seed,
+        pin_memory=False,
+        persistent_workers=None,
+        prefetch_factor=1,
+        multiprocessing_context=None,
+    ):
         super().__init__()
         self.case = case
-        self.batch_size = batch_size
-        self.workers = workers
-        self.seed = seed
+        self._trajectory_data = TrajectoryData(
+            case,
+            batch_size=batch_size,
+            workers=workers,
+            seed=seed,
+            pin_memory=pin_memory,
+            persistent_workers=persistent_workers,
+            prefetch_factor=prefetch_factor,
+            multiprocessing_context=multiprocessing_context,
+            rollout_steps=1,
+            window_stride=1,
+        )
         self.loader = None
 
     def setup(self, stage):
-        _integer(self.batch_size, "batch_size", 1)
-        _integer(self.workers, "workers", 0)
-        _integer(self.seed, "seed", 0)
-        validate_case_data(self.case)
-        dataset = _TrainingWindows(self.case.train.trajectories, self.case.history)
-        if len(dataset) % self.trainer.world_size:
-            raise ValueError(
-                f"training has {len(dataset)} windows, not divisible by world_size "
-                f"{self.trainer.world_size}; choose a compatible split or device count"
-            )
-        sampler = DistributedSampler(
-            dataset,
-            num_replicas=self.trainer.world_size,
-            rank=self.trainer.global_rank,
-            shuffle=True,
-            seed=self.seed,
-            drop_last=False,
-        )
-        self.loader = DataLoader(
-            dataset,
-            batch_size=self.batch_size,
-            sampler=sampler,
-            num_workers=self.workers,
-            drop_last=False,
-            generator=torch.Generator().manual_seed(self.seed),
-        )
+        self._trajectory_data.trainer = self.trainer
+        self._trajectory_data.setup(stage)
+        self.loader = self._trajectory_data.train_dataloader()
 
     def train_dataloader(self):
         return self.loader
@@ -86,9 +74,10 @@ class TransportPretraining(pl.LightningModule):
 
     The objective is the selected step loss plus the model's already-weighted
     velocity penalty. If supplied, normalization_scale applies the saved
-    training-fitted channel scales to both history and target. Adam has no
-    weight decay or scheduler in this stage. Nonfinite gradients or gradient
-    norms stop training before the optimizer can change the warp parameters.
+    training-fitted channel scales to both history and target. Optional static
+    fields condition transport without being normalized, transported or scored.
+    Adam has no weight decay or scheduler in this stage. Nonfinite gradients or
+    gradient norms stop training before the optimizer can change the warp parameters.
     """
 
     def __init__(self, model, *, loss, learning_rate=0.001, normalization_scale=None):
@@ -125,11 +114,16 @@ class TransportPretraining(pl.LightningModule):
     def training_step(self, batch, batch_idx):
         if not self.model.warp_only:
             raise ValueError("transport pretraining requires warp_only=True")
-        context, target = batch
+        if not isinstance(batch, (tuple, list)) or len(batch) not in (2, 3):
+            raise ValueError(
+                "batch must contain context, targets and optional static_fields"
+            )
+        context, target = batch[:2]
+        static_fields = batch[2] if len(batch) == 3 else None
         if self.normalization_scale is not None:
             context = normalize(context, self.normalization_scale)
             target = normalize(target, self.normalization_scale)
-        result = rollout(self.model, context, 1)
+        result = rollout(self.model, context, 1, static_fields=static_fields)
         losses = rollout_loss(result, target, self.loss)
         total = losses.total
         batch_size = context.shape[0]

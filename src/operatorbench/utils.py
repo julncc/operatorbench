@@ -1,8 +1,112 @@
 """Small shared helpers for file I/O and tensor contracts."""
 
+from contextlib import contextmanager
 import hashlib
 import json
+import os
 from pathlib import Path
+import stat
+import tempfile
+
+
+def checked_output_path(path, *, root, forbidden=()):
+    """Validate one artifact destination without creating or changing anything.
+
+    Destinations must stay below the declared output root and outside every
+    forbidden input tree. Existing symbolic links, including dangling links,
+    and multiply linked regular files are rejected: writing through either
+    could alter bytes outside the output folder. Existing parents must be
+    directories and destinations must be ordinary files or directories.
+    Callers must coordinate writers; this check does not lock the filesystem.
+    """
+    declared_path = Path(path)
+    declared_root = Path(root)
+    if not declared_path.is_absolute():
+        declared_path = Path.cwd() / declared_path
+    if not declared_root.is_absolute():
+        declared_root = Path.cwd() / declared_root
+    path = Path(os.path.abspath(declared_path))
+    root = Path(os.path.abspath(declared_root))
+    if not path.is_relative_to(root):
+        raise ValueError(
+            f"artifact destination must stay inside output root {root}: {path}"
+        )
+    for source in forbidden:
+        source = Path(source).resolve()
+        for destination in (declared_root.resolve(), declared_path.resolve()):
+            if destination.is_relative_to(source) or source.is_relative_to(destination):
+                raise ValueError(
+                    f"output path must not overlap raw data_path {source}: {path}"
+                )
+    for declared in (declared_root, declared_path):
+        for component in (*reversed(declared.parents), declared):
+            try:
+                status = component.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(status.st_mode):
+                raise ValueError(
+                    f"output path must not contain a symbolic link: {component}"
+                )
+            if stat.S_ISREG(status.st_mode):
+                if component != declared:
+                    raise ValueError(f"output parent must be a directory: {component}")
+                if status.st_nlink != 1:
+                    raise ValueError(
+                        f"output file must not have hard links: {component}"
+                    )
+            elif not stat.S_ISDIR(status.st_mode):
+                raise ValueError(
+                    f"output path must be an ordinary file or directory: {component}"
+                )
+    return path
+
+
+def check_output_tree(path, *, root=None, forbidden=()):
+    """Validate an existing artifact tree before a stage can mutate any of it.
+
+    Traversal never follows links. This catches aliases in destinations whose
+    filenames are chosen by a logger, checkpoint callback or plot renderer.
+    Missing directories are validated without being created.
+    """
+    if root is None:
+        root = path
+    path = checked_output_path(path, root=root, forbidden=forbidden)
+    if path.exists() and not path.is_dir():
+        raise ValueError(f"output tree must be a directory: {path}")
+    pending = [path] if path.exists() else []
+    while pending:
+        directory = pending.pop()
+        for child in directory.iterdir():
+            checked_output_path(child, root=root, forbidden=forbidden)
+            if child.is_dir():
+                pending.append(child)
+    return path
+
+
+@contextmanager
+def atomic_output(path, *, root=None):
+    """Publish an artifact by replacement instead of truncating an existing inode.
+
+    The temporary file stays beside its destination, inside the output tree.
+    Writers receive its path and must finish before this context exits.
+    """
+    if root is None:
+        root = Path(path).parent
+    path = checked_output_path(path, root=root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix=".tmp-", suffix=path.suffix, delete=False
+        ) as file:
+            temporary = Path(file.name)
+        yield temporary
+        checked_output_path(path, root=root)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def _unique_keys(pairs):

@@ -26,6 +26,7 @@ from operatorbench.inference.saved_models import (
 )
 from operatorbench.models.model_config import build_model
 from operatorbench.training.metrics import relative_l2_per_step
+from operatorbench.utils import atomic_output, checked_output_path
 from operatorbench.visualization.metric_plots import metric_comparison_figure
 
 
@@ -64,7 +65,7 @@ def _evaluate_model(settings, directory, checkpoint, case, steps, count, device)
 
 def compare(problem, fold, *, output=None, device="cpu", steps=None, count=None):
     """Compare saved models using test records in the supplied problem folder."""
-    problem = Path(problem).resolve()
+    problem = checked_output_path(problem, root=problem)
     if not isinstance(fold, int) or isinstance(fold, bool) or fold < 0:
         raise ValueError("fold must be a nonnegative integer")
     if device not in ("cpu", "cuda"):
@@ -80,6 +81,12 @@ def compare(problem, fold, *, output=None, device="cpu", steps=None, count=None)
         else problem / "comparisons" / f"fold-{fold}-metrics.png"
     )
     check_case_paths(replace(case.spec, artifact_path=output.absolute()))
+    raw_paths = [
+        Path(source_case["source"]["data_path"])
+        for source_case in runs[0][0]["data"]["cases"]
+        if source_case["source"]["provider"] == "the_well"
+    ]
+    output = checked_output_path(output, root=output, forbidden=raw_paths)
     available_steps = case.spec.task.frames - case.history
     available_count = case.role_count("test")
     steps = available_steps if steps is None else steps
@@ -119,7 +126,8 @@ def compare(problem, fold, *, output=None, device="cpu", steps=None, count=None)
     )
     output.parent.mkdir(parents=True, exist_ok=True)
     try:
-        figure.savefig(output, dpi=180, bbox_inches="tight")
+        with atomic_output(output) as temporary:
+            figure.savefig(temporary, dpi=180, bbox_inches="tight")
     finally:
         plt.close(figure)
     print(f"Saved comparison: {output}", flush=True)

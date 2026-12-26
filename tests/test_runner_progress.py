@@ -78,6 +78,7 @@ class RunnerProgressTests(unittest.TestCase):
             patch.dict("os.environ", {"LOCAL_RANK": "0"}),
             patch.object(workers, "load_experiment", return_value=self.settings),
             patch.object(workers, "_check_run_directory"),
+            patch.object(workers, "_output_roots", return_value=(self.root, ())),
             patch.object(workers, "verify_run"),
             patch.object(workers, "_load_case"),
             patch.object(workers, "_normalization_scale", return_value=scale),

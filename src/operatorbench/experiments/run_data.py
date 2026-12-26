@@ -128,44 +128,29 @@ def _batch_options(settings):
 def _data_module(settings, case, *, pretraining):
     options = _batch_options(settings)
     if pretraining:
-        if case.eager is None:
-            raise ValueError(
-                "Well pretraining requires a window reader and is not supported"
-            )
-        return PretrainingData(
-            case.eager,
-            **{name: options[name] for name in ("batch_size", "workers", "seed")},
-        )
+        del options["rollout_steps"], options["window_stride"]
+        return PretrainingData(case, **options)
     return TrajectoryData(case, **options)
 
 
 def _check_batches(settings, case):
-    """Validate role separation and joint/pretraining per-rank coverage."""
+    """Validate shared source batching for the joint and one-step stages."""
     options = {
         **_batch_options(settings),
         "world_size": settings["execution"]["devices"],
         "rank": 0,
     }
-    if case.eager is not None:
-        make_loaders(case.eager, **options)
-    else:
-        make_trajectory_loaders(
-            train=case.train,
-            val=case.val,
-            test=case.test,
-            layout=case.layout,
-            **options,
-        )
+    stages = [options]
     if settings["pretraining"]["enabled"]:
-        if case.eager is None:
-            raise ValueError(
-                "Well pretraining requires a window reader and is not supported"
-            )
-        values = case.eager.train.trajectories
-        windows = len(values) * (values.shape[1] - case.eager.history)
-        world_size = options["world_size"]
-        if windows % world_size:
-            raise ValueError(
-                f"pretraining has {windows} one-step windows, not divisible by "
-                f"world_size {world_size}; choose a compatible split or device count"
+        stages.append({**options, "rollout_steps": 1, "window_stride": 1})
+    for stage_options in stages:
+        if case.eager is not None:
+            make_loaders(case.eager, **stage_options)
+        else:
+            make_trajectory_loaders(
+                train=case.train,
+                val=case.val,
+                test=case.test,
+                layout=case.layout,
+                **stage_options,
             )

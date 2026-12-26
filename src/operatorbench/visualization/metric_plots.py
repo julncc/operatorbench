@@ -127,18 +127,27 @@ def metric_comparison_figure(case, results, count, steps, *, vorticity):
         ),
     ]
     for name, description in physical.items():
-        label = fill(f"{description['label']}: final error [{description['error_unit']}]", 38)
+        label = fill(
+            f"{description['label']}: final error [{description['error_unit']}]", 38
+        )
 
         def physical_value(stats, metric=name):
             values = stats["physical_metrics"]["metrics"][metric]
-            return f"{values['final_error_mean']:.3e}\n± {values['final_error_std']:.2e}"
+            return (
+                f"{values['final_error_mean']:.3e}\n± {values['final_error_std']:.2e}"
+            )
 
         rows.append((label, physical_value))
     row_weights = [1.0] * len(rows)
     if physical:
-        row_weights = [max(label.count("\n") + 1,
-                           max(value(stats).count("\n") + 1 for stats in results.values())) + 0.8
-                       for label, value in rows]
+        row_weights = [
+            max(
+                label.count("\n") + 1,
+                max(value(stats).count("\n") + 1 for stats in results.values()),
+            )
+            + 0.8
+            for label, value in rows
+        ]
         figure.set_size_inches(14, max(6, 0.36 * sum(row_weights)))
     table_axis.text(
         0,

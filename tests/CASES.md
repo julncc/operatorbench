@@ -3,6 +3,576 @@
 Each test checks one behavior; see the test file for its executable assertions.
 
 
+## test_pretraining_plot_pipeline.py
+
+### PretrainingPlotPipelineTests.test_well_campaign_includes_pretraining_curves_only_for_lsno
+
+This test aims to verify that the Well driver compares all recorded stage diagnostics.
+
+- **Test ID:** PCP01
+- **Given:** One seed's complete FNO/SNO/LSNO runs with two joint epochs and three LSNO transport epochs.
+- **When:** Generate campaign loss curves using the real Well driver and figure writers.
+- **Expect:** Nine LSNO pretraining CSV rows match the saved values, no other model gains stage rows, and distinct joint and pretraining figures decode successfully.
+- **Why:** Per-seed campaign comparisons must expose the same diagnostics as individual and seed-aggregate reports.
+
+### PretrainingPlotPipelineTests.test_aggregate_pretraining_image_alias_is_rejected_before_publication
+
+This test aims to verify that the new pretraining image cannot redirect aggregate output to raw data.
+
+- **Test ID:** PCP02
+- **Given:** Complete enabled-stage reports and aggregate pretraining.png symlinked to a native HDF5 shard.
+- **When:** Aggregate both seeds using the normal report writer.
+- **Expect:** ValueError before any report is published, with exact source bytes and directory entries unchanged.
+- **Why:** Every new diagnostic artifact must obey the existing output-path protections.
+
+
+## test_pretraining_diagnostics.py
+
+### PretrainingDiagnosticTests.test_pretraining_epoch_zero_and_zero_values_are_retained
+
+This test aims to verify that pretraining_series retains epoch zero and zero-valued metrics.
+
+- **Test ID:** PD01
+- **Given:** A complete pretraining epoch zero with all three losses equal to zero.
+- **When:** Read the saved pretraining history without any joint logs.
+- **Expect:** Each of the three metric dictionaries contains exactly epoch zero with value zero.
+- **Why:** A valid zero objective must not be mistaken for an absent CSV entry.
+
+### PretrainingDiagnosticTests.test_resume_prunes_each_stage_in_numeric_version_order
+
+This test aims to verify that loss_series prunes resumed histories independently by stage.
+
+- **Test ID:** PD02
+- **Given:** Pretraining versions zero, two and ten restart at epochs zero, two and one; a separate joint version ten restarts joint training at epoch zero.
+- **When:** Read both histories from the run directory.
+- **Expect:** Pretraining retains epochs zero and one with totals eight and five; joint training retains only its resumed epoch zero with value eleven.
+- **Why:** Numeric version ordering and stage-local pruning must prevent stale tails or joint epochs from changing pretraining.
+
+### PretrainingDiagnosticTests.test_unrelated_new_versions_do_not_erase_pretraining_history
+
+This test aims to verify that pretraining_series ignores versions without epoch pretraining metrics.
+
+- **Test ID:** PD03
+- **Given:** A valid two-epoch history followed by an empty CSV, a step-only row or a test-only row.
+- **When:** Read the saved pretraining history for each newer-version case.
+- **Expect:** Total pretraining losses remain three and two at epochs zero and one.
+- **Why:** Logger creation, step records and evaluation must not erase a completed stage's epoch history.
+
+### PretrainingDiagnosticTests.test_joint_only_run_keeps_its_existing_plot
+
+This test aims to verify that absent pretraining logs preserve ordinary joint-run diagnostics.
+
+- **Test ID:** PD04
+- **Given:** A run with complete joint training and validation metrics and no pretraining logs.
+- **When:** Read both metric stages and save its ordinary loss plot.
+- **Expect:** All pretraining series are empty, joint values are unchanged, loss.png exists and no pretraining.png is created.
+- **Why:** FNO, SNO and runs with disabled pretraining must retain their existing reporting path.
+
+### PretrainingDiagnosticTests.test_nonfinite_pretraining_epoch_values_are_rejected
+
+This test aims to verify that pretraining_series rejects every nonfinite diagnostic value.
+
+- **Test ID:** PD05
+- **Given:** Each recorded pretraining metric in turn contains NaN or either infinity at epoch zero.
+- **When:** Read the complete three-metric history.
+- **Expect:** ValueError identifies the affected metric for every nonfinite example.
+- **Why:** Invalid saved objectives must not silently produce misleading curves or seed summaries.
+
+### PretrainingDiagnosticTests.test_partial_or_misaligned_pretraining_histories_are_rejected
+
+This test aims to verify that pretraining_series requires all three diagnostics on identical epoch axes.
+
+- **Test ID:** PD06
+- **Given:** One pretraining metric is absent entirely or misses the second of two epochs.
+- **When:** Read each incomplete saved history.
+- **Expect:** Every case raises ValueError identifying pretraining instead of returning partial curves.
+- **Why:** Total, task and velocity diagnostics must describe the same recorded training epochs.
+
+### PretrainingDiagnosticTests.test_pretraining_panels_show_their_own_metric_values
+
+This test aims to verify that plot_pretraining_curves labels and plots each diagnostic independently.
+
+- **Test ID:** PD07
+- **Given:** Unordered epochs two and zero with distinct total, task and weighted-velocity values.
+- **When:** Create the dedicated pretraining figure.
+- **Expect:** Its three panels contain the correct sorted values, explicit diagnostic titles and the Pretraining epoch horizontal label.
+- **Why:** A total objective, prediction loss and weighted penalty must not be confused or share joint-stage epochs.
+
+### PretrainingDiagnosticTests.test_pretraining_png_can_be_saved_before_joint_training
+
+This test aims to verify that save_pretraining_plot publishes a standalone PNG before joint logs exist.
+
+- **Test ID:** PD08
+- **Given:** Complete two-epoch pretraining metrics and no joint metric directory.
+- **When:** Save the dedicated pretraining figure.
+- **Expect:** plots/pretraining.png decodes as a finite nonempty image and joint logs remain absent.
+- **Why:** Completed pretraining diagnostics must be available even if joint training has not started or fails.
+
+### PretrainingDiagnosticTests.test_loss_replot_also_saves_a_separate_pretraining_png
+
+This test aims to verify that save_loss_plot regenerates separate joint and pretraining figures.
+
+- **Test ID:** PD09
+- **Given:** A run with complete saved joint and pretraining histories.
+- **When:** Regenerate its loss figures.
+- **Expect:** Both loss.png and pretraining.png decode as finite nonempty images.
+- **Why:** Saved-run plotting must expose pretraining diagnostics while preserving the existing joint loss artifact.
+
+### PretrainingDiagnosticTests.test_standalone_pretraining_plot_requires_history
+
+This test aims to verify that save_pretraining_plot rejects an absent history.
+
+- **Test ID:** PD10
+- **Given:** A run directory containing no pretraining metric CSVs.
+- **When:** Explicitly request its dedicated pretraining plot.
+- **Expect:** ValueError identifies missing pretraining and no pretraining.png is published.
+- **Why:** An explicit stage diagnostic must not fabricate a blank plot as evidence of completed training.
+
+
+## test_pretraining_seed_reports.py
+
+### PretrainingSeedReportTests.test_pretraining_curves_average_seed_means_with_independent_epoch_axes
+
+This test aims to verify that seed reports publish all LSNO pretraining means and population SDs.
+
+- **Test ID:** PSR01
+- **Given:** Two LSNO seeds with three pretraining epochs and three diagnostics, alongside two joint epochs.
+- **When:** Aggregate complete saved reports using the actual CSV and figure writers.
+- **Expect:** Hand-computed means/SDs, only LSNO pretraining rows, unchanged joint axes and a rendered PNG.
+- **Why:** Optional stage diagnostics must average seeds without adding FNO/SNO zeros or reusing joint epochs.
+
+### PretrainingSeedReportTests.test_enabled_pretraining_without_stage_logs_is_rejected_before_publication
+
+This test aims to verify that seed aggregation requires logs for enabled LSNO pretraining.
+
+- **Test ID:** PSR02
+- **Given:** Both LSNO configurations enable pretraining, but seed 29 has no stage CSV.
+- **When:** Aggregate their otherwise complete model reports.
+- **Expect:** A diagnostic ValueError before the aggregate output directory exists.
+- **Why:** Missing repetition diagnostics must not silently remove an enabled stage from comparisons.
+
+### PretrainingSeedReportTests.test_partial_diagnostic_epochs_are_rejected_before_publication
+
+This test aims to verify that each pretraining diagnostic has the same complete stage epoch axis.
+
+- **Test ID:** PSR03
+- **Given:** Seed 29 records all loss/task epochs but omits velocity at epoch one.
+- **When:** Aggregate the two declared pretraining runs.
+- **Expect:** A diagnostic ValueError before writing any aggregate file.
+- **Why:** Independently dropping a diagnostic epoch would produce means from different training states.
+
+### PretrainingSeedReportTests.test_pretraining_epoch_mismatch_between_seeds_is_rejected_before_publication
+
+This test aims to verify that pretraining seed curves require exactly matching stage epochs.
+
+- **Test ID:** PSR04
+- **Given:** Complete three-diagnostic axes zero/one/two for seed 17 and zero/one for seed 29.
+- **When:** Aggregate the two enabled LSNO pretraining stages.
+- **Expect:** A stage epoch ValueError before any aggregate output is created.
+- **Why:** Missing seed epochs must not be interpolated or pooled into a changing seed population.
+
+### PretrainingSeedReportTests.test_resumed_pretraining_logs_replace_the_previous_epoch_tail
+
+This test aims to verify that seed aggregation uses resumed pretraining values for replayed epochs.
+
+- **Test ID:** PSR05
+- **Given:** Seed 29 resumes at epoch one with new loss/task/velocity values for epochs one and two.
+- **When:** Aggregate after reading both numeric logger versions of that stage.
+- **Expect:** Epoch zero survives while all resumed means and population SDs use the replacement tail.
+- **Why:** Interrupted stage logs must not retain stale diagnostics or double-count a repeated epoch.
+
+### PretrainingSeedReportTests.test_disabled_pretraining_with_unexpected_stage_logs_is_rejected
+
+This test aims to verify that seed aggregation rejects stage logs excluded by saved configurations.
+
+- **Test ID:** PSR06
+- **Given:** Both LSNO configurations disable pretraining while complete pretraining CSVs remain present.
+- **When:** Aggregate their saved reports.
+- **Expect:** A pretraining ValueError before any output directory is created.
+- **Why:** A diagnostic directory cannot silently override the declared experiment stage selection.
+
+
+## test_lsno_preflight.py
+
+### LSNOGridPreflightTests.test_default_modes_are_rejected_on_an_eight_by_eight_grid
+
+This test aims to verify that LSNO rejects its default eight modes on an eight-by-eight grid.
+
+- **Test ID:** LGP01
+- **Given:** An eight-by-eight grid and the default warp_modes value of eight; layer constructors deliberately fail if called.
+- **When:** Construct LSNO without running a forward pass.
+- **Expect:** ValueError identifies modes and the incompatible grid before layer allocation.
+- **Why:** A model with two eight-row Fourier blocks cannot execute on eight rows.
+
+### LSNOGridPreflightTests.test_height_must_fit_both_fourier_blocks
+
+This test aims to verify that LSNO checks the independent Fourier height limit during construction.
+
+- **Test ID:** LGP02
+- **Given:** Four modes on a seven-by-twenty grid whose real-FFT width is sufficient.
+- **When:** Construct LSNO.
+- **Expect:** ValueError identifies modes before a model can be used.
+- **Why:** Positive and negative row blocks each need four of the seven rows.
+
+### LSNOGridPreflightTests.test_even_and_odd_widths_must_fit_real_fft_columns
+
+This test aims to verify that LSNO checks the real-FFT width limit for even and odd widths.
+
+- **Test ID:** LGP03
+- **Given:** Four modes on twelve-by-four and twelve-by-five grids, each with three real-FFT columns.
+- **When:** Construct each LSNO.
+- **Expect:** Both constructions raise ValueError identifying modes.
+- **Why:** Sufficient height must not conceal a missing Fourier column on either width parity.
+
+### LSNOGridPreflightTests.test_exact_fourier_limits_accept_even_and_odd_widths
+
+This test aims to verify that LSNO executes at the exact Fourier mode limits.
+
+- **Test ID:** LGP04
+- **Given:** Four modes on eight-by-six and eight-by-seven grids, each with four real-FFT columns.
+- **When:** Construct each model and predict a known nonconstant frame.
+- **Expect:** All four modes remain configured and the zero-initialized model reproduces the frame.
+- **Why:** Constructor checks must accept equality at both row-block and real-FFT column boundaries.
+
+### LSNOGridPreflightTests.test_gaussian_height_radius_must_fit_current_grid
+
+This test aims to verify that LSNO rejects an oversized Gaussian height radius during construction.
+
+- **Test ID:** LGP05
+- **Given:** An eight-by-twenty grid and Gaussian sigmas three and one half, requiring radii nine and two.
+- **When:** Construct LSNO.
+- **Expect:** ValueError identifies sigma before any forward pass.
+- **Why:** Circular padding cannot apply a height radius of nine to eight rows.
+
+### LSNOGridPreflightTests.test_gaussian_width_radius_must_fit_current_grid
+
+This test aims to verify that LSNO rejects an oversized Gaussian width radius during construction.
+
+- **Test ID:** LGP06
+- **Given:** A twenty-by-eight grid and Gaussian sigmas one half and three, requiring radii two and nine.
+- **When:** Construct LSNO.
+- **Expect:** ValueError identifies sigma before any forward pass.
+- **Why:** Sufficient height must not conceal a circular-padding radius larger than the width.
+
+### LSNOGridPreflightTests.test_gaussian_radius_equal_to_each_axis_is_executable
+
+This test aims to verify that LSNO executes when each Gaussian radius equals its grid dimension.
+
+- **Test ID:** LGP07
+- **Given:** A six-by-nine grid with Gaussian sigmas two and three, requiring radii six and nine.
+- **When:** Construct LSNO and predict a known nonconstant frame.
+- **Expect:** Both sigmas remain unchanged and the zero-initialized model reproduces the frame.
+- **Why:** Circular padding permits equality, so constructor checks must not reject valid boundary radii.
+
+### LSNOGridPreflightTests.test_downscaled_training_sigmas_are_validated_after_scaling
+
+This test aims to verify that LSNO accepts training-grid sigmas whose scaled radii fit the current grid.
+
+- **Test ID:** LGP08
+- **Given:** An eight-by-sixteen current grid, a thirty-two-by-thirty-two training grid and sigmas eight and six.
+- **When:** Construct LSNO and run a prediction after per-axis sigma scaling.
+- **Expect:** Effective sigmas are exactly two and three, and the known frame is reproduced.
+- **Why:** Checking unscaled sigmas against the smaller current grid would reject a valid transfer.
+
+### LSNOGridPreflightTests.test_upscaled_height_sigma_is_rejected_during_construction
+
+This test aims to verify that LSNO checks the effective height sigma after resolution scaling.
+
+- **Test ID:** LGP09
+- **Given:** A sixteen-by-twenty-four current grid, a four-by-twelve training grid and sigmas two and one.
+- **When:** Construct LSNO with effective sigmas eight and two.
+- **Expect:** ValueError identifies sigma because height radius twenty-four exceeds sixteen.
+- **Why:** An unscaled sigma can fit even though its correctly transferred Gaussian cannot execute.
+
+### LSNOGridPreflightTests.test_upscaled_width_sigma_is_rejected_during_construction
+
+This test aims to verify that LSNO checks the effective width sigma after resolution scaling.
+
+- **Test ID:** LGP10
+- **Given:** A twenty-four-by-sixteen current grid, a twelve-by-four training grid and sigmas one and two.
+- **When:** Construct LSNO with effective sigmas two and eight.
+- **Expect:** ValueError identifies sigma because width radius twenty-four exceeds sixteen.
+- **Why:** Width scaling must be checked independently of the valid height radius.
+
+### LSNOGridPreflightTests.test_auto_sigmas_preserve_current_grid_scaling
+
+This test aims to verify that LSNO preserves automatic per-axis smoothing scales.
+
+- **Test ID:** LGP11
+- **Given:** An eight-by-twenty current grid, a sixteen-by-eighty training grid and no explicit sigma.
+- **When:** Construct LSNO.
+- **Expect:** Effective sigmas remain exactly one eighth and five sixteenths.
+- **Why:** Preflight must preserve the current-grid automatic sigma rule instead of clamping or rescaling it again.
+
+### LSNOGridPreflightTests.test_mode_types_keep_clear_integer_errors
+
+This test aims to verify that LSNO rejects noninteger warp mode declarations clearly.
+
+- **Test ID:** LGP12
+- **Given:** Warp modes declared as True, 2.0, a string or None.
+- **When:** Construct LSNO for each declaration.
+- **Expect:** TypeError identifies modes and the integer requirement.
+- **Why:** Shape compatibility arithmetic must not mask the existing mode type contract.
+
+### LSNOGridPreflightTests.test_nonpositive_modes_keep_clear_range_errors
+
+This test aims to verify that LSNO rejects nonpositive warp mode counts clearly.
+
+- **Test ID:** LGP13
+- **Given:** Warp mode counts zero and negative one.
+- **When:** Construct LSNO for each count.
+- **Expect:** ValueError identifies modes and requires at least one.
+- **Why:** The fixed-grid preflight must preserve the existing positive-mode contract.
+
+### LSNOGridPreflightTests.test_modes_are_checked_against_current_grid_only
+
+This test aims to verify that LSNO permits modes that fit the current grid but not the training reference grid.
+
+- **Test ID:** LGP14
+- **Given:** Four warp modes on an eight-by-twelve current grid with a two-by-two training reference grid.
+- **When:** Construct LSNO with automatic smoothing scales.
+- **Expect:** Construction succeeds with all four warp modes unchanged.
+- **Why:** Transport Fourier blocks execute on the current grid; the training reference sets shearlet and sigma conventions.
+
+### LSNOGridPreflightTests.test_nonfinite_effective_sigma_has_a_configuration_error
+
+This test aims to verify that LSNO rejects sigma scaling that overflows.
+
+- **Test ID:** LGP15
+- **Given:** A finite sigma of 1e308 on a two-by-two current and training grid.
+- **When:** Construct LSNO, whose sigma multiplication overflows before division.
+- **Expect:** ValueError identifies the nonfinite effective warp_sigma.
+- **Why:** Scalar scaling must fail clearly before Gaussian radius calculation or layer allocation.
+
+### LSNOGridPreflightTests.test_zero_effective_sigma_has_a_configuration_error
+
+This test aims to verify that LSNO rejects sigma scaling that underflows to zero.
+
+- **Test ID:** LGP16
+- **Given:** The smallest positive float sigma on a two-by-two current and eight-by-eight training grid.
+- **When:** Construct LSNO, scaling sigma by one quarter.
+- **Expect:** ValueError identifies the nonpositive effective warp_sigma.
+- **Why:** A positive declared sigma can become zero numerically and invalidate Gaussian division.
+
+### LSNOGridPreflightTests.test_overflowing_gaussian_radius_has_a_configuration_error
+
+This test aims to verify that LSNO rejects an unrepresentable Gaussian radius clearly.
+
+- **Test ID:** LGP17
+- **Given:** A finite effective sigma of 8e307 on a two-by-two grid.
+- **When:** Construct LSNO, multiplying the effective sigma by three for Gaussian support.
+- **Expect:** ValueError identifies warp_sigma and its Gaussian radius instead of an OverflowError from ceil.
+- **Why:** An oversized finite smoothing scale is an invalid configuration, including when its radius overflows.
+
+
+## test_lsno_comparison_preflight.py
+
+### LSNOComparisonPreflightTests.test_last_lsno_invalid_modes_fail_before_earlier_models_run
+
+This test aims to verify that comparison preflight rejects invalid LSNO grid modes early.
+
+- **Test ID:** LCP01
+- **Given:** An 8-by-8 generated case with model order FNO, SNO, LSNO and five LSNO warp modes.
+- **When:** Start the comparison using real constructors for all three models.
+- **Expect:** A modes ValueError before any model run, training call or campaign directory is created.
+- **Why:** Invalid LSNO transport dimensions must not waste earlier FNO/SNO training.
+
+### LSNOComparisonPreflightTests.test_last_lsno_scaled_sigma_fails_before_earlier_models_run
+
+This test aims to verify that comparison preflight rejects an oversized effective LSNO sigma.
+
+- **Test ID:** LCP02
+- **Given:** Model order FNO, SNO, LSNO on grid eight, training grid two and warp_sigma one.
+- **When:** Start the comparison, scaling LSNO's sigma to four and its Gaussian radius to twelve.
+- **Expect:** A sigma ValueError before any model run, training call or campaign directory is created.
+- **Why:** The runtime grid must fit the scaled smoothing radius before a comparison begins training.
+
+
+## test_well_worker_contexts.py
+
+### WellWorkerContextTests.test_serialized_workers_preserve_native_joint_training_windows
+
+This test aims to verify that native joint windows survive actual spawn and forkserver workers.
+
+- **Test ID:** WWC01
+- **Given:** Both native datasets, two five-frame training trajectories, history two and rollout two.
+- **When:** Iterate seeded training windows in each available serialized context and with workers zero.
+- **Expect:** All four windows and optional static masks exactly match direct native slices and serial batches.
+- **Why:** Pickle success alone does not establish worker HDF5 reads or preservation of window/channel order.
+
+### WellWorkerContextTests.test_serialized_workers_preserve_complete_official_heldout_trajectories
+
+This test aims to verify that serialized Well workers retain exact official held-out forecasts.
+
+- **Test ID:** WWC02
+- **Given:** Native valid/test roles with distinct amplitudes and Helmholtz's binary static mask.
+- **When:** Read each complete held-out role through spawn/forkserver and zero-worker data modules.
+- **Expect:** Exactly two histories, three-frame targets and optional masks equal the declared native records.
+- **Why:** Training windows and process serialization must not resplit, reorder or shorten held-out data.
+
+### WellWorkerContextTests.test_serialized_workers_preserve_all_native_one_step_pretraining_windows
+
+This test aims to verify that PretrainingData reads native one-step windows in serialized workers.
+
+- **Test ID:** WWC03
+- **Given:** Both native datasets with three valid one-step starts per training trajectory.
+- **When:** Iterate the real transport data module with each available serialized context and workers zero.
+- **Expect:** All six histories, one-frame targets and optional masks equal training-only native slices.
+- **Why:** Enabling safe worker startup must apply to transport pretraining as well as joint training.
+
+### WellWorkerContextTests.test_immutable_record_mapping_still_fails_serialized_worker_preflight
+
+This test aims to verify that serialized worker preflight still rejects immutable Record mappings.
+
+- **Test ID:** WWC04
+- **Given:** An in-memory mapping whose real Datum Records contain non-picklable immutable metadata.
+- **When:** Construct lazy loaders with a bound mapping reader and spawn or forkserver.
+- **Expect:** A serialization TypeError before creating or iterating any worker.
+- **Why:** Well-specific serialization must not silently force fork or bypass checks for other readers.
+
+
+## test_well_pretraining.py
+
+### NativePretrainingWindowTests.test_lazy_setup_does_not_read_any_native_trajectory
+
+This test aims to verify that PretrainingData setup uses only source metadata.
+
+- **Test ID:** WPT01
+- **Given:** Both native Well datasets with declared layouts and official roles.
+- **When:** Set up transport loaders while native trajectory reads deliberately fail.
+- **Expect:** Six one-step windows are declared without reading any source values.
+- **Why:** Setting up pretraining must not eagerly load an entire external collection.
+
+### NativePretrainingWindowTests.test_every_native_training_start_has_one_teacher_forced_target
+
+This test aims to verify that native pretraining covers every valid one-step start.
+
+- **Test ID:** WPT02
+- **Given:** Two five-frame train trajectories with two observed frames.
+- **When:** Read all six indexed transport windows for each dataset.
+- **Expect:** Starts zero, one and two each preserve exact history, next frame and optional mask.
+- **Why:** Pretraining must retain all teacher-forced starts independently of joint rollout settings.
+
+### NativePretrainingWindowTests.test_epoch_reads_only_training_records_with_one_cached_read_per_trajectory
+
+This test aims to verify that lazy transport epochs reuse only training reads.
+
+- **Test ID:** WPT03
+- **Given:** Distinct native train, valid and test identities and three starts per trajectory.
+- **When:** Iterate a whole two-sample transport epoch while recording native reads.
+- **Expect:** Each train identity is read once and no held-out identity is accessed.
+- **Why:** Training-only membership and trajectory-block caching prevent leakage and repeated HDF5 scans.
+
+### NativePretrainingWindowTests.test_scaling_preserves_mask_and_matches_dynamic_only_one_step_objective
+
+This test aims to verify that pretraining scales dynamic values and leaves geometry physical.
+
+- **Test ID:** WPT04
+- **Given:** Native pressure and mask, with a scale fitted only on training dynamic channels.
+- **When:** Evaluate a real LSNO transport step and observe its actual model input.
+- **Expect:** History and target use their saved scales, while the appended mask remains binary.
+- **Why:** Normalizing or scoring static geometry changes the proposed transport objective.
+
+### NativePretrainingWindowTests.test_uneven_lazy_windows_pad_distributed_ranks
+
+This test aims to verify that distributed native pretraining pads its one-step population.
+
+- **Test ID:** WPT05
+- **Given:** Six one-step training windows distributed across four ranks.
+- **When:** Combine every rank's seeded transport sampler.
+- **Expect:** Eight assignments cover all six real windows, with two explicit training repeats.
+- **Why:** The transport stage must accept the same nondivisible populations as joint training.
+
+### NativePretrainingRunnerTests.test_actual_native_runner_completes_transport_joint_and_test_stages
+
+This test aims to verify that the actual runner connects Well transport to joint evaluation.
+
+- **Test ID:** WPT06
+- **Given:** Both native rectangular datasets and one real CPU epoch per training stage.
+- **When:** Run transport pretraining, restore its checkpoint, train jointly and test separately.
+- **Expect:** Both stage checkpoints, completed statuses and finite full-test relative errors.
+- **Why:** Loader-only checks cannot establish that the source guard and stage orchestration are fixed.
+
+### NativePretrainingRunnerTests.test_native_transport_checkpoint_freezes_core_while_learning_warp
+
+This test aims to verify that native transport training preserves the frozen shearlet core.
+
+- **Test ID:** WPT07
+- **Given:** The runner's seed-17 LSNO initialization for each native dataset.
+- **When:** Compare its parameters with the actual completed transport checkpoint.
+- **Expect:** Every core parameter is unchanged, and at least one warp parameter has learned.
+- **Why:** Integrating external data must preserve the scientific separation of transport pretraining.
+
+### NativePretrainingRunnerTests.test_joint_training_changes_core_after_native_transport_handoff
+
+This test aims to verify that the native transport checkpoint restores core optimization.
+
+- **Test ID:** WPT08
+- **Given:** Actual transport and joint checkpoints from both native datasets.
+- **When:** Compare trainable core parameters across the stage handoff.
+- **Expect:** At least one core parameter changes during joint training for each dataset.
+- **Why:** Frozen transport-only state must not accidentally persist into the joint optimizer.
+
+### NativePretrainingRunnerTests.test_stages_reuse_training_only_scales_and_exact_official_membership
+
+This test aims to verify that both native training stages share saved train-only scales.
+
+- **Test ID:** WPT09
+- **Given:** Native held-out amplitudes at least 100 larger than training amplitudes.
+- **When:** Inspect stage checkpoint buffers, saved normalization and source membership.
+- **Expect:** Training-only scales agree in both checkpoints and saved roles exactly match the source.
+- **Why:** Enabling transport pretraining must not refit on held-out fields or invent new folds.
+
+### NativePretrainingRunnerTests.test_resume_reuses_completed_transport_without_refitting_or_rewriting_inputs
+
+This test aims to verify that native resume continues from the saved transport stage.
+
+- **Test ID:** WPT10
+- **Given:** A Helmholtz run interrupted after its transport checkpoint was completed.
+- **When:** Resume with normalization refitting deliberately forbidden.
+- **Expect:** Only fit and test workers launch; membership, normalization and transport bytes stay identical.
+- **Why:** Resuming must retain the exact source declaration and learned transport initialization.
+
+### NativePretrainingRunnerTests.test_complete_native_transport_pipeline_preserves_raw_file_bytes
+
+This test aims to verify that Well pretraining never modifies the external collection.
+
+- **Test ID:** WPT11
+- **Given:** Exact native HDF5 file names and bytes before either training stage.
+- **When:** Complete transport pretraining, joint training and checkpoint test evaluation.
+- **Expect:** Every original raw file remains byte-identical for both datasets.
+- **Why:** Source normalization and checkpoint state belong to experiment outputs, not native data files.
+
+### NativePretrainingRunnerTests.test_pretraining_plot_exists_before_joint_training_can_fail
+
+This test aims to verify that completed pretraining diagnostics survive a later joint-stage failure.
+
+- **Test ID:** WPT13
+- **Given:** Actual Helmholtz transport training and an intentional failure at joint-worker launch.
+- **When:** Inspect the diagnostic image captured before that joint worker starts.
+- **Expect:** A complete, nonblank PNG already exists from the real pretraining epoch logs.
+- **Why:** A later training failure must not hide the diagnostics of a completed transport stage.
+
+### NativePretrainingRunnerTests.test_completed_native_runs_save_both_stage_figures
+
+This test aims to verify that actual native runs save distinct joint and transport loss figures.
+
+- **Test ID:** WPT14
+- **Given:** Completed one-epoch pretraining and joint fits for both native datasets, including resumed Helmholtz.
+- **When:** Open each stage figure saved automatically in the model output directory.
+- **Expect:** Both loss.png and pretraining.png decode as nonblank PNGs for every run.
+- **Why:** Mocked metric histories cannot establish that real logger paths and automatic stage plotting agree.
+
+### NativeDistributedPretrainingTests.test_two_rank_padded_lazy_transport_can_continue_to_joint_training
+
+This test aims to verify that padded native transport hands off through real two-rank training.
+
+- **Test ID:** WPT12
+- **Given:** One masked Helmholtz train trajectory yielding three one-step windows for two ranks.
+- **When:** Fit real CPU DDP transport, restore core trainability and fit jointly with padded held-out roles.
+- **Expect:** Transport changes the warp only, then joint training changes the core and logs finite validation.
+- **Why:** Simulated sampler coverage cannot establish distributed synchronization or static-channel handoff.
+
 ## test_distributed_padding.py
 
 ### MaskedEvaluationTests.test_masked_mse_uses_only_real_normalized_trajectories
@@ -1874,6 +2444,26 @@ This test aims to verify that each Well configuration has its native fields.
 - **When:** Build the two independent three-model campaigns with one-step training.
 - **Expect:** TRL selects density/pressure/velocity and Helmholtz selects pressure plus its static mask.
 - **Why:** Every compared model must forecast the same declared native physical fields.
+
+### WellDriverConfigurationTests.test_cli_persists_requested_transport_pretraining_epochs
+
+This test aims to verify that the Well CLI enables the requested LSNO transport stage.
+
+- **Test ID:** WRUN28
+- **Given:** Native headers for both problems and a request for three pretraining epochs.
+- **When:** Write both campaign configurations without starting models.
+- **Expect:** Both resolved campaigns enable three transport epochs and no training is launched.
+- **Why:** The server script must expose pretraining without manual configuration edits.
+
+### WellDriverConfigurationTests.test_cli_rejects_nonpositive_pretraining_epochs_before_writing
+
+This test aims to verify that invalid requested pretraining durations leave no artifacts.
+
+- **Test ID:** WRUN29
+- **Given:** Native Helmholtz headers and zero or negative requested transport epochs.
+- **When:** Request configuration-only generation at a new output path.
+- **Expect:** Epoch validation raises before the output directory is created.
+- **Why:** A rejected transport stage must not reserve an unusable campaign configuration.
 
 ### WellDriverConfigurationTests.test_later_test_shard_cannot_silently_shorten_the_forecast
 
@@ -5170,6 +5760,36 @@ This test aims to verify that peak-ratio SD is computed across trajectories.
 - **Expect:** The population standard deviation of the ratios is 0.5.
 - **Why:** The table must report variation of the same quantity it averages.
 
+### ModelComparisonTests.test_peak_ratio_accepts_exact_multichannel_prediction_with_zero_channel
+
+This test aims to verify that an exact multichannel prediction has peak ratio one.
+
+- **Test ID:** MC23
+- **Given:** An exact prediction of a reference frame with channel values 1 and 0.
+- **When:** Calculate final-frame statistics with invalid division treated as an error.
+- **Expect:** Peak ratio is 1 with population SD 0 and mean square 0.5.
+- **Why:** A zero reference channel must not prevent evaluating a valid multichannel frame.
+
+### ModelComparisonTests.test_zero_reference_channel_is_excluded_only_from_peak_ratio
+
+This test aims to verify that zero reference channels are excluded only from peak ratios.
+
+- **Test ID:** MC24
+- **Given:** Reference channels 2 and 0, with predictions 0 and either 0 or 100.
+- **When:** Calculate final-frame statistics for both predictions.
+- **Expect:** Both peak ratios are 0 while mean squares are respectively 0 and 5000.
+- **Why:** Reference values determine peak eligibility; prediction values in an excluded channel must still contribute to other field statistics.
+
+### ModelComparisonTests.test_peak_ratio_weights_trajectories_equally_with_different_eligible_channels
+
+This test aims to verify that peak ratios equally weight trajectories with different channel counts.
+
+- **Test ID:** MC25
+- **Given:** One trajectory with eligible channel ratio 2 and another with ratios 3 and 4.
+- **When:** Calculate final-frame statistics with a zero reference channel in the first trajectory.
+- **Expect:** The trajectory ratios 2 and 3.5 yield mean 2.75 and population SD 0.75.
+- **Why:** Pooling eligible channels would give trajectories unequal weight and change both statistics.
+
 ### ModelComparisonTests.test_comparison_figure_has_no_overshoot
 
 This test aims to verify that the comparison figure omits overshoot.
@@ -6132,7 +6752,7 @@ This test aims to verify that plot_saved_run checks saved data before loading.
 This test aims to verify that plot_saved_run does not modify an active run's plots.
 
 - **Test ID:** CR22
-- **Given:** A model run whose coordinator holds the run lock.
+- **Given:** A model run whose coordinator holds the run lock, with valid settings/path checks stubbed.
 - **When:** Request plots for that run.
 - **Expect:** A RuntimeError reports that another coordinator is using the run.
 - **Why:** Plotting and training must not publish conflicting images and provenance.
@@ -6505,7 +7125,7 @@ This test aims to verify that generated and official assignments coexist in one 
 
 - **Test ID:** CC34
 - **Given:** A generated case with folds [3, 1] and a Well case with official fold zero.
-- **When:** Load with pretraining disabled and select the Well case by index.
+- **When:** Select Well by index with transport pretraining enabled or disabled.
 - **Expect:** The run selects Well fold zero while both cases retain their own policies.
 - **Why:** Adding a benchmark must not resample its official membership or remove generated experiments.
 
@@ -7885,15 +8505,15 @@ This test aims to verify that external source paths resolve without HDF5 access.
 - **Expect:** Both paths are absolute and both directories remain absent.
 - **Why:** Configuration inspection must not read, download or create source data.
 
-### ExperimentConfigTests.test_well_pretraining_is_rejected
+### ExperimentConfigTests.test_well_pretraining_is_accepted_without_reading_sources
 
-This test aims to verify that a Well case cannot enable transport-window pretraining.
+This test aims to verify that LSNO transport pretraining accepts Well declarations.
 
 - **Test ID:** EC37
 - **Given:** A generated case and a Well case with global pretraining enabled.
-- **When:** Load the experiment.
-- **Expect:** A ValueError requires pretraining.enabled=False.
-- **Why:** Random temporal windows must not reread complete HDF5 trajectories.
+- **When:** Load the experiment while selecting either source kind.
+- **Expect:** Pretraining remains enabled and the absent native directory stays absent.
+- **Why:** The source format must not prohibit the same model's transport stage.
 
 ### ExperimentConfigTests.test_default_selection_uses_first_case_and_its_first_fold
 
@@ -8217,15 +8837,65 @@ This test aims to verify that eight ranks partition every pretraining window onc
 - **Expect:** Each window index from zero through seven appears exactly once.
 - **Why:** Distributed pretraining must not repeat or drop a teacher-forced pair.
 
-### WindowTests.test_nondivisible_windows_are_rejected
+### WindowTests.test_nondivisible_windows_are_padded
 
-This test aims to verify that distributed pretraining rejects a nondivisible window count.
+This test aims to verify that distributed pretraining pads an uneven window count.
 
 - **Test ID:** PT06
 - **Given:** Six train windows and four ranks.
-- **When:** Set up the pretraining data module.
-- **Expect:** A ValueError identifies six windows and world size four.
-- **Why:** Padding the sampler would repeat a training pair.
+- **When:** Interleave all four rank assignments in their shared global order.
+- **Expect:** Every original index appears before two repeated prefix assignments.
+- **Why:** Equal rank lengths must synchronize optimization without dropping training windows.
+
+### WindowTests.test_generated_source_case_uses_all_one_step_starts
+
+This test aims to verify that pretraining unwraps an eager generated SourceCase.
+
+- **Test ID:** PT42
+- **Given:** Two saved generated training trajectories, three frames and history one.
+- **When:** Build pretraining data directly from the SourceCase.
+- **Expect:** Four windows with each saved frame followed by exactly its next frame.
+- **Why:** Generated and external sources must share the same teacher-forced objective.
+
+### WindowTests.test_lazy_setup_never_reads_trajectory_values
+
+This test aims to verify that pretraining setup uses lazy membership metadata only.
+
+- **Test ID:** PT43
+- **Given:** A real local Well SourceCase and trajectory reads that deliberately fail.
+- **When:** Set up one-step pretraining windows.
+- **Expect:** Setup succeeds with four windows and no trajectory access.
+- **Why:** Setup must neither materialize the collection nor inspect held-out values.
+
+### WindowTests.test_lazy_iteration_reads_only_training_role
+
+This test aims to verify that lazy pretraining never fetches held-out trajectories.
+
+- **Test ID:** PT44
+- **Given:** Official Well roles with held-out access configured to fail immediately.
+- **When:** Consume every pretraining batch.
+- **Expect:** Only training datasets are accessed and all four one-step windows are returned.
+- **Why:** External-source pretraining must preserve official membership without leakage.
+
+### WindowTests.test_static_fields_follow_each_training_window
+
+This test aims to verify that eager pretraining retains per-trajectory conditioning.
+
+- **Test ID:** PT45
+- **Given:** Separate role geometry tensors and two starting windows per training trajectory.
+- **When:** Fetch every pretraining window directly.
+- **Expect:** Each sample includes the unchanged geometry of its training trajectory.
+- **Why:** Stationary inputs must stay paired with their source across shifted histories.
+
+### WindowTests.test_loader_controls_reach_common_builder
+
+This test aims to verify that pretraining forwards every loader execution control.
+
+- **Test ID:** PT46
+- **Given:** Explicit worker, pinning, persistence, prefetch, context and rank settings.
+- **When:** Set up pretraining with the common eager builder captured.
+- **Expect:** All controls arrive unchanged, with one-step targets and stride one.
+- **Why:** Lazy and eager pretraining need the same configurable transfer and worker behavior.
 
 ### WindowTests.test_overlapping_groups_are_rejected
 
@@ -8236,6 +8906,26 @@ This test aims to verify that pretraining rejects a train group shared with vali
 - **When:** Set up pretraining data.
 - **Expect:** A ValueError identifies the overlapping groups.
 - **Why:** A held-out fragment of a training trajectory is data leakage.
+
+### PretrainingTests.test_static_pretraining_normalizes_only_dynamic_fields
+
+This test aims to verify that normalized pretraining preserves static model inputs.
+
+- **Test ID:** PT47
+- **Given:** Zero transport, histories two, next targets four, scale two and a binary mask.
+- **When:** Compute the one-step MSE and capture the actual LSNO input.
+- **Expect:** Dynamic inputs are one, the mask is unchanged and normalized loss is one.
+- **Why:** Geometry must condition transport without entering the forecast scale or target loss.
+
+### PretrainingTests.test_pretraining_rejects_malformed_batch_structure
+
+This test aims to verify that pretraining rejects ambiguous batch fields.
+
+- **Test ID:** PT48
+- **Given:** A batch missing its target, with an extra fourth tensor, or mapping form.
+- **When:** Compute a transport pretraining step.
+- **Expect:** ValueError names context, targets and optional static fields.
+- **Why:** Unexpected batch structure must not silently discard scientific inputs.
 
 ### PretrainingTests.test_nonfinite_backward_stops_before_optimizer_update
 
@@ -8482,10 +9172,10 @@ This test aims to verify that transport pretraining rejects models without a war
 This test aims to verify that one pretraining update matches the reference.
 
 - **Test ID:** PT16
-- **Given:** Identical LSNO models and all training windows in the same seeded order.
+- **Given:** Identical LSNO models and the same explicit shared-loader window order.
 - **When:** Run one teacher-forced pretraining epoch in each implementation.
 - **Expect:** Corresponding warp parameters agree within float32 tolerance.
-- **Why:** The reference defines the transport-stage objective and Adam update.
+- **Why:** The reference defines the transport-stage objective and Adam update; identical order also prevents roundoff differences in the constant stream gauge.
 
 ### PretrainingTests.test_pretraining_does_not_update_core_parameters
 
@@ -11001,7 +11691,7 @@ This test aims to verify that LSNO rejects a negative alignment coefficient.
 This test aims to verify that LSNO accepts a disabled velocity penalty.
 
 - **Test ID:** LM28
-- **Given:** A velocity coefficient of zero.
+- **Given:** A velocity coefficient of zero on an 8x8 grid with two warp modes.
 - **When:** Construct a model.
 - **Expect:** Its velocity coefficient remains zero.
 - **Why:** Turning off regularization is a valid experiment setting.
@@ -11011,7 +11701,7 @@ This test aims to verify that LSNO accepts a disabled velocity penalty.
 This test aims to verify that LSNO accepts a disabled alignment loss.
 
 - **Test ID:** LM29
-- **Given:** An alignment coefficient of zero.
+- **Given:** An alignment coefficient of zero on an 8x8 grid with two warp modes.
 - **When:** Construct a model.
 - **Expect:** Its alignment coefficient remains zero.
 - **Why:** Joint training can use prediction loss without an alignment term.
@@ -13180,8 +13870,8 @@ This test aims to verify that transport pretraining keeps its separate pairing p
 - **Test ID:** TS08
 - **Given:** A generated source and settings containing joint rollout controls.
 - **When:** Build the pretraining data module through the experiment worker helper.
-- **Expect:** Its constructor receives only eager data, batch size, workers and seed.
-- **Why:** Transport one-step pairs must not accidentally adopt the joint forecast horizon.
+- **Expect:** Its constructor receives the source case and all execution controls, without joint windows.
+- **Why:** One-step pretraining must share source loading while retaining its own pairing policy.
 
 ### TrainingSourceTests.test_eager_preflight_receives_training_window_policy
 
@@ -13203,15 +13893,25 @@ This test aims to verify that lazy preflight uses the worker training windows.
 - **Expect:** The builder receives rollout_steps one and window_stride two.
 - **Why:** Lazy source coverage must be validated with the requested training horizon.
 
-### TrainingSourceTests.test_pretraining_preflight_checks_its_own_window_count
+### TrainingSourceTests.test_pretraining_preflight_accepts_padding_with_its_one_step_windows
 
-This test aims to verify that preflight checks transport windows independently.
+This test aims to verify that preflight uses the padded one-step transport loader.
 
 - **Test ID:** TS11
 - **Given:** One four-frame training trajectory, history one, two devices and joint horizon two.
 - **When:** Preflight a case with two validation/test trajectories and pretraining enabled.
-- **Expect:** Joint two-window coverage is accepted but three pretraining windows are rejected.
-- **Why:** Valid joint sharding must not defer an incompatible transport phase to worker startup.
+- **Expect:** Joint settings build first, followed by the accepted one-step, stride-one loader.
+- **Why:** An uneven transport window count must use padding and its own forecast policy.
+
+### TrainingSourceTests.test_well_pretraining_dispatch_retains_lazy_source_and_loading_controls
+
+This test aims to verify that pretraining workers receive their lazy Well source.
+
+- **Test ID:** TS12
+- **Given:** A native source and enabled pin-memory loading with zero workers.
+- **When:** Build its transport pretraining data module.
+- **Expect:** The source case and pin-memory setting are retained with one-step, stride-one windows.
+- **Why:** Well data must use the same pretraining entry point without eager collection loading.
 
 ## test_well_runner.py
 
@@ -13874,3 +14574,559 @@ This test aims to verify that completed resume rejects a missing checkpoint.
 - **When:** Resume with either last or best checkpoint selection after successful data verification.
 - **Expect:** An error identifies the missing checkpoint before the run is reported reusable.
 - **Why:** A completed result must not hide deletion of the model artifact it identifies.
+
+## test_training_output_paths.py
+
+### TrainingOutputPathTests.test_lock_rejects_existing_symbolic_link
+
+This test aims to verify that a lock never opens an existing raw-file alias.
+
+- **Test ID:** TOP01
+- **Given:** A runner lock symlink to a raw sentinel with known bytes.
+- **When:** Acquire the lock.
+- **Expect:** ValueError rejects the link and the sentinel bytes stay unchanged.
+- **Why:** Lock ownership must not depend on a file outside the designated output tree.
+
+### TrainingOutputPathTests.test_lock_rejects_dangling_symbolic_link
+
+This test aims to verify that a dangling lock link cannot create a raw file.
+
+- **Test ID:** TOP02
+- **Given:** A lock symlink whose raw target does not exist.
+- **When:** Acquire the lock.
+- **Expect:** ValueError occurs and the target remains absent.
+- **Why:** Opening a lock in append mode would otherwise create its external target.
+
+### TrainingOutputPathTests.test_lock_rejects_hard_link
+
+This test aims to verify that a lock rejects an inode shared with raw data.
+
+- **Test ID:** TOP03
+- **Given:** A local-looking lock hardlinked to a raw sentinel.
+- **When:** Acquire the lock.
+- **Expect:** ValueError names hard links and preserves the raw bytes.
+- **Why:** Resolving a path alone cannot detect a second name for the same inode.
+
+### TrainingOutputPathTests.test_run_lock_rejects_unsafe_tree_before_creating_lock
+
+This test aims to verify that run locking validates existing nested artifacts first.
+
+- **Test ID:** TOP04
+- **Given:** A run whose nested metric folder links to the raw directory.
+- **When:** Enter the run lock.
+- **Expect:** ValueError occurs before the runner lock is created.
+- **Why:** A coordinator must reject an unsafe run before later status or artifact writes.
+
+### TrainingOutputPathTests.test_logger_rejects_directory_alias_before_construction
+
+This test aims to verify that managed CSV logging rejects an external metric directory.
+
+- **Test ID:** TOP05
+- **Given:** The run metrics directory links to the raw collection.
+- **When:** Configure the worker logger.
+- **Expect:** ValueError occurs before constructing CSVLogger and no raw version folder appears.
+- **Why:** Lightning chooses version filenames internally, so the complete existing subtree needs checking.
+
+### TrainingOutputPathTests.test_logger_rejects_nested_hard_link
+
+This test aims to verify that managed logging rejects shared nested metric files.
+
+- **Test ID:** TOP06
+- **Given:** An existing version CSV shares the inode of a raw sentinel.
+- **When:** Configure the worker logger.
+- **Expect:** ValueError occurs before logger construction and preserves the sentinel.
+- **Why:** Existing logger trees must not retain writable aliases outside the run.
+
+### TrainingOutputPathTests.test_best_checkpoint_rejects_directory_alias
+
+This test aims to verify that best-checkpoint setup rejects an external save directory.
+
+- **Test ID:** TOP07
+- **Given:** The checkpoints directory links to raw data and contains no last checkpoint.
+- **When:** Configure validation-based checkpoint selection.
+- **Expect:** ValueError occurs before ModelCheckpoint construction.
+- **Why:** Missing last.ckpt must not make an unsafe checkpoint directory look harmless.
+
+### TrainingOutputPathTests.test_best_checkpoint_rejects_hard_link
+
+This test aims to verify that best-checkpoint setup rejects shared checkpoint inodes.
+
+- **Test ID:** TOP08
+- **Given:** The local last.ckpt is hardlinked to a raw sentinel.
+- **When:** Configure the checkpoint callback.
+- **Expect:** ValueError occurs before callback construction and preserves the sentinel.
+- **Why:** A local checkpoint name must not permit overwriting another source file.
+
+### TrainingOutputPathTests.test_native_trainer_rejects_log_directory_alias
+
+This test aims to verify that the standalone trainer confines its native CSV logger.
+
+- **Test ID:** TOP09
+- **Given:** The requested output folder contains a logs symlink to raw data.
+- **When:** Build the ordinary trainer.
+- **Expect:** ValueError occurs before constructing Lightning's Trainer.
+- **Why:** The low-level training API must protect its own output layout without source metadata.
+
+### TrainingOutputPathTests.test_native_trainer_rejects_checkpoint_hard_link
+
+This test aims to verify that standalone checkpoint setup rejects shared files.
+
+- **Test ID:** TOP10
+- **Given:** The output checkpoint folder contains a hardlink to a raw sentinel.
+- **When:** Build the ordinary trainer.
+- **Expect:** ValueError occurs before Lightning initialization and leaves raw bytes unchanged.
+- **Why:** Future checkpoint filenames are third-party choices inside a validated tree.
+
+### TrainingOutputPathTests.test_native_training_preserves_regular_output_flow
+
+This test aims to verify that confinement allows real training in an ordinary output tree.
+
+- **Test ID:** TOP11
+- **Given:** A tiny generated-style eager case and a fresh local model output folder.
+- **When:** Fit one actual CPU epoch through the shared trainer.
+- **Expect:** A last checkpoint and training CSV appear beneath the output while raw bytes stay unchanged.
+- **Why:** Output validation must preserve normal optimizer, logging and checkpoint behavior.
+
+### TrainingOutputPathTests.test_worker_rejects_result_outside_configured_artifact
+
+This test aims to verify that test workers reject result overrides outside their artifact root.
+
+- **Test ID:** TOP12
+- **Given:** A configured run and a requested test result in its sibling raw folder.
+- **When:** Dispatch the test worker.
+- **Expect:** ValueError occurs before run verification or source loading and creates no raw result.
+- **Why:** A worker command must not bypass the coordinator's output confinement.
+
+### TrainingOutputPathTests.test_worker_rejects_unrelated_stage_directory
+
+This test aims to verify that worker stage directories must match the saved run.
+
+- **Test ID:** TOP13
+- **Given:** Valid settings for one run but an unrelated raw directory argument.
+- **When:** Dispatch the fit worker.
+- **Expect:** ValueError identifies the configured directory before run verification or data access.
+- **Why:** Stage selection must not grant an output override to another directory.
+
+### TrainingOutputPathTests.test_worker_accepts_result_inside_configured_artifact
+
+This test aims to verify that test worker results retain their valid configured destination.
+
+- **Test ID:** TOP14
+- **Given:** A result path inside the run and captured worker-stage dependencies.
+- **When:** Dispatch the test worker.
+- **Expect:** The test stage receives that exact absolute path.
+- **Why:** Confinement must preserve the coordinator's ordinary result handoff.
+
+### TrainingOutputPathTests.test_worker_rejects_shared_result_inode_inside_artifact
+
+This test aims to verify that an artifact-local worker result cannot alias raw bytes.
+
+- **Test ID:** TOP20
+- **Given:** A result inside the artifact root, outside the run, hardlinked to a raw sentinel.
+- **When:** Dispatch the test worker with that result override.
+- **Expect:** ValueError occurs before data loading and preserves the sentinel.
+- **Why:** Staying inside the root by pathname does not establish ownership of an existing inode.
+
+### TrainingOutputPathTests.test_run_rejects_unsafe_tree_before_status_or_data_writes
+
+This test aims to verify that run entry rejects unsafe saved subtrees before mutation.
+
+- **Test ID:** TOP15
+- **Given:** A resumed run whose nested checkpoint shares a raw sentinel inode.
+- **When:** Start the experiment with preparation and status writes captured.
+- **Expect:** ValueError occurs before locking preparation, loading data or changing status.
+- **Why:** A late artifact check would allow earlier stage mutations in an unsafe run.
+
+### TrainingOutputPathTests.test_pretraining_rejects_stage_alias_before_status_write
+
+This test aims to verify that pretraining cannot redirect stage status writes.
+
+- **Test ID:** TOP16
+- **Given:** The run pretraining directory links to an external raw stage folder.
+- **When:** Begin or resume pretraining.
+- **Expect:** ValueError occurs before reading stage status or writing a transition.
+- **Why:** Transport checkpoints and stage metadata must belong to the selected run.
+
+### TrainingOutputPathTests.test_coordinator_test_handoff_uses_run_local_temporary_directory
+
+This test aims to verify that coordinator test handoff stays inside the run.
+
+- **Test ID:** TOP17
+- **Given:** A completed fit and a captured test worker writing a small result.
+- **When:** Execute the remaining experiment stages.
+- **Expect:** The result temporary directory is inside the run and removed after reading.
+- **Why:** Workers need no system-temporary output escape to return scalar metrics.
+
+### TrainingOutputPathTests.test_preparation_lock_rejects_directory_alias
+
+This test aims to verify that preparation locking rejects an aliased output directory.
+
+- **Test ID:** TOP18
+- **Given:** A preparation path symlink to raw data.
+- **When:** Enter the preparation lock.
+- **Expect:** ValueError occurs before creating a sibling lock file.
+- **Why:** Resolving away the alias would conceal an output escape before data preparation.
+
+### TrainingOutputPathTests.test_preparation_lock_does_not_open_unrelated_shared_lock_file
+
+This test aims to verify that directory locking never opens a sibling lock file.
+
+- **Test ID:** TOP19
+- **Given:** A sibling file named after the preparation shares a raw sentinel inode.
+- **When:** Acquire that preparation lock.
+- **Expect:** Directory locking succeeds without changing the sibling file or raw bytes.
+- **Why:** A parent-directory descriptor avoids creating or opening artifacts outside the destination.
+
+### TrainingOutputPathTests.test_preparation_lock_creates_no_sibling_artifact
+
+This test aims to verify that preparation locking does not create output files or its destination.
+
+- **Test ID:** TOP24
+- **Given:** An absent preparation beneath an existing parent directory.
+- **When:** Acquire and release its preparation lock.
+- **Expect:** Parent entries remain identical and the preparation stays absent.
+- **Why:** Coordination must preserve exclusive-new-destination creation without sibling lock artifacts.
+
+### TrainingOutputPathTests.test_sibling_preparations_serialize_across_processes
+
+This test aims to verify that sibling preparation locks coordinate separate processes.
+
+- **Test ID:** TOP25
+- **Given:** The parent process holds one preparation lock and a child requests its sibling's lock.
+- **When:** Wait for the child's request, then release the parent lock.
+- **Expect:** The child enters only after release and exits successfully.
+- **Why:** Parent-directory locking must provide real process exclusion for shared preparation work.
+
+### TrainingOutputPathTests.test_preparation_lock_releases_after_exception
+
+This test aims to verify that exceptional preparation exits release the directory lock.
+
+- **Test ID:** TOP26
+- **Given:** A preparation body that raises a deliberate RuntimeError.
+- **When:** Exit it and attempt an independent nonblocking lock on the same parent directory.
+- **Expect:** The exception propagates and the new descriptor acquires the lock immediately.
+- **Why:** Failed generation must not retain coordination locks after cleanup.
+
+### TrainingOutputPathTests.test_comparison_directory_rejects_nested_output_alias
+
+This test aims to verify that named comparison setup checks nested renderer directories.
+
+- **Test ID:** TOP21
+- **Given:** A normal campaign containing a fold GIF directory symlink to raw data.
+- **When:** Resolve the campaign's managed comparison directory.
+- **Expect:** ValueError rejects the nested alias and raw contents remain unchanged.
+- **Why:** Checking only the named campaign folder misses later renderer destinations.
+
+### TrainingOutputPathTests.test_comparison_directory_rejects_shared_nested_metric
+
+This test aims to verify that comparison setup rejects hardlinked report files.
+
+- **Test ID:** TOP22
+- **Given:** A campaign evaluation CSV shares a raw sentinel inode.
+- **When:** Resolve its managed comparison directory.
+- **Expect:** ValueError identifies the hard link and preserves the raw bytes.
+- **Why:** Existing report files need inode ownership checks before any report is replaced.
+
+### TrainingOutputPathTests.test_comparison_directory_rejects_explicit_preparation_alias
+
+This test aims to verify that comparison setup retains the declared path for alias checks.
+
+- **Test ID:** TOP23
+- **Given:** An explicit preparation path symlink to another ordinary directory.
+- **When:** Resolve a new comparison beneath the supplied alias.
+- **Expect:** ValueError rejects the alias before creating comparison directories.
+- **Why:** Resolving the preparation first would erase the evidence of an output redirect.
+
+## test_report_output_paths.py
+
+### OutputPathContractTests.test_path_rejects_live_and_dangling_symlink_components
+
+This test aims to verify that checked_output_path rejects every symlink component.
+
+- **Test ID:** ROUT01
+- **Given:** Live and dangling output-directory aliases leading to external paths.
+- **When:** Validate an uncreated report below either linked component.
+- **Expect:** ValueError and unchanged raw and external directory membership.
+- **Why:** Resolving a destination first can conceal an alias that redirects later writes.
+
+### OutputPathContractTests.test_path_rejects_hardlinked_output_file
+
+This test aims to verify that checked_output_path rejects multiply linked output files.
+
+- **Test ID:** ROUT02
+- **Given:** A report filename hardlinked to an original source file.
+- **When:** Validate that output leaf under its otherwise ordinary output directory.
+- **Expect:** ValueError before either hardlink's bytes change.
+- **Why:** A hardlink has no symlink target but ordinary writes can still overwrite raw data.
+
+### OutputPathContractTests.test_path_rejects_destination_outside_declared_root
+
+This test aims to verify that checked_output_path enforces its explicit output root.
+
+- **Test ID:** ROUT03
+- **Given:** An ordinary new filename in a sibling directory, without aliases.
+- **When:** Validate it against the designated output root.
+- **Expect:** ValueError and no sibling output directory is created.
+- **Why:** Protecting source aliases alone does not confine artifacts to the requested output folder.
+
+### OutputPathContractTests.test_path_rejects_overlap_with_explicit_raw_collection
+
+This test aims to verify that checked_output_path excludes declared raw collections.
+
+- **Test ID:** ROUT04
+- **Given:** An otherwise contained output path below a forbidden native collection.
+- **When:** Validate it with the common ancestor as root and the raw directory forbidden.
+- **Expect:** ValueError before the raw directory gains any entry.
+- **Why:** Output-root containment must not authorize writes to data nested within that root.
+
+### OutputPathContractTests.test_recursive_preflight_rejects_deep_linked_leaf
+
+This test aims to verify that check_output_tree inspects existing nested report leaves.
+
+- **Test ID:** ROUT05
+- **Given:** A normal output tree with a linked image several directories below it.
+- **When:** Validate the whole tree before any report writer runs.
+- **Expect:** ValueError despite the root and intermediate directories being ordinary.
+- **Why:** Checking only the output directory misses aliases in later generated filenames.
+
+### OutputPathContractTests.test_recursive_preflight_rejects_nonregular_output_entry
+
+This test aims to verify that check_output_tree rejects a FIFO rather than opening it.
+
+- **Test ID:** ROUT06
+- **Given:** A named pipe among otherwise ordinary report entries.
+- **When:** Preflight the output tree.
+- **Expect:** ValueError without reading the pipe or changing any entry.
+- **Why:** Nonregular paths can block publication or redirect effects beyond an ordinary artifact file.
+
+### OutputPathContractTests.test_failed_atomic_writer_preserves_previous_artifact_and_removes_temporary
+
+This test aims to verify that atomic_output preserves its destination on writer failure.
+
+- **Test ID:** ROUT20
+- **Given:** An existing ordinary report and a writer that fails after writing partial temporary bytes.
+- **When:** Exit atomic publication through that deliberately raised RuntimeError.
+- **Expect:** The original report and every other entry stay identical, with no temporary file remaining.
+- **Why:** A failed renderer or array serializer must not leave a truncated artifact or stray output.
+
+### OutputPathContractTests.test_failed_atomic_replacement_preserves_previous_artifact_and_cleans_temporary
+
+This test aims to verify that atomic_output cleans up a failed publication operation.
+
+- **Test ID:** ROUT21
+- **Given:** An existing report and a complete new temporary file, but os.replace deliberately fails.
+- **When:** Publish through atomic_output while the replacement raises OSError.
+- **Expect:** The error propagates, the prior report stays intact and no temporary entry survives.
+- **Why:** Filesystem publication failures must not destroy the last complete artifact.
+
+### OutputPathContractTests.test_successful_atomic_publication_keeps_temporary_and_artifact_inside_output
+
+This test aims to verify that atomic_output publishes complete bytes within its output root.
+
+- **Test ID:** ROUT22
+- **Given:** An existing ordinary report and a complete replacement payload.
+- **When:** Successfully finish its atomic publication context.
+- **Expect:** Only the destination changes, with all temporary storage inside its output parent.
+- **Why:** Failure protection must retain normal replacement behavior without external temporary artifacts.
+
+### NativeReportOutputTests.test_plotting_raw_collection_without_run_config_does_not_create_a_lock
+
+This test aims to verify that plot_saved_run rejects raw collections before locking.
+
+- **Test ID:** ROUT24
+- **Given:** Each native collection with official role files but no saved-run config.json.
+- **When:** Supply its raw directory to the saved-run plotting entry point.
+- **Expect:** FileNotFoundError and identical source bytes and directory membership, without .runner.lock.
+- **Why:** A mistaken plotting path must not create an experiment lock among downloaded data.
+
+### NativeReportOutputTests.test_loading_config_rejects_declared_artifact_directory_alias
+
+This test aims to verify that load_experiment checks the declared artifact path for aliases.
+
+- **Test ID:** ROUT25
+- **Given:** A valid native experiment whose artifact_path links to an unrelated ordinary directory.
+- **When:** Parse the configuration through the public experiment loader.
+- **Expect:** ValueError with every source, configuration and destination entry unchanged.
+- **Why:** Resolving configuration paths first must not conceal a redirected output root.
+
+### NativeReportOutputTests.test_loading_config_rejects_artifact_alias_hidden_before_parent_traversal
+
+This test aims to verify that load_experiment rejects an alias preceding a parent traversal.
+
+- **Test ID:** ROUT26
+- **Given:** A native configuration declaring artifacts/alias/../escaped-output, with alias targeting elsewhere.
+- **When:** Parse the configuration before any case preparation or output publication.
+- **Expect:** ValueError and unchanged raw, artifact and external directory contents.
+- **Why:** Lexically collapsing parent components can hide the alias that changes the actual output location.
+
+### NativeReportOutputTests.test_prediction_file_symlink_cannot_overwrite_native_hdf5
+
+This test aims to verify that evaluate_test refuses aliased prediction filenames.
+
+- **Test ID:** ROUT07
+- **Given:** Each native problem and a saved prediction filename linked to its raw HDF5 shard.
+- **When:** Request complete-test evaluation with prediction persistence enabled.
+- **Expect:** Rejection before inference, with exact source bytes and all entry names unchanged.
+- **Why:** np.save follows file aliases and can replace a downloaded trajectory with forecast bytes.
+
+### NativeReportOutputTests.test_prediction_directory_alias_cannot_publish_into_raw_or_external_folder
+
+This test aims to verify that evaluate_test refuses redirected prediction directories.
+
+- **Test ID:** ROUT08
+- **Given:** Native cases whose prediction directory links to raw data or an external folder.
+- **When:** Request prediction persistence for every official test trajectory.
+- **Expect:** Rejection before inference and no new files or directories at either linked destination.
+- **Why:** A safe prediction basename does not protect a directory alias above it.
+
+### NativeReportOutputTests.test_hardlinked_metric_leaves_cannot_overwrite_native_hdf5
+
+This test aims to verify that evaluate_test refuses hardlinked JSON, CSV and error arrays.
+
+- **Test ID:** ROUT09
+- **Given:** Both native problems with one report leaf hardlinked to a raw HDF5 shard.
+- **When:** Evaluate with metrics.json, metrics.csv or per_trajectory_step_errors.npy aliased.
+- **Expect:** Each case fails before inference, preserving exact raw and output directory contents.
+- **Why:** Directory and symlink checks do not detect ordinary filenames sharing a raw file's inode.
+
+### NativeReportOutputTests.test_field_plot_and_gif_directory_alias_is_rejected_before_inference
+
+This test aims to verify that evaluate_test rejects aliased field-image output directories.
+
+- **Test ID:** ROUT10
+- **Given:** Plot/GIF output directories linked to raw or external folders for both native problems.
+- **When:** Request one genuine field example per model.
+- **Expect:** Preflight rejects every alias without forecasting or adding any image or animation.
+- **Why:** All visualization formats must remain under the declared output boundary.
+
+### NativeReportOutputTests.test_plot_cache_outside_artifact_root_is_rejected_before_inference
+
+This test aims to verify that evaluate_test confines optional prediction caches.
+
+- **Test ID:** ROUT11
+- **Given:** Native cases with a caller-supplied plot_cache outside their artifact roots.
+- **When:** Request a field example using that otherwise ordinary cache path.
+- **Expect:** Rejection before prediction and no cache or report directory publication.
+- **Why:** Temporary comparison storage is still an artifact and must respect the output boundary.
+
+### NativeReportOutputTests.test_normal_report_rerun_keeps_real_metrics_plots_gifs_and_caches_inside_output
+
+This test aims to verify that safe native report reruns still publish all requested artifacts.
+
+- **Test ID:** ROUT12
+- **Given:** Ordinary artifact directories for both native datasets and deterministic physical forecasts.
+- **When:** Evaluate twice with real metric writers, field plots, GIFs, predictions and an in-root cache.
+- **Expect:** Valid images/arrays inside artifacts, complete test coverage and byte-identical raw trees.
+- **Why:** Alias protection must preserve supported reruns instead of disabling normal experiment outputs.
+
+### AggregateOutputProtectionTests.test_seed_aggregation_rejects_symlinked_report_leaf_without_partial_publication
+
+This test aims to verify that seed aggregation rejects aliased report files before writes.
+
+- **Test ID:** ROUT13
+- **Given:** Real saved two-seed reports and aggregate metrics.json linked to a native source shard.
+- **When:** Aggregate the selected model reports without training or inference.
+- **Expect:** ValueError and every input, raw file and output entry remains unchanged.
+- **Why:** Protecting per-model evaluation does not automatically protect the final campaign artifacts.
+
+### AggregateOutputProtectionTests.test_seed_aggregation_rejects_hardlinked_rollout_array_without_partial_publication
+
+This test aims to verify that seed aggregation rejects a hardlinked numerical output.
+
+- **Test ID:** ROUT14
+- **Given:** Real seed reports and an aggregate FNO error-array filename sharing a raw shard's inode.
+- **When:** Request the complete seed comparison.
+- **Expect:** ValueError before scalar tables, curves or arrays can mutate source bytes or add files.
+- **Why:** Aggregate NumPy output needs the same hardlink protection as JSON and visualization output.
+
+### DirectWriterProtectionTests.test_png_writer_rejects_symlinked_filename
+
+This test aims to verify that save_figure rejects an existing linked PNG leaf.
+
+- **Test ID:** ROUT15
+- **Given:** A PNG filename linked to an original source file.
+- **When:** Call the actual figure publisher directly, without the experiment driver.
+- **Expect:** ValueError while both the link and every original byte remain unchanged.
+- **Why:** Shared visualization APIs must uphold output protection independently of caller preflight.
+
+### DirectWriterProtectionTests.test_png_writer_rejects_linked_parent_directory
+
+This test aims to verify that save_figure rejects a directory alias above its PNG.
+
+- **Test ID:** ROUT16
+- **Given:** An output subdirectory linked to the raw collection.
+- **When:** Publish a new PNG through that directory using the real writer.
+- **Expect:** ValueError before creating the PNG or a temporary image under raw data.
+- **Why:** Atomic leaf replacement alone does not prevent writes through an aliased parent.
+
+### DirectWriterProtectionTests.test_gif_writer_rejects_symlinked_filename
+
+This test aims to verify that save_evaluation_gif rejects an existing linked GIF leaf.
+
+- **Test ID:** ROUT17
+- **Given:** A GIF filename linked to an original source file.
+- **When:** Invoke the actual animation publisher with two valid forecast frames.
+- **Expect:** ValueError with the source tree and link unchanged.
+- **Why:** Animation publication must honor the same file-ownership boundary as static figures.
+
+### DirectWriterProtectionTests.test_gif_writer_rejects_linked_parent_directory
+
+This test aims to verify that save_evaluation_gif rejects an aliased animation directory.
+
+- **Test ID:** ROUT18
+- **Given:** A GIF output directory linked to the raw collection.
+- **When:** Invoke the real animation writer through that directory.
+- **Expect:** ValueError before either an animation or a temporary GIF is written in raw data.
+- **Why:** Safe animation basenames cannot compensate for an unsafe output parent.
+
+### DirectWriterProtectionTests.test_physical_array_writer_rejects_hardlinked_npz
+
+This test aims to verify that write_physics_arrays rejects a hardlinked archive leaf.
+
+- **Test ID:** ROUT19
+- **Given:** The physical_metrics.npz destination shares an original source file's inode.
+- **When:** Publish a valid float64 prediction/reference/error archive directly.
+- **Expect:** ValueError before changing source bytes or replacing the aliased output entry.
+- **Why:** Dedicated physical diagnostics must protect inputs independently of the main report path.
+
+### DirectWriterProtectionTests.test_image_writers_reject_hardlinked_png_and_gif_leaves
+
+This test aims to verify that direct image writers reject multiply linked destinations.
+
+- **Test ID:** ROUT23
+- **Given:** PNG and GIF output leaves hardlinked to an original source file.
+- **When:** Invoke each real publisher directly with valid figures or forecast fields.
+- **Expect:** ValueError while source bytes, aliases and directory membership remain unchanged.
+- **Why:** A direct renderer must enforce file ownership even without any symlink or driver preflight.
+
+## test_zero_channel_reports.py
+
+### ZeroChannelReportTests.test_exact_native_forecast_with_zero_channel_finishes_tables_and_field_plots
+
+This test aims to verify that evaluate_test completes exact zero-channel native forecasts.
+
+- **Test ID:** ZCR01
+- **Given:** Official Helmholtz test pressure with nonzero real and identically zero imaginary channels.
+- **When:** Evaluate exact physical forecasts using real native reads, metrics, tables and image writers.
+- **Expect:** All forecast errors are zero, peak ratio is one, and both channels have PNG/GIF artifacts.
+- **Why:** A defined whole-field error must not fail because an optional channel peak ratio is undefined.
+
+### ZeroChannelReportTests.test_forecast_error_in_zero_reference_channel_remains_in_full_and_step_metrics
+
+This test aims to verify that evaluate_test counts forecast error in zero reference channels.
+
+- **Test ID:** ZCR02
+- **Given:** Exact real pressure and a false constant imaginary prediction of one against zero.
+- **When:** Compute native report metrics while peak ratios use only nonzero reference channels.
+- **Expect:** Full and per-step relative L2 match independent positive norms while peak ratio stays one.
+- **Why:** Making an optional diagnostic defined must not hide errors in an excluded peak channel.
+
+### ZeroChannelReportTests.test_zero_channel_native_reports_remain_finite_through_seed_aggregation
+
+This test aims to verify that aggregate_seed_reports accepts real zero-channel native reports.
+
+- **Test ID:** ZCR03
+- **Given:** Exact native forecasts for all three declared models and seeds 17 and 29.
+- **When:** Replace the fixture's scalar reports with actual evaluation outputs and aggregate both seeds.
+- **Expect:** Finite comparison tables and plots, zero forecast errors, and peak mean one with zero seed SD.
+- **Why:** A local diagnostic fix must retain the saved scalar schema consumed by repeated experiments.

@@ -351,8 +351,10 @@ class AllExperimentsTests(unittest.TestCase):
             replayed = load_source_case(specification, 0, expected=loaded.snapshot)
             self.assertEqual(replayed.snapshot, loaded.snapshot)
             torch.testing.assert_close(
-                replayed.eager.train.trajectories, loaded.eager.train.trajectories,
-                rtol=0, atol=0,
+                replayed.eager.train.trajectories,
+                loaded.eager.train.trajectories,
+                rtol=0,
+                atol=0,
             )
 
     def test_each_case_can_generate_its_declared_field(self):

@@ -116,6 +116,57 @@ class ModelComparisonTests(unittest.TestCase):
         stats = evaluation_metrics.final_statistics(prediction, reference)
         self.assertAlmostEqual(stats["peak_ratio_std"], 0.5)
 
+    def test_peak_ratio_accepts_exact_multichannel_prediction_with_zero_channel(self):
+        """This test aims to verify that an exact multichannel prediction has peak ratio one.
+
+        Test ID: MC23
+        Given: An exact prediction of a reference frame with channel values 1 and 0.
+        When: Calculate final-frame statistics with invalid division treated as an error.
+        Expect: Peak ratio is 1 with population SD 0 and mean square 0.5.
+        Why: A zero reference channel must not prevent evaluating a valid multichannel frame.
+        """
+        reference = np.array([[[[1.0, 0.0]]]])
+        with np.errstate(divide="raise", invalid="raise"):
+            stats = evaluation_metrics.final_statistics(reference, reference)
+        self.assertEqual(stats["peak_ratio"], 1.0)
+        self.assertEqual(stats["peak_ratio_std"], 0.0)
+        self.assertEqual(stats["mean_square"], 0.5)
+
+    def test_zero_reference_channel_is_excluded_only_from_peak_ratio(self):
+        """This test aims to verify that zero reference channels are excluded only from peak ratios.
+
+        Test ID: MC24
+        Given: Reference channels 2 and 0, with predictions 0 and either 0 or 100.
+        When: Calculate final-frame statistics for both predictions.
+        Expect: Both peak ratios are 0 while mean squares are respectively 0 and 5000.
+        Why: Reference values determine peak eligibility; prediction values in an excluded
+        channel must still contribute to other field statistics.
+        """
+        reference = np.array([[[[2.0, 0.0]]]])
+        for zero_channel_prediction, expected_square in ((0.0, 0.0), (100.0, 5000.0)):
+            with self.subTest(zero_channel_prediction=zero_channel_prediction):
+                prediction = np.array([[[[0.0, zero_channel_prediction]]]])
+                stats = evaluation_metrics.final_statistics(prediction, reference)
+                self.assertEqual(stats["peak_ratio"], 0.0)
+                self.assertEqual(stats["mean_square"], expected_square)
+
+    def test_peak_ratio_weights_trajectories_equally_with_different_eligible_channels(
+        self,
+    ):
+        """This test aims to verify that peak ratios equally weight trajectories with different channel counts.
+
+        Test ID: MC25
+        Given: One trajectory with eligible channel ratio 2 and another with ratios 3 and 4.
+        When: Calculate final-frame statistics with a zero reference channel in the first trajectory.
+        Expect: The trajectory ratios 2 and 3.5 yield mean 2.75 and population SD 0.75.
+        Why: Pooling eligible channels would give trajectories unequal weight and change both statistics.
+        """
+        reference = np.array([[[[1.0, 0.0]]], [[[1.0, 2.0]]]])
+        prediction = np.array([[[[2.0, 100.0]]], [[[3.0, 8.0]]]])
+        stats = evaluation_metrics.final_statistics(prediction, reference)
+        self.assertEqual(stats["peak_ratio"], 2.75)
+        self.assertEqual(stats["peak_ratio_std"], 0.75)
+
     def test_comparison_figure_has_no_overshoot(self):
         """This test aims to verify that the comparison figure omits overshoot.
 

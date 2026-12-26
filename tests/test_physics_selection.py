@@ -3,9 +3,10 @@
 import unittest
 
 from operatorbench.inference.physical_metrics import (
-    default_physics_profiles, normalize_physics_selection, physics_profiles,
+    default_physics_profiles,
+    normalize_physics_selection,
+    physics_profiles,
 )
-
 
 FLOW = "turbulent_radiative_layer_2D"
 ACOUSTIC = "helmholtz_staircase"
@@ -22,8 +23,13 @@ class PhysicsSelectionTests(unittest.TestCase):
         Why: Fluid conservation metrics must not be assigned to a complex acoustic pressure field.
         """
         profiles = default_physics_profiles()
-        self.assertTrue({"mass", "enstrophy", "positivity"}.issubset(profiles[FLOW]["metrics"]))
-        self.assertEqual(profiles[ACOUSTIC]["metrics"], ["amplitude", "phase", "harmonic", "pressure_power"])
+        self.assertTrue(
+            {"mass", "enstrophy", "positivity"}.issubset(profiles[FLOW]["metrics"])
+        )
+        self.assertEqual(
+            profiles[ACOUSTIC]["metrics"],
+            ["amplitude", "phase", "harmonic", "pressure_power"],
+        )
 
     def test_none_disables_physical_scoring(self):
         """This test aims to verify that None explicitly disables physical scoring.
@@ -34,7 +40,10 @@ class PhysicsSelectionTests(unittest.TestCase):
         Expect: An empty metric list and empty options.
         Why: Existing direct driver calls must retain ordinary error-only evaluation.
         """
-        self.assertEqual(normalize_physics_selection(FLOW), {"dataset": FLOW, "metrics": [], "options": {}})
+        self.assertEqual(
+            normalize_physics_selection(FLOW),
+            {"dataset": FLOW, "metrics": [], "options": {}},
+        )
 
     def test_omitted_dataset_is_disabled(self):
         """This test aims to verify that an omitted source receives no unsolicited diagnostics.
@@ -83,7 +92,9 @@ class PhysicsSelectionTests(unittest.TestCase):
         Why: Ignoring misspelled physical parameters would produce an unintended experiment.
         """
         with self.assertRaisesRegex(ValueError, "unknown.*gama"):
-            normalize_physics_selection(FLOW, {"metrics": ["mass"], "options": {"gama": 1.4}})
+            normalize_physics_selection(
+                FLOW, {"metrics": ["mass"], "options": {"gama": 1.4}}
+            )
 
     def test_internal_energy_requires_explicit_gamma(self):
         """This test aims to verify that thermal energy requires an explicit equation of state.
@@ -95,7 +106,10 @@ class PhysicsSelectionTests(unittest.TestCase):
         Why: Pressure cannot be converted to internal energy through an invented material parameter.
         """
         for metric in ("internal_energy", "total_energy"):
-            with self.subTest(metric=metric), self.assertRaisesRegex(ValueError, "gamma"):
+            with (
+                self.subTest(metric=metric),
+                self.assertRaisesRegex(ValueError, "gamma"),
+            ):
                 normalize_physics_selection(FLOW, {"metrics": [metric]})
 
     def test_gamma_must_be_finite_and_greater_than_one(self):
@@ -109,7 +123,9 @@ class PhysicsSelectionTests(unittest.TestCase):
         """
         for gamma in (0, 1, float("inf"), float("nan")):
             with self.subTest(gamma=gamma), self.assertRaises(ValueError):
-                normalize_physics_selection(FLOW, {"metrics": ["internal_energy"], "options": {"gamma": gamma}})
+                normalize_physics_selection(
+                    FLOW, {"metrics": ["internal_energy"], "options": {"gamma": gamma}}
+                )
 
     def test_cold_fraction_requires_an_explicit_threshold(self):
         """This test aims to verify that phase fractions require a declared temperature threshold.
@@ -144,7 +160,10 @@ class PhysicsSelectionTests(unittest.TestCase):
         Expect: The normalized profile preserves its original metric and edges.
         Why: Later caller mutation must not change the recorded scientific definition.
         """
-        supplied = {"metrics": ["temperature_histogram"], "options": {"temperature_bins": [1, 2]}}
+        supplied = {
+            "metrics": ["temperature_histogram"],
+            "options": {"temperature_bins": [1, 2]},
+        }
         result = normalize_physics_selection(FLOW, supplied)
         supplied["metrics"].clear()
         supplied["options"]["temperature_bins"][0] = 9
@@ -185,8 +204,17 @@ class PhysicsSelectionTests(unittest.TestCase):
         Why: Overlapping or zero-width bins cannot define consistent phase fractions.
         """
         for edges in ([1, 1], [2, 1]):
-            with self.subTest(edges=edges), self.assertRaisesRegex(ValueError, "increasing"):
-                normalize_physics_selection(FLOW, {"metrics": ["temperature_histogram"], "options": {"temperature_bins": edges}})
+            with (
+                self.subTest(edges=edges),
+                self.assertRaisesRegex(ValueError, "increasing"),
+            ):
+                normalize_physics_selection(
+                    FLOW,
+                    {
+                        "metrics": ["temperature_histogram"],
+                        "options": {"temperature_bins": edges},
+                    },
+                )
 
     def test_boolean_mask_option_is_not_an_integer_declaration(self):
         """This test aims to verify that mask convention uses an explicit integer declaration.
@@ -198,4 +226,7 @@ class PhysicsSelectionTests(unittest.TestCase):
         Why: Physical mask interpretation must be a declared zero or one, not an implicitly coerced flag.
         """
         with self.assertRaisesRegex(ValueError, "fluid_mask_value"):
-            normalize_physics_selection(ACOUSTIC, {"metrics": ["amplitude"], "options": {"fluid_mask_value": True}})
+            normalize_physics_selection(
+                ACOUSTIC,
+                {"metrics": ["amplitude"], "options": {"fluid_mask_value": True}},
+            )
