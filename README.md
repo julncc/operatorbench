@@ -222,11 +222,20 @@ loading and model overhead. Make sure each job has sufficient host memory.
 
 ### Targeted parameter sweeps (cases 8–12)
 
-From the directory containing `datum/`, `operatorbench/` and the batch script:
+From the directory containing the `datum/` and `operatorbench/` checkouts:
 
 ```sh
 mkdir -p logs
-sbatch datum_toys.sbatch
+sbatch operatorbench/examples/datum_toys.sbatch
+```
+
+The batch script requests resources and starts the container. The Python driver
+`operatorbench.datum_toys` runs one case, including its fold loop, parameter
+sweep when configured, and report checks. To exercise the same driver directly
+in an environment with both packages installed, for example on case 10:
+
+```sh
+python -m operatorbench.datum_toys operatorbench/examples/all_experiments.json 10 --smoke --fold0-only
 ```
 
 The default array runs the main comparison on all ten selected toy cases
@@ -243,15 +252,15 @@ model inputs. Every variant of an initial condition belongs to the same split.
 Each case shares one prepared dataset across folds. Fold 0 completes its
 training, held-out reports and independent evaluations before fold 1 starts.
 To prioritize fold 0 across all ten cases, submit
-`sbatch datum_toys.sbatch --fold0-only`. Once that array finishes, run
-`sbatch datum_toys.sbatch --resume` to reuse its checkpoints and complete
+`sbatch operatorbench/examples/datum_toys.sbatch --fold0-only`. Once that array finishes, run
+`sbatch operatorbench/examples/datum_toys.sbatch --resume` to reuse its checkpoints and complete
 folds 1–4.
 
 To check the cluster image and report generation before a production run:
 
 ```sh
 mkdir -p logs
-sbatch --gres=gpu:1 --cpus-per-task=2 datum_toys.sbatch --smoke
+sbatch --gres=gpu:1 --cpus-per-task=2 operatorbench/examples/datum_toys.sbatch --smoke
 ```
 
 This one-epoch run uses the same ten cases, all three model types and every
@@ -260,6 +269,18 @@ history and two forecast frames. It scores two independent initial conditions
 per setting and writes the metrics, plots, GIFs and comparisons under
 `cv5-smoke-1e/`. Add `--fold0-only` for a single-fold smoke test.
 The 1,000-epoch submission writes under `cv5-1000e/`.
+
+To check distributed training and checkpoint evaluation in the cluster image,
+request two GPUs and select two devices in the smoke profile. Case 7 exercises
+all three models on one fold without a parameter sweep.
+
+```sh
+sbatch --array=7 --gres=gpu:2 --cpus-per-task=4 operatorbench/examples/datum_toys.sbatch --smoke --smoke-devices 2 --fold0-only
+```
+
+This writes to `cv5-smoke-1e-2devices/`. On CPU with PyTorch 2.7 and Gloo,
+DDP failed while synchronizing LSNO's complex Fourier weights. A single-device
+smoke run does not exercise this step. GPU/NCCL behavior requires a cluster run.
 
 | Case | Physical quantity | Training values | Held-out interpolation | Held-out extrapolation |
 | --- | --- | --- | --- | --- |

@@ -388,7 +388,7 @@ class ExperimentConfigTests(unittest.TestCase):
         Expect: The resulting LSNO has the configured history and grid.
         Why: The future runner must be able to pass these settings to the model API.
         """
-        self.config["model"]["parameters"]["grid_size"] = 8
+        self.config["model"]["parameters"]["grid_size"] = 16
         self.config["model"]["parameters"]["shears"] = []
         resolved = self.load()
         model_path = self.path.parent / "model.json"
@@ -396,7 +396,7 @@ class ExperimentConfigTests(unittest.TestCase):
         model = load_model(model_path)
         self.assertIsInstance(model, LSNO)
         self.assertEqual(model.history, 10)
-        self.assertEqual(model.grid_size, 8)
+        self.assertEqual(model.grid_size, 16)
 
     def test_resolved_data_loads_generated_preparation(self):
         """This test aims to verify that a resolved generated case loads its saved fold.
@@ -428,7 +428,7 @@ class ExperimentConfigTests(unittest.TestCase):
         Why: Recording defaults must not change the model being trained.
         """
         params = self.config["model"]["parameters"]
-        params["grid_size"] = 8
+        params["grid_size"] = 16  # The default warp uses eight modes on each axis.
         params.pop("shears")
         resolved = self.load()["model"]["parameters"]
         torch.manual_seed(17)

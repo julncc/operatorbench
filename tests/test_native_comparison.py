@@ -27,7 +27,7 @@ def native_models():
             "core_layers": 1,
             "warp_flows": 1,
             "warp_width": 2,
-            "warp_modes": 2,
+            "warp_modes": 1,
             "warp_layers": 1,
             "warp_sigma": 0.5,
             "warp_steps": 1,

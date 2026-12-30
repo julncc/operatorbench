@@ -302,14 +302,20 @@ class StaticTrainingTests(unittest.TestCase):
                 module.log_dict = Mock()
                 context, targets, static = scalar_batch()
                 batch = (context, targets / 2, static)
-                method = module.validation_step if role == "val" else module.test_step
-                method(batch, 0)
+                if role == "val":
+                    module.on_validation_epoch_start()
+                    module.validation_step(batch, 0)
+                    module.on_validation_epoch_end()
+                else:
+                    module.on_test_epoch_start()
+                    module.test_step(batch, 0)
+                    module.on_test_epoch_end()
                 logged = module.log_dict.call_args.args[0]
                 torch.testing.assert_close(
-                    logged[f"{role}/relative_l2_full"], torch.tensor(1.0)
+                    logged[f"{role}/relative_l2_full"], torch.tensor(1.0, dtype=torch.float64)
                 )
                 torch.testing.assert_close(
-                    logged[f"{role}/task_per_step"], torch.tensor(29.125)
+                    logged[f"{role}/task_per_step"], torch.tensor(29.125, dtype=torch.float64)
                 )
                 torch.testing.assert_close(
                     model.inputs[0].flatten(), torch.tensor([2.0, 3.0, 5.0])

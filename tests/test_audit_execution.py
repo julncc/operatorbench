@@ -21,7 +21,8 @@ class CompletedResumeArtifactTests(unittest.TestCase):
         Why: A completed result must not hide deletion of the model artifact it identifies.
         """
         with tempfile.TemporaryDirectory() as temporary:
-            directory = Path(temporary) / "artifact" / "runs" / "model"
+            root = Path(temporary).resolve()
+            directory = root / "artifact" / "runs" / "model"
             directory.mkdir(parents=True)
             (directory / "run.json").write_text(json.dumps({"status": "completed"}))
             (directory / "result.json").write_text(
@@ -29,14 +30,14 @@ class CompletedResumeArtifactTests(unittest.TestCase):
             )
             for selection in ("last", "best"):
                 with self.subTest(selection=selection), ExitStack() as stack:
-                    settings = {
-                        "execution": {},
-                        "run": {"seed": 17, "test_checkpoint": selection},
-                    }
+                    fixture = Path(__file__).parent / "fixtures" / "single_experiment.json"
+                    settings = json.loads(fixture.read_text())
+                    settings["data"]["cases"][0]["artifact_path"] = str(root / "artifact")
+                    settings["run"].update(name="model", test_checkpoint=selection)
+                    config_path = root / "config.json"
+                    config_path.write_text(json.dumps(settings))
                     # Isolate coordinator reuse after existing scientific/data checks pass.
                     returns = {
-                        "_settings": settings,
-                        "_run_dir": directory,
                         "_load_case": object(),
                         "_model": object(),
                     }
@@ -55,7 +56,7 @@ class CompletedResumeArtifactTests(unittest.TestCase):
                     with self.assertRaisesRegex(
                         (FileNotFoundError, ValueError), "checkpoint"
                     ):
-                        execution.run_experiment("unused.json", 0, resume=True)
+                        execution.run_experiment(config_path, 0, resume=True)
 
 
 if __name__ == "__main__":
