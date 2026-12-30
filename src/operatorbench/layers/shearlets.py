@@ -1,9 +1,9 @@
 """Construct the fixed shearlet windows and four SNO frequency basis terms.
 
-For each window psi, let P = psi**2. The basis terms are P, P times a
-standardized log-radius offset, P times a standardized angular offset, and
-1j*P times a signed directional frequency. Reference-grid statistics are reused
-on another grid. No trainable weights or spatial transforms are created here.
+Each window contributes its power and a radial term. The low-pass window
+also has independent vertical and horizontal phase terms. Directional bands
+use an angular offset and a phase term along the band's direction.
+Reference-grid statistics are reused on another grid.
 """
 
 import math
@@ -132,14 +132,21 @@ def shearlet_basis(size, *, reference_size=None, shears=None):
     basis term remains its current-grid squared window; its other terms are
     zero. This preserves the band count and avoids undefined values.
     """
+    return _build_basis(size, reference_size, shears)
+
+
+def _build_basis(size, reference_size, shears, *, lowpass_only=False, legacy_lowpass=False):
+    """Build all bands, or just band zero when restoring a checkpoint's layout."""
     shape = grid_shape(size, "size")
     if reference_size is None:
         reference_size = size
     reference_shape = grid_shape(reference_size, "reference_size")
     shears = _shears(shears, reference_size)
     reference = shearlet_windows(reference_size, shears)
-    statistics = _band_statistics(reference, reference_size)
     windows = reference if shape == reference_shape else shearlet_windows(size, shears)
+    if lowpass_only:
+        reference, windows = reference[:1], windows[:1]
+    statistics = _band_statistics(reference, reference_size)
     ky, kx = _frequencies(size)
     radius = torch.sqrt(kx**2 + ky**2)
     log_radius = torch.log2(radius.clamp_min(0.5))
@@ -160,6 +167,19 @@ def shearlet_basis(size, *, reference_size=None, shears=None):
             continue
         center, radial_spread, direction, angular_spread, isotropic = stats
         radial = (log_radius - center) / radial_spread
+        basis[index, 1] = power * radial
+        if index == 0 and not legacy_lowpass:
+            # Odd real-field multipliers vanish at their own axis's Nyquist
+            # frequency, where positive and negative frequencies coincide.
+            phase_y = ky / (radius + 1.0)
+            phase_x = kx / (radius + 1.0)
+            if shape[0] % 2 == 0:
+                phase_y[shape[0] // 2, :] = 0
+            if shape[1] % 2 == 0:
+                phase_x[:, -1] = 0
+            basis[0, 2] = 1j * power * phase_y
+            basis[0, 3] = 1j * power * phase_x
+            continue
         if isotropic:
             angular = torch.zeros_like(angle)
             dx, dy = 1.0, 0.0
@@ -169,7 +189,6 @@ def shearlet_basis(size, *, reference_size=None, shears=None):
             ) / angular_spread
             dx, dy = math.cos(direction.item()), math.sin(direction.item())
         directional = (kx * dx + ky * dy) / (radius + 1.0)
-        basis[index, 1] = power * radial
         basis[index, 2] = power * angular
         basis[index, 3] = 1j * power * directional
     if not torch.isfinite(basis).all():

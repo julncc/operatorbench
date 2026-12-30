@@ -38,7 +38,11 @@ def reference_from_model(model, grid_size, train_grid_size=None):
         w_align=model.w_align,
         w_v=model.w_v,
     )
-    expected.warp.load_state_dict(model.warp.state_dict())
+    legacy_warp = {
+        key: value for key, value in model.warp.state_dict().items()
+        if not key.startswith("drift.")
+    }
+    expected.warp.load_state_dict(legacy_warp)
     expected.core.lift.load_state_dict(model.core.lift.state_dict())
     expected.core.w.load_state_dict(model.core.w.state_dict())
     expected.core.proj.load_state_dict(model.core.proj.state_dict())
@@ -49,7 +53,7 @@ def reference_from_model(model, grid_size, train_grid_size=None):
 
 
 def matching_models(grid_size=16, train_grid_size=None):
-    """Build nonzero models with matching parameters for a square grid."""
+    """Build nonzero models with the original reference shearlet basis."""
     torch.manual_seed(201)
     actual = LSNO(
         3,
@@ -62,6 +66,10 @@ def matching_models(grid_size=16, train_grid_size=None):
         w_align=0.2,
         w_v=0.001,
     )
+    for layer in actual.core.spec:
+        layer.set_extra_state(
+            {"reference_size": layer.reference_size, "shears": layer.shears}
+        )
     with torch.no_grad():
         actual.warp.proj[-1].weight.normal_(0, 0.01)
         actual.warp.proj[-1].bias.normal_(0, 0.01)

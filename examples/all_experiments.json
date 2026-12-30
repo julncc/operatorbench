@@ -12,6 +12,7 @@
           "generation_seed": 31,
           "parameters": {
             "N": 128,
+            "solver_N": 512,
             "T": 50,
             "dt": 0.01,
             "stride": 5,
@@ -28,7 +29,7 @@
           },
           "kind": "generated"
         },
-        "artifact_path": "../runs/all-experiments/turbulence",
+        "artifact_path": "../runs/all-experiments/turbulence-solver512-output128",
         "task": {
           "fields": [
             "state"
@@ -103,6 +104,7 @@
           "generation_seed": 31,
           "parameters": {
             "N": 128,
+            "solver_N": 512,
             "T": 50,
             "dt": 0.01,
             "stride": 5,
@@ -114,7 +116,7 @@
           },
           "kind": "generated"
         },
-        "artifact_path": "../runs/all-experiments/euler_vortex_patches",
+        "artifact_path": "../runs/all-experiments/euler_vortex_patches-solver512-output128",
         "task": {
           "fields": [
             "state"
@@ -144,6 +146,8 @@
           "n_records": 1280,
           "generation_seed": 31,
           "parameters": {
+            "scheme": "weno5",
+            "solver_N": 512,
             "N": 128,
             "T": 50,
             "dt": 0.01,
@@ -157,7 +161,7 @@
           },
           "kind": "generated"
         },
-        "artifact_path": "../runs/all-experiments/burgers_inviscid",
+        "artifact_path": "../runs/all-experiments/burgers_inviscid-weno5-512",
         "task": {
           "fields": [
             "state"
@@ -187,6 +191,8 @@
           "n_records": 1280,
           "generation_seed": 31,
           "parameters": {
+            "scheme": "weno5",
+            "solver_N": 512,
             "N": 128,
             "T": 50,
             "dt": 0.01,
@@ -200,7 +206,7 @@
           },
           "kind": "generated"
         },
-        "artifact_path": "../runs/all-experiments/burgers_viscous",
+        "artifact_path": "../runs/all-experiments/burgers_viscous-weno5-512",
         "task": {
           "fields": [
             "state"
@@ -231,6 +237,8 @@
           "generation_seed": 31,
           "parameters": {
             "N": 128,
+            "solver_N": 512,
+            "scheme": "weno5",
             "T": 50,
             "dt": 0.01,
             "stride": 5,
@@ -242,7 +250,7 @@
           },
           "kind": "generated"
         },
-        "artifact_path": "../runs/all-experiments/polygonal_shocks",
+        "artifact_path": "../runs/all-experiments/polygonal_shocks-weno5-512",
         "task": {
           "fields": [
             "state"
@@ -273,6 +281,8 @@
           "generation_seed": 31,
           "parameters": {
             "N": 128,
+            "solver_N": 512,
+            "scheme": "weno5",
             "T": 50,
             "dt": 0.01,
             "stride": 5,
@@ -284,7 +294,7 @@
           },
           "kind": "generated"
         },
-        "artifact_path": "../runs/all-experiments/spiral_shocks",
+        "artifact_path": "../runs/all-experiments/spiral_shocks-weno5-512",
         "task": {
           "fields": [
             "state"
@@ -360,13 +370,13 @@
             "stride": 5,
             "dtype": "float32",
             "anisotropy_ratio": 1.0,
-            "diffusion_trace": 0.02,
+            "diffusivities": [0.0025, 0.005, 0.01, 0.02, 0.04],
             "angle_degrees": 30.0,
             "ic_max_mode": 6
           },
           "kind": "generated"
         },
-        "artifact_path": "../runs/all-experiments/diffusion_isotropic",
+        "artifact_path": "../runs/all-experiments/diffusion_isotropic_mixed",
         "task": {
           "fields": [
             "state"
@@ -393,7 +403,7 @@
           "source_id": "diffusion_anisotropic",
           "provider": "datum",
           "problem": "controlled_diffusion",
-          "n_records": 1280,
+          "n_records": 1278,
           "generation_seed": 31,
           "parameters": {
             "N": 128,
@@ -403,12 +413,12 @@
             "dtype": "float32",
             "anisotropy_ratio": 8.0,
             "diffusion_trace": 0.02,
-            "angle_degrees": 30.0,
+            "principal_angles_degrees": [0, 30, 60, 90, 120, 150],
             "ic_max_mode": 6
           },
           "kind": "generated"
         },
-        "artifact_path": "../runs/all-experiments/diffusion_anisotropic",
+        "artifact_path": "../runs/all-experiments/diffusion_anisotropic-axes",
         "task": {
           "fields": [
             "state"
@@ -435,22 +445,23 @@
           "source_id": "wave_isotropic",
           "provider": "datum",
           "problem": "controlled_wave",
-          "n_records": 1280,
+          "n_records": 1278,
           "generation_seed": 31,
           "parameters": {
+            "sampler": "pulse_packet_mixture",
             "N": 128,
             "T": 50,
             "dt": 0.01,
             "stride": 5,
             "dtype": "float32",
             "anisotropy_ratio": 1.0,
-            "wave_speed_squared_trace": 2.0,
+            "wave_speeds": [0.5, 1.0, 1.5],
             "angle_degrees": 90.0,
             "ic_max_mode": 6
           },
           "kind": "generated"
         },
-        "artifact_path": "../runs/all-experiments/wave_isotropic",
+        "artifact_path": "../runs/all-experiments/wave_isotropic-pulse-packet-v1-speeds",
         "task": {
           "fields": [
             "state"
@@ -477,9 +488,10 @@
           "source_id": "wave_anisotropic",
           "provider": "datum",
           "problem": "controlled_wave",
-          "n_records": 1280,
+          "n_records": 1278,
           "generation_seed": 31,
           "parameters": {
+            "sampler": "pulse_packet_mixture",
             "N": 128,
             "T": 50,
             "dt": 0.01,
@@ -487,12 +499,12 @@
             "dtype": "float32",
             "anisotropy_ratio": 8.0,
             "wave_speed_squared_trace": 2.0,
-            "angle_degrees": 30.0,
+            "principal_angles_degrees": [0, 30, 60, 90, 120, 150],
             "ic_max_mode": 6
           },
           "kind": "generated"
         },
-        "artifact_path": "../runs/all-experiments/wave_anisotropic",
+        "artifact_path": "../runs/all-experiments/wave_anisotropic-pulse-packet-v1-axes",
         "task": {
           "fields": [
             "state"
@@ -519,7 +531,7 @@
           "source_id": "advection_fourier",
           "provider": "datum",
           "problem": "linear_advection",
-          "n_records": 1280,
+          "n_records": 1278,
           "generation_seed": 31,
           "parameters": {
             "N": 128,
@@ -530,11 +542,12 @@
             "sampler": "fourier",
             "cx": 1.0,
             "cy": 0.7,
+            "speed_multipliers": [0.5, 1.0, 1.5],
             "ic_max_mode": 6
           },
           "kind": "generated"
         },
-        "artifact_path": "../runs/all-experiments/advection_fourier",
+        "artifact_path": "../runs/all-experiments/advection_fourier-speeds",
         "task": {
           "fields": [
             "state"
@@ -564,7 +577,8 @@
           "n_records": 1280,
           "generation_seed": 31,
           "parameters": {
-            "N": 256,
+            "N": 128,
+            "solver_N": 256,
             "T": 50,
             "dt": 0.01,
             "stride": 5,
@@ -575,7 +589,7 @@
           },
           "kind": "generated"
         },
-        "artifact_path": "../runs/all-experiments/advection_bent_ridge",
+        "artifact_path": "../runs/all-experiments/advection_bent_ridge-solver256-output128",
         "task": {
           "fields": [
             "state"
@@ -605,7 +619,8 @@
           "n_records": 1280,
           "generation_seed": 31,
           "parameters": {
-            "N": 256,
+            "N": 128,
+            "solver_N": 256,
             "T": 50,
             "dt": 0.01,
             "stride": 5,
@@ -616,7 +631,7 @@
           },
           "kind": "generated"
         },
-        "artifact_path": "../runs/all-experiments/advection_anisotropic_ridge",
+        "artifact_path": "../runs/all-experiments/advection_anisotropic_ridge-solver256-output128",
         "task": {
           "fields": [
             "state"
@@ -672,7 +687,7 @@
     "loss": "mse",
     "normalization": "max_abs",
     "epochs": 150,
-    "batch_size": 32,
+    "batch_size": 8,
     "learning_rate": 0.001,
     "weight_decay": 0.0001,
     "scheduler_step": 100,

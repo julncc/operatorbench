@@ -5,7 +5,7 @@ import math
 import torch
 from torch import nn
 
-from operatorbench.layers.shearlets import default_shears, shearlet_basis
+from operatorbench.layers.shearlets import _build_basis, default_shears, shearlet_basis
 from operatorbench.utils import grid_shape
 
 
@@ -41,6 +41,7 @@ class ShearletConv2d(nn.Module):
         self.shears = (
             default_shears(self.reference_size) if shears is None else tuple(shears)
         )
+        self.basis_version = 2
         self.register_buffer("basis_real", basis.real.contiguous(), persistent=False)
         self.register_buffer("basis_imag", basis.imag.contiguous(), persistent=False)
         bands, terms = basis.shape[:2]
@@ -51,12 +52,30 @@ class ShearletConv2d(nn.Module):
 
     def get_extra_state(self):
         """Save the construction settings required to interpret the weights."""
-        return {"reference_size": self.reference_size, "shears": self.shears}
+        return {
+            "reference_size": self.reference_size,
+            "shears": self.shears,
+            "basis_version": self.basis_version,
+        }
 
     def set_extra_state(self, state):
-        """Reject weights that were learned with a different basis."""
-        if state != self.get_extra_state():
+        """Restore the low-pass basis in which the saved matrices were trained."""
+        if not isinstance(state, dict):
+            raise RuntimeError("invalid shearlet basis settings")
+        settings = state.copy()
+        version = settings.pop("basis_version", 1)
+        if settings != {"reference_size": self.reference_size, "shears": self.shears}:
             raise RuntimeError("saved reference_size and shears must match the layer")
+        if type(version) is not int or version not in (1, 2):
+            raise RuntimeError(f"unsupported shearlet basis version: {version!r}")
+        if version != self.basis_version:
+            lowpass = _build_basis(
+                self.shape, self.reference_size, self.shears,
+                lowpass_only=True, legacy_lowpass=(version == 1),
+            )[0]
+            self.basis_real[0].copy_(lowpass.real)
+            self.basis_imag[0].copy_(lowpass.imag)
+            self.basis_version = version
 
     def forward(self, x):
         if not isinstance(x, torch.Tensor):

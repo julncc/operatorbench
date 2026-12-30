@@ -178,8 +178,9 @@ class WindowTests(unittest.TestCase):
         case_config["folds"] = [0]
         source = case_config["source"]
         source["n_records"] = 6
-        source["parameters"]["N"] = 8
-        source["parameters"]["ic_max_mode"] = 3
+        parameters = source["parameters"]
+        del parameters["diffusivities"]
+        parameters.update(N=8, ic_max_mode=3, diffusion_trace=0.02)
         with tempfile.TemporaryDirectory() as directory:
             case_config["artifact_path"] = "data"
             spec = parse_case_config(case_config, base_dir=directory)

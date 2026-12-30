@@ -15,6 +15,12 @@ from lsno_bench import lsno_v2 as reference
 from operatorbench.layers import default_shears, shearlet_basis, shearlet_windows
 
 
+def assert_reference_terms(actual, expected):
+    """Check every term shared with the original shearlet construction."""
+    torch.testing.assert_close(actual[:, :2], expected[:, :2], rtol=0, atol=0)
+    torch.testing.assert_close(actual[1:, 2:], expected[1:, 2:], rtol=0, atol=0)
+
+
 class ShearletWindowsTests(unittest.TestCase):
     def test_default_schedule_on_small_grid(self):
         """This test aims to verify that default_shears selects the six-scale schedule at size 128.
@@ -219,7 +225,7 @@ class ShearletBasisTests(unittest.TestCase):
         """
         shears = default_shears(64)
         expected = reference.band_basis_ref(64, shears, 64, limit=False)
-        torch.testing.assert_close(shearlet_basis(64), expected, rtol=0, atol=0)
+        assert_reference_terms(shearlet_basis(64), expected)
 
     def test_finer_grid_matches_reference_basis(self):
         """This test aims to verify that shearlet_basis matches the reference when transferring to a finer grid.
@@ -231,9 +237,7 @@ class ShearletBasisTests(unittest.TestCase):
         Why: Resolution transfer must use the training-grid statistics and frequency cutoff.
         """
         expected = reference.band_basis_ref(128, default_shears(64), 64, limit=True)
-        torch.testing.assert_close(
-            shearlet_basis(128, reference_size=64), expected, rtol=0, atol=0
-        )
+        assert_reference_terms(shearlet_basis(128, reference_size=64), expected)
 
     def test_odd_grid_matches_reference_basis(self):
         """This test aims to verify that shearlet_basis matches the reference on an odd training grid.
@@ -248,7 +252,7 @@ class ShearletBasisTests(unittest.TestCase):
         expected = torch.complex(
             torch.nan_to_num(expected.real), torch.nan_to_num(expected.imag)
         )
-        torch.testing.assert_close(shearlet_basis(15), expected, rtol=0, atol=0)
+        assert_reference_terms(shearlet_basis(15), expected)
 
     def test_empty_reference_bands_are_finite_and_keep_positions(self):
         """This test aims to verify that shearlet_basis handles empty sampled reference bands.
@@ -286,19 +290,20 @@ class ShearletBasisTests(unittest.TestCase):
             atol=0,
         )
 
-    def test_first_three_terms_are_real(self):
-        """This test aims to verify that shearlet_basis constructs real first three terms.
+    def test_power_radial_and_angular_terms_are_real(self):
+        """Check the real terms of the low-pass and directional bands.
 
         Test ID: SH20
         Given: A 16x16 default basis.
-        When: Inspect the imaginary components of its first three terms.
+        When: Inspect the power, radial and directional-band angular terms.
         Expect: Every component is zero.
         Why: Window, radial and angular features are real spectral multipliers.
         """
         basis = shearlet_basis(16)
-        torch.testing.assert_close(
-            basis[:, :3].imag, torch.zeros_like(basis[:, :3].imag), rtol=0, atol=0
-        )
+        for terms in (basis[:, :2], basis[1:, 2]):
+            torch.testing.assert_close(
+                terms.imag, torch.zeros_like(terms.imag), rtol=0, atol=0
+            )
 
     def test_fourth_term_is_imaginary(self):
         """This test aims to verify that shearlet_basis constructs a purely imaginary fourth term.
@@ -398,9 +403,7 @@ class ShearletBasisTests(unittest.TestCase):
         expected = torch.complex(
             torch.nan_to_num(expected.real), torch.nan_to_num(expected.imag)
         )
-        torch.testing.assert_close(
-            shearlet_basis(16, shears=shears), expected, rtol=0, atol=0
-        )
+        assert_reference_terms(shearlet_basis(16, shears=shears), expected)
 
     def test_coarser_grid_matches_reference(self):
         """This test aims to verify that shearlet_basis matches the reference on a coarser grid.
@@ -415,9 +418,7 @@ class ShearletBasisTests(unittest.TestCase):
         expected = torch.complex(
             torch.nan_to_num(expected.real), torch.nan_to_num(expected.imag)
         )
-        torch.testing.assert_close(
-            shearlet_basis(16, reference_size=32), expected, rtol=0, atol=0
-        )
+        assert_reference_terms(shearlet_basis(16, reference_size=32), expected)
 
     def test_global_default_dtype_does_not_change_basis(self):
         """This test aims to verify that shearlet_basis is independent of the default float dtype.

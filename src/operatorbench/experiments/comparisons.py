@@ -147,14 +147,15 @@ def _saved_comparison_snapshot(experiment, comparison, fold):
     return snapshot
 
 
-def run_comparison(path, case_index, *, resume=False, source_revisions=None):
+def run_comparison(path, case_index, *, resume=False, source_revisions=None, only_fold=None):
     """Train configured models and compare their best checkpoints for one case.
 
     Each fold uses its saved train, validation and test memberships. The first
     configured number of train and validation records are plotted per model.
     After all models in a fold finish, their best validation checkpoints are
     compared on the first test record before the next fold starts. A resume
-    verifies the saved comparison plan and completed runs before reuse.
+    verifies the saved comparison plan and completed runs before reuse. Setting
+    only_fold limits execution while preserving the full configured fold plan.
     """
     _check_coordinator_environment()
     if not isinstance(resume, bool):
@@ -164,9 +165,15 @@ def run_comparison(path, case_index, *, resume=False, source_revisions=None):
     plan = load_comparison(path, case_index=case_index)
     experiment = plan["experiment"]
     comparison = plan["comparison"]
+    case_spec = selected_case(experiment)
+    folds = case_spec.folds
+    if only_fold is not None:
+        if type(only_fold) is not int or only_fold not in folds:
+            raise ValueError(f"only_fold must be one of the configured folds {folds}")
+        folds = (only_fold,)
     print(f"[problem={experiment['run']['case']}] Starting problem", flush=True)
     _check_devices(experiment["execution"])
-    preparation = check_case_paths(selected_case(experiment))
+    preparation = check_case_paths(case_spec)
     output = _comparison_directory(preparation, experiment["run"]["name"])
     if resume:
         if not output.is_dir():
@@ -176,7 +183,6 @@ def run_comparison(path, case_index, *, resume=False, source_revisions=None):
         if not _same_comparison_plan(saved["configuration"], plan):
             raise ValueError("comparison settings do not match the saved plan")
     count = comparison["trajectories_per_role"]
-    folds = selected_case(experiment).folds
     expected = (
         _saved_comparison_snapshot(experiment, comparison, folds[0]) if resume else None
     )

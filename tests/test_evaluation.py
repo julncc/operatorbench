@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from contextlib import contextmanager
+import csv
 import json
 from pathlib import Path
 import tempfile
@@ -15,6 +16,7 @@ from PIL import Image
 
 from datum.config import GeneratedSourceConfig
 from datum.preparation import GroupKFoldConfig, prepare_generated
+from datum.sources.generated import generate
 from datum.storage import load_records
 from operatorbench.inference import independent as evaluation
 from operatorbench.visualization import evaluation_plots
@@ -61,6 +63,149 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(source["parameters"]["stride"], 1)
         self.assertEqual(source["generation_seed"], 97)
         self.assertEqual(source["n_records"], 3)
+
+    def test_solver_grid_inheritance_and_override(self):
+        """Independent evaluation preserves or overrides the internal resolution.
+
+        Test ID: EV16
+        Given: Generated training recipes using current or historical solver-grid keys.
+        When: Evaluate on a different saved grid, with and without a solver override.
+        Expect: The two resolutions are independent and the training source stays intact.
+        Why: A resolution-transfer evaluation must generate its intended numerical targets.
+        """
+        args = dict(grid_size=16, steps=2, history=1, seed=97, count=1,
+                    max_step=None, max_steps=None, solver_dt=None)
+        for problem, key in (("controlled_diffusion", "solver_N"),
+                             ("kelvin_helmholtz", "n_dns"),
+                             ("forced_navier_stokes", "solve_N")):
+            with self.subTest(problem=problem):
+                source = deepcopy(self.source)
+                source.update(problem=problem, parameters={"N": 8, key: 32, "T": 4})
+                before = deepcopy(source)
+                inherited = evaluation._evaluation_source(source, **args)
+                self.assertEqual(inherited["parameters"][key], 32)
+                override = evaluation._evaluation_source(source, solver_grid_size=64, **args)
+                self.assertEqual(override["parameters"], {"N": 16, "T": 3, "solver_N": 64})
+                self.assertEqual(source, before)
+
+    def test_fixed_diffusivity_pairs_initial_conditions(self):
+        """Evaluate an isotropic source at two physical diffusivities.
+
+        Test ID: EV17
+        Given: A scalar or mixed training recipe and one independent seed.
+        When: Generate a fixed-coefficient population at two diffusivities.
+        Expect: Identical initial fields and group IDs, distinct futures and record IDs.
+        Why: Paired comparisons must isolate the effect of the PDE coefficient.
+        """
+        args = dict(grid_size=8, history=2, steps=2, seed=97, count=2,
+                    max_step=None, max_steps=None, solver_dt=None)
+        for recipe in ({"diffusion_trace": 0.02}, {"diffusivities": [0.005, 0.02]}):
+            source = deepcopy(self.source)
+            source["parameters"].update(recipe)
+            before = deepcopy(source)
+            populations = []
+            for kappa in (0.005, 0.04):
+                options = evaluation._evaluation_source(source, diffusivity=kappa, **args)
+                options.pop("kind")
+                self.assertEqual(options["parameters"]["diffusion_trace"], 2 * kappa)
+                self.assertNotIn("diffusivities", options["parameters"])
+                populations.append(generate(GeneratedSourceConfig(**options)))
+            for slow, fast in zip(*populations, strict=True):
+                self.assertEqual(slow.group_id, fast.group_id)
+                self.assertNotEqual(slow.record_id, fast.record_id)
+                slow_values = slow.fields["state"].values
+                fast_values = fast.fields["state"].values
+                np.testing.assert_array_equal(slow_values[0], fast_values[0])
+                self.assertLess(np.linalg.norm(fast_values[-1]), np.linalg.norm(slow_values[-1]))
+            self.assertEqual(source, before)
+
+    def test_fixed_diffusivity_checks_problem_and_value(self):
+        """Restrict the scalar evaluation override to its physical domain.
+
+        Test ID: EV18
+        Given: An invalid scalar, anisotropic diffusion, or a different PDE.
+        When: Request a fixed physical diffusivity for evaluation.
+        Expect: The request fails before test-data generation.
+        Why: A scalar diffusivity denotes a positive isotropic tensor.
+        """
+        args = dict(grid_size=8, history=2, steps=2, seed=97, count=2,
+                    max_step=None, max_steps=None, solver_dt=None)
+        for invalid in (0, -1, float("inf"), float("nan"), 1e308, True, "0.01"):
+            with self.subTest(value=invalid), self.assertRaisesRegex(ValueError, "diffusivity"):
+                evaluation._evaluation_source(self.source, diffusivity=invalid, **args)
+        for problem, ratio in (("controlled_wave", 1), ("controlled_diffusion", 3)):
+            source = deepcopy(self.source)
+            source["problem"] = problem
+            source["parameters"]["anisotropy_ratio"] = ratio
+            with self.subTest(problem=problem), self.assertRaisesRegex(ValueError, "isotropic"):
+                evaluation._evaluation_source(source, diffusivity=0.01, **args)
+
+    def test_wave_advection_and_tensor_sweeps_pair_initial_fields(self):
+        """EV19. Every target gets fixed scalar physics and the same independent Cauchy data."""
+        wave = {"sampler": "pulse_packet_mixture", "ic_max_mode": 6}
+        cases = (
+            ("controlled_wave", wave, "wave_speeds", "wave_speed", (0.5, 1.5),
+             ({"wave_speed_squared_trace": 0.5}, {"wave_speed_squared_trace": 4.5})),
+            ("controlled_wave", {**wave, "anisotropy_ratio": 8, "wave_speed_squared_trace": 2},
+             "principal_angles_degrees", "principal_angle_degrees", (-15, 45),
+             ({"angle_degrees": -15.0}, {"angle_degrees": 45.0})),
+            ("controlled_diffusion", {"anisotropy_ratio": 8, "diffusion_trace": 0.02},
+             "principal_angles_degrees", "principal_angle_degrees", (-15, 45),
+             ({"angle_degrees": -15.0}, {"angle_degrees": 45.0})),
+            ("linear_advection", {"sampler": "fourier", "cx": -2.0, "cy": 0.75},
+             "speed_multipliers", "speed_multiplier", (0.5, 1.5),
+             ({"cx": -1.0, "cy": 0.375}, {"cx": -3.0, "cy": 1.125})),
+        )
+        for problem, recipe, population, override, points, expected in cases:
+            with self.subTest(problem=problem, override=override):
+                source = deepcopy(self.source)
+                source["problem"] = problem
+                source["parameters"].update(recipe, N=32, dt=0.05)
+                source["parameters"][population] = [1, 2]
+                before = deepcopy(source)
+                runs = []
+                for point, scalar in zip(points, expected, strict=True):
+                    options = evaluation._evaluation_source(
+                        source, grid_size=32, history=2, steps=2, seed=97, count=2,
+                        max_step=None, max_steps=None, solver_dt=None, **{override: point},
+                    )
+                    options.pop("kind")
+                    expected_params = dict(source["parameters"], **scalar)
+                    del expected_params[population]
+                    self.assertEqual(options["parameters"], expected_params)
+                    runs.append(generate(GeneratedSourceConfig(**options)))
+                self.assertEqual(source, before)
+                for first, second in zip(*runs, strict=True):
+                    self.assertEqual(first.group_id, second.group_id)
+                    self.assertNotEqual(first.record_id, second.record_id)
+                    a, b = (record.fields["state"].values for record in (first, second))
+                    np.testing.assert_array_equal(a[0], b[0])
+                    self.assertFalse(np.array_equal(a[-1], b[-1]))
+
+    def test_physical_overrides_reject_incompatible_problems_and_invalid_values(self):
+        """EV20. Reject concurrent, inapplicable or unrepresentable coefficient overrides."""
+        cases = (
+            ("controlled_wave", {}, {"wave_speed": 1.0, "principal_angle_degrees": 5}),
+            ("controlled_wave", {}, {"principal_angle_degrees": 15}),
+            ("controlled_wave", {"anisotropy_ratio": 8}, {"wave_speed": 1}),
+            ("controlled_wave", {}, {"wave_speed": 1e-300}),
+            ("controlled_wave", {}, {"wave_speed": 1e300}),
+            ("controlled_wave", {"anisotropy_ratio": 8}, {"principal_angle_degrees": float("nan")}),
+            ("controlled_diffusion", {}, {"wave_speed": 1}),
+            ("linear_advection", {"sampler": "bent_ridge"}, {"speed_multiplier": 2}),
+            ("linear_advection", {"cx": 0, "cy": 0}, {"speed_multiplier": 1}),
+            ("linear_advection", {"cx": 1e308}, {"speed_multiplier": 2}),
+            ("linear_advection", {}, {"speed_multiplier": True}),
+            ("linear_advection", {}, {"speed_multiplier": -1}),
+            ("shear_advection", {}, {"speed_multiplier": 2}),
+        )
+        for problem, parameters, override in cases:
+            with self.subTest(problem=problem, override=override), self.assertRaises(ValueError):
+                evaluation.fixed_parameters({"problem": problem, "parameters": parameters}, **override)
+        defaults = evaluation.fixed_parameters(
+            {"problem": "linear_advection", "parameters": {}}, speed_multiplier=0.5,
+        )
+        self.assertEqual(defaults, {"cx": 0.5, "cy": 0.35})
 
     def test_evaluation_source_does_not_mutate_training_source(self):
         """This test aims to verify that evaluation leaves the training source unchanged.
@@ -357,6 +502,19 @@ class EvaluationTests(unittest.TestCase):
                 (output / "plots" / "trajectory-0000-channel-000.png").is_file()
             )
             self.assertTrue((output / "per_step.csv").is_file())
+            with (output / "per_trajectory.csv").open(newline="") as file:
+                rows = list(csv.DictReader(file))
+            self.assertEqual(len(rows), len(records) * len(metadata["models"]))
+            record_indices = {record.record_id: i for i, record in enumerate(records)}
+            for row in rows:
+                index = record_indices[row["record_id"]]
+                self.assertEqual(row["group_id"], records[index].group_id)
+                reference = records[index].fields["state"].values[2:].transpose(0, 2, 3, 1)
+                prediction_dir = output / metadata["models"][row["model"]]["predictions"]
+                prediction = np.load(prediction_dir / f"trajectory-{index:04d}.npy")
+                reference = reference.astype(np.float64)
+                expected = np.linalg.norm(prediction - reference) / np.linalg.norm(reference)
+                self.assertAlmostEqual(float(row["full_relative_l2"]), expected)
             self.assertEqual(
                 set(json.loads((output / "metrics.json").read_text())),
                 {"FNO", "SNO", "LSNO"},

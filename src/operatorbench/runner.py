@@ -13,6 +13,9 @@ def main():
     parser.add_argument("case_index", nargs="?", type=int, help="zero-based case index")
     parser.add_argument("--resume", action="store_true", help="resume an existing run")
     parser.add_argument(
+        "--only-fold", type=int, help="execute one configured fold of the selected case"
+    )
+    parser.add_argument(
         "--plot-run", type=Path, help="regenerate plots for one saved model run"
     )
     parser.add_argument(
@@ -30,6 +33,10 @@ def main():
     parser.add_argument("--run-dir", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--output", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.only_fold is not None and (
+        args.case_index is None or args.plot_run or args.plot_comparison or args.worker
+    ):
+        parser.error("--only-fold requires a case index and training mode")
     if args.plot_run or args.plot_comparison:
         if (
             (args.plot_run and args.plot_comparison)
@@ -80,6 +87,7 @@ def main():
                     args.case_index,
                     resume=args.resume,
                     source_revisions=revisions,
+                    **({"only_fold": args.only_fold} if args.only_fold is not None else {}),
                 )
             )
 

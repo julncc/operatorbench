@@ -234,14 +234,23 @@ def plot_shearlet_construction(size, *, band=1, reference_size=None, shears=None
             break
     basis = shearlet_basis(size, reference_size=reference_size, shears=schedule)
     power = windows.square()
+    if band == 0:
+        phase_panels = (
+            (basis[0, 2].imag, "Basis 3: vertical phase", True, None),
+            (basis[0, 3].imag, "Basis 4: horizontal phase", True, None),
+        )
+    else:
+        phase_panels = (
+            (basis[band, 2].real, "Basis 3: P × angular offset", True, None),
+            (basis[band, 3].imag, "Basis 4: imaginary direction", True, None),
+        )
     panels = (
         (power.sum(0), "All-window squared coverage", False, 1.0),
         (power[bands].sum(0), f"Scale {scale} squared coverage", False, 1.0),
         (windows[band], "Selected window ψ", False, 1.0),
         (basis[band, 0].real, "Basis 1: P = ψ²", False, 1.0),
         (basis[band, 1].real, "Basis 2: P × radial offset", True, None),
-        (basis[band, 2].real, "Basis 3: P × angular offset", True, None),
-        (basis[band, 3].imag, "Basis 4: imaginary direction", True, None),
+        *phase_panels,
     )
     figure, grid = plt.subplots(
         2, 4, figsize=(18, 8), squeeze=False, layout="constrained"

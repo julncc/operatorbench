@@ -1,5 +1,6 @@
 """Check the complete generated-data experiment configuration."""
 
+from collections import Counter
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -12,6 +13,7 @@ import numpy as np
 import torch
 
 from datum.config import GeneratedSourceConfig
+from datum.preparation import load_prepared
 from datum.records import RecordRef
 from datum.sources.generated import generate
 from datum.splits import make_split_plan
@@ -269,19 +271,63 @@ class AllExperimentsTests(unittest.TestCase):
         )
 
     def test_each_case_uses_requested_trajectory_count_and_observations(self):
-        """This test aims to verify that every case requests the same trajectory and time settings.
+        """The trajectory budget includes complete parameter groups and 50 frames.
 
         Test ID: AE02
         Given: The complete generated-data configuration.
         When: Read the source settings of each case.
-        Expect: Each requests 1,280 trajectories and 50 frames.
+        Expect: Cases 9–12 request 1,278 trajectories; other cases request 1,280.
         Why: All comparisons must use the requested sample count and frame count.
         """
-        for case in self.cases:
+        for index, case in enumerate(self.cases):
             with self.subTest(case=case["name"]):
                 source = case["source"]
-                self.assertEqual(source["n_records"], 1280)
+                self.assertEqual(source["n_records"], 1278 if 9 <= index <= 12 else 1280)
                 self.assertEqual(source["parameters"]["T"], 50)
+
+    def test_mixed_diffusion_prepares_balanced_disjoint_initial_fields(self):
+        """This test aims to verify the mixed case through the runner's fold loader.
+
+        Test ID: AE27
+        Given: Five initial fields and the campaign's five isotropic diffusivities.
+        When: Prepare fold zero and replay its saved training, validation and test roles.
+        Expect: Each IC occurs in one role with all five coefficients and a single state channel.
+        Why: The benchmark must keep unseen fields independent and hide coefficients from the models.
+        """
+        case = deepcopy(
+            next(case for case in self.cases if case["name"] == "diffusion_isotropic")
+        )
+        kappas = [0.0025, 0.005, 0.01, 0.02, 0.04]
+        parameters = case["source"]["parameters"]
+        self.assertEqual(parameters["diffusivities"], kappas)
+        parameters.update(N=8, T=3, ic_max_mode=2)
+        case["source"]["n_records"] = 25
+        case["task"].update(history=2, frames=3)
+        with tempfile.TemporaryDirectory() as directory:
+            case["artifact_path"] = str(Path(directory) / "mixed")
+            spec = parse_case_config(case)
+            loaded = load_source_case(spec, 0)
+            replay = load_source_case(spec, 0, expected=loaded.snapshot)
+            self.assertEqual(loaded.snapshot, replay.snapshot)
+            records, _ = load_prepared(loaded.path)
+        kappas_by_id = {
+            record.record_id: record.provenance["parameters"]["diffusion_trace"] / 2
+            for record in records
+        }
+        self.assertEqual(len(loaded.layout.channels), 1)
+        self.assertFalse(loaded.layout.static_channels)
+        seen_groups = set()
+        for role, expected_groups in (("train", 3), ("val", 1), ("test", 1)):
+            role_data = getattr(replay, role)
+            groups = set(role_data.group_ids)
+            self.assertEqual(len(groups), expected_groups)
+            self.assertTrue(groups.isdisjoint(seen_groups))
+            seen_groups.update(groups)
+            pairs = Counter(
+                (group, kappas_by_id[record_id])
+                for group, record_id in zip(role_data.group_ids, role_data.record_ids)
+            )
+            self.assertEqual(pairs, {(group, k): 1 for group in groups for k in kappas})
 
     def test_forced_recipe_retains_its_numerical_declaration(self):
         """This test aims to verify that case parsing retains forced-flow numerical settings.
@@ -608,7 +654,7 @@ class AllExperimentsTests(unittest.TestCase):
                 for case in config["data"]["cases"]
                 if case["name"] == "wave_isotropic"
             )
-            case["source"]["n_records"] = 6
+            case["source"]["n_records"] = 9  # Three IC groups, each at the three speeds.
             case["source"]["parameters"]["T"] = 4
             config["data"].update({"cases": [case], "workers": 1})
             case["artifact_path"] = str(root / "data" / case["name"])

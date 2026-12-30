@@ -5943,6 +5943,44 @@ This test aims to verify that independent evaluation rejects external Well popul
 - **Expect:** Evaluation reports the official-test requirement without generating data or output.
 - **Why:** Independent simulation controls cannot resample a fixed external benchmark.
 
+### EvaluationTests.test_solver_grid_inheritance_and_override
+
+- **Test ID:** EV16
+- **Given:** Current and historical solver-grid keys in a generated training source.
+- **When:** Select a new evaluation grid, optionally overriding the solver resolution.
+- **Expect:** Training metadata stays intact; evaluation uses the requested grid pair.
+- **Why:** Comparing resolutions requires control of numerical and observation grids independently.
+
+### EvaluationTests.test_fixed_diffusivity_pairs_initial_conditions
+
+- **Test ID:** EV17
+- **Given:** A scalar or mixed isotropic training source and one independent seed.
+- **When:** Generate test trajectories at two fixed diffusivities.
+- **Expect:** Both populations share initial fields and group IDs. Their futures and record IDs differ.
+- **Why:** Paired comparisons isolate changes in the diffusion rate.
+
+### EvaluationTests.test_fixed_diffusivity_checks_problem_and_value
+
+- **Test ID:** EV18
+- **Given:** An invalid scalar, anisotropic diffusion, or a different PDE.
+- **When:** Override the physical diffusivity.
+- **Expect:** The evaluator rejects the request before generating records.
+- **Why:** This override describes a positive isotropic tensor.
+
+### EvaluationTests.test_wave_advection_and_tensor_sweeps_pair_initial_fields
+
+- **Test ID:** EV19
+- **Given:** Mixed recipes for isotropic wave speed, principal directions in anisotropic wave and diffusion, and Fourier advection speed.
+- **When:** Evaluate two fixed physics values per case using the same independent seed.
+- **Expect:** Both runs reproduce the same initial data and group IDs with distinct trajectories and record IDs. The original training declaration is preserved.
+
+### EvaluationTests.test_physical_overrides_reject_incompatible_problems_and_invalid_values
+
+- **Test ID:** EV20
+- **Given:** Concurrent overrides, incompatible recipes, invalid coefficients or zero advection velocity.
+- **When:** Resolve a fixed physical parameter for evaluation.
+- **Expect:** The override is rejected. Omitted Fourier velocity components use the generator's reference velocity.
+
 ## test_model_comparison.py
 
 ### ModelComparisonTests.test_repeated_model_labels_preserve_saved_run_order
@@ -6305,8 +6343,15 @@ This test aims to verify that every case requests the same trajectory and time s
 - **Test ID:** AE02
 - **Given:** The complete generated-data configuration.
 - **When:** Read the source settings of each case.
-- **Expect:** Each requests 1,280 trajectories and 50 frames.
+- **Expect:** Cases 9–12 request 1,278 trajectories to keep complete parameter groups. The remaining cases request 1,280. All cases request 50 frames.
 - **Why:** All comparisons must use the requested sample count and frame count.
+
+### AllExperimentsTests.test_mixed_diffusion_prepares_balanced_disjoint_initial_fields
+
+- **Test ID:** AE27
+- **Given:** Five independent initial fields and the five diffusivities configured for case 8.
+- **When:** Generate the trajectories, load fold 0 and replay its saved snapshot.
+- **Expect:** Every field occurs at all five diffusivities in exactly one role. The task exposes one state channel.
 
 ### AllExperimentsTests.test_forced_recipe_retains_its_numerical_declaration
 

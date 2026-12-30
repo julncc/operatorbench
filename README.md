@@ -60,16 +60,33 @@ order is:
 | 13 | advection_bent_ridge |
 | 14 | advection_anisotropic_ridge |
 
-Each case has 1,280 independent trajectories, 50 observations and five group
-folds. One fold has 768 training, 256 validation and 256 test trajectories.
-Observations are spaced by 0.05: the configured 0.01 step is sampled every
-five steps. The grids are 128×128 except for the two ridge cases, which require
-256×256. The wave cases have two channels. Training, validation and testing
-currently use the same grid; this configuration does not perform resolution
-transfer. The float32 trajectory values occupy about 90 GiB in total;
+All 15 cases save 50 observations at 128×128, spaced 0.05 time units apart.
+Cases 8–12 group several parameter values for each initial condition. Case 8
+has 1,280 trajectories. Cases 9–12 each have 1,278 so the last initial field
+has a complete set of parameter values. The other cases have 1,280
+single-trajectory groups (768 training, 256 validation and 256 test per fold).
+Both wave cases use `pulse_packet_mixture` with independently sampled initial
+displacement and velocity fields, a shared seed of 31 and Fourier radius 6.
+The float32 trajectory values occupy about 66.4 GiB in total;
 check available storage and host memory before launching the full array.
 This campaign contains generated cases. The separate Well example declares
 external sources with their official splits.
+
+Edit `data.cases[i].source.parameters` to choose the resolution for that case.
+`N` is the model's data grid and `solver_N` is Datum's numerical grid.
+For example, a vortex-patch case can use the following parameters:
+
+```json
+{"N": 128, "solver_N": 512, "T": 50, "dt": 0.01, "stride": 5, "max_step": 0.005}
+```
+
+The 15-case template uses 512² for energy-spectrum turbulence, Euler vortex
+patches and all four Burgers cases, 256² for the two translated ridges, and
+native 128² for the smooth Fourier Navier–Stokes and remaining linear cases.
+For these generators, omitting `solver_N` selects the native grid, and an
+explicit solver grid must be an integer multiple of `N`. Model dimensions
+are inferred from the saved fields. When changing a source declaration for a
+prepared case, select a fresh `artifact_path` to keep both data versions.
 
 The campaign selects `"training": {"loss": "mse", ...}`. Set `loss` to
 `"relative_l2"` to use the relative objective instead. The choice applies to
@@ -202,6 +219,96 @@ For generated data, each local worker loads all three roles into host memory. Fo
 single-channel trajectories of 50 frames at 128×128, the field arrays alone
 take about 3.9 GiB per worker, or about 31 GiB for eight workers, before
 loading and model overhead. Make sure each job has sufficient host memory.
+
+### Targeted parameter sweeps (cases 8–12)
+
+From the directory containing `datum/`, `operatorbench/` and the batch script:
+
+```sh
+mkdir -p logs
+sbatch datum_toys.sbatch
+```
+
+The default array runs the main comparison on all ten selected toy cases
+(0, 2–4 and 7–12), with up to five case jobs running concurrently.
+Cases 8–12 also run a parameter sweep using their checkpoints. Each case
+trains FNO, SNO and LSNO once per fold for 1,000 epochs. The five group folds
+give 150 fits across ten cases. A batch of eight per GPU across eight GPUs
+gives 12 or 13 optimizer updates per epoch, depending on fold size.
+Each model sees ten state frames and predicts forty. Wave frames contain
+both displacement and velocity. The
+physical coefficients are saved in trajectory provenance and withheld from
+model inputs. Every variant of an initial condition belongs to the same split.
+
+Each case shares one prepared dataset across folds. Fold 0 completes its
+training, held-out reports and independent evaluations before fold 1 starts.
+To prioritize fold 0 across all ten cases, submit
+`sbatch datum_toys.sbatch --fold0-only`. Once that array finishes, run
+`sbatch datum_toys.sbatch --resume` to reuse its checkpoints and complete
+folds 1–4.
+
+To check the cluster image and report generation before a production run:
+
+```sh
+mkdir -p logs
+sbatch --gres=gpu:1 --cpus-per-task=2 datum_toys.sbatch --smoke
+```
+
+This one-epoch run uses the same ten cases, all three model types and every
+configured sweep point. It uses smaller networks and 16×16 fields with two
+history and two forecast frames. It scores two independent initial conditions
+per setting and writes the metrics, plots, GIFs and comparisons under
+`cv5-smoke-1e/`. Add `--fold0-only` for a single-fold smoke test.
+The 1,000-epoch submission writes under `cv5-1000e/`.
+
+| Case | Physical quantity | Training values | Held-out interpolation | Held-out extrapolation |
+| --- | --- | --- | --- | --- |
+| 8 · isotropic diffusion | Scalar κ, with tensor κI | 0.0025, 0.005, 0.01, 0.02, 0.04 | Four adjacent geometric midpoints | 0.00125, 0.08 |
+| 9 · anisotropic diffusion | Principal-axis angle, trace 0.02, eigenvalue ratio 8 | 0° to 150° every 30° | 15° to 165° every 30° | — |
+| 10 · isotropic wave | Wave speed c, with squared-speed tensor c²I | 0.5, 1, 1.5 | 0.75, 1.25 | 0.25, 1.75 |
+| 11 · anisotropic wave | Principal-axis angle, squared-speed trace 2, eigenvalue ratio 8 | 0° to 150° every 30° | 15° to 165° every 30° | — |
+| 12 · Fourier advection | Speed multiplier a, velocity a(1, 0.7) | 0.5, 1, 1.5 | 0.75, 1.25 | 0.25, 1.75 |
+
+Edit the training lists in `data.cases[i].source.parameters`: `diffusivities`,
+`principal_angles_degrees`, `wave_speeds`, or `speed_multipliers`.
+Population sizes give 256 initial conditions at five diffusivities, 213 at six
+orientations, and 426 at three speeds. For a custom population, choose a
+multiple of the number of training values to keep complete groups. Both
+orientation tests cover the full 180° period; 165° lies between 150° and 0°.
+Speed tests use arithmetic midpoints and extend half the adjacent training
+spacing on each side, with a positive lower bound.
+
+For each fold, evaluation reuses its three checkpoints at every seen and
+held-out value. All folds use the same 16 new initial conditions (seed 32). For
+waves this pairs both initial fields. All 16 count toward the metrics. The
+job renders a matched trajectory and comparison GIFs at every value and
+retains the standard held-out fold reports.
+
+Per-fold evaluation outputs are under
+`operatorbench/runs/datum-toys/<case artifact folder>/cv5-1000e/independent/fold-<i>/`.
+The per-value folders contain `per_trajectory.csv`, per-step metrics and field
+plots. The top-level `by_<parameter>.csv` and `relative_l2_by_<parameter>.png`
+compare full-rollout relative L2 across the sweep. Pointwise 95% intervals
+use the same 2,000 bootstrap draws of initial conditions across values and
+models (seed 0).
+
+After all five folds finish, `cross_validation/held_out_folds.csv` and
+`cross_validation/independent_folds.csv` in the case's `cv5-1000e/` folder
+report each fold's full-rollout relative L2, the mean, and the sample
+standard deviation across the five folds. The held-out CSV also weights the
+five means by their test trajectory counts for an overall out-of-fold mean.
+On the shared independent test bank, the fold standard deviation describes
+how the fitted models vary across training splits.
+
+To test another value on saved checkpoints, run the independent evaluator with
+one of `--diffusivity`, `--principal-angle-degrees`, `--wave-speed`, or
+`--speed-multiplier` for the corresponding case. For example:
+
+```sh
+python -m operatorbench.evaluation operatorbench/runs/datum-toys/advection_fourier-speeds/cv5-1000e 0 \
+  --speed-multiplier 1.1 --grid-size 128 --steps 40 --seed 32 --count 16 \
+  --plot-count 1 --device cuda --output advection-speed-1.1
+```
 
 ## Run with The Well
 
@@ -646,7 +753,10 @@ The output folder must not
 already exist. The best checkpoint is selected when available; otherwise the
 last checkpoint is used.
 
-Solver stability is not inferred from grid size. Use `--max-step`,
+`--grid-size` sets the independent evaluation's observation grid. Evaluation
+inherits an explicit solver resolution from training. Use `--solver-grid-size`
+to replace it, for example `--grid-size 128 --solver-grid-size 512`.
+Use `--max-step`,
 `--max-steps` or `--solver-dt` to adjust applicable numerical integration
 settings for a finer grid or longer trajectory. Check solver convergence for
 the selected problem. The current evaluation runs models on one device.
@@ -1261,10 +1371,13 @@ fine_basis = shearlet_basis(128, reference_size=64)  # (57, 4, 128, 65)
 ```
 
 The windows cover the real-FFT frequency grid. Their squared values sum to one
-at each frequency. For each window ψ, let P = ψ². The four basis terms are P,
-P times a standardized log-radius offset, P times a standardized angle offset,
-and P times an imaginary directional frequency. They are fixed tensors, not
-learned weights.
+at each frequency. Each band uses its window power P = ψ² and P times a
+standardized log-radius offset. For the low-pass band, the remaining two terms
+are i P k_y / (1 + |k|) and i P k_x / (1 + |k|). Each has its own learned
+channel matrix, so a long wave can shift in phase along either axis. On an
+even grid, each term vanishes on its own axis's Nyquist line. Directional
+bands use a standardized angular offset and an imaginary frequency along the
+band direction, both weighted by P.
 
 Sizes can also be `(height, width)` pairs. For example,
 `shearlet_basis((128, 384))` has spatial Fourier shape `(128, 193)`.
@@ -1297,11 +1410,11 @@ fine_layer.load_state_dict(layer.state_dict())
 ```
 
 Inputs and outputs are float32 tensors with shape `(batch, channels, height,
-width)`. An integer size remains shorthand for a square. The saved state
-includes the training reference size and shear schedule;
-loading rejects a different reference or schedule. Fixed basis buffers move with
-the layer and are rebuilt for each grid. The layer can be used inside a Lightning
-model.
+width)`. An integer size remains shorthand for a square. Checkpoints record
+the training reference size, shear schedule and basis version. Fresh SNO and
+LSNO runs use the two-axis low-pass basis. Loading or resuming an older
+checkpoint restores its original basis on the evaluation grid. Loading
+requires the same reference size and shear schedule.
 
 ## SNO
 
@@ -1373,10 +1486,10 @@ and condition the transport predictor. They are not sampled through the learned
 map: the core receives transported dynamics and the original stationary inputs.
 The residual, alignment output and prediction contain only dynamic channels.
 
-`auxiliary["reg"]` is `w_v` times the sum of the mean squared velocities. The
-alignment coefficient `w_align` is stored on the model for the training loop;
-the model does not compute an alignment loss because it does not receive a
-target. Transport-only pretraining uses the velocity penalty without alignment.
+`auxiliary["reg"]` is `w_v` times the sum of the mean squared velocities,
+including the uniform drift in each flow. During joint training, the loss
+function uses the model's `w_align` coefficient to weight the alignment error
+against the target. Transport-only pretraining uses the velocity penalty.
 
 `grid_size` is an integer square size or `(height, width)` pair used by the model
 instance, including during training. `train_grid_size` defaults to the same value. To evaluate weights
@@ -1406,11 +1519,19 @@ smoothing scales are never reduced automatically.
 
 ## Stream-function warp
 
-`StreamWarp` predicts periodic stream functions, converts them into velocity
-fields and composes their maps using scaling and squaring. Its stream predictor
-learns separate complex weights for positive and negative Fourier frequencies.
-The last projection starts at
-zero, so the initial map is the identity.
+`StreamWarp` predicts one periodic stream function and one spatially uniform
+drift vector per flow and sample. The drift head reads spatially averaged
+features of the input history. For each flow the velocity is
+`(drift_x + D_y psi, drift_y - D_x psi)`, where `D_x` and `D_y` are centered
+periodic differences. These differences sum to zero over the grid, so the
+drift gives the flow its spatial mean and preserves discrete incompressibility.
+Both output heads start at zero, giving an identity map at initialization.
+Each velocity is integrated for unit time by scaling and squaring, then the
+resulting maps are composed.
+
+Loading an older, stream-only checkpoint sets the drift to zero and reproduces
+its original transport map. Resuming training retains the Adam moments of the
+existing parameters and trains the new drift head from zero.
 
 ```python
 import torch
@@ -1422,15 +1543,18 @@ mapping, velocities = warp(history)
 transported = periodic_sample(history, mapping, mode="bicubic")
 ```
 
-The map has shape `(batch, height, width, 2)` with coordinates ordered `(x, y)`;
-each velocity has shape `(batch, 2, height, width)`. Coordinates use
-align-corners spacing: one horizontal pixel is `2/(width-1)` and a complete
-periodic wrap is `2*width/(width-1)`. Inputs must be float32, and both axes
-must fit the requested Fourier modes and the Gaussian
-padding independently. `sigma` is a scalar or `(height, width)` pair measured in
-pixels, with separable circular Gaussian smoothing. The velocity is discretely
-divergence-free, but interpolation does not guarantee an exactly
-volume-preserving or invertible map.
+The map has shape `(batch, height, width, 2)` with coordinates ordered
+`(x, y)` along the width and height axes, respectively. Each velocity has
+shape `(batch, 2, height, width)`. The map gives the input location sampled
+at each output pixel. For example, uniform advection moving a pattern
+`p` columns right and `q` rows down in one forecast step is represented by a
+backward sampling drift of `(-2*p/(width-1), -2*q/(height-1))` in one flow,
+with the stream and other flows at zero. A complete horizontal wrap spans
+`2*width/(width-1)` in these normalized align-corners coordinates.
+Inputs must be float32, and both axes must fit the requested Fourier modes and
+Gaussian padding independently. `sigma` is a scalar or `(height, width)` pair
+measured in pixels, with separable circular Gaussian smoothing. Interpolation
+in the integration can introduce errors in area preservation and invertibility.
 
 ### Visualize shearlets
 

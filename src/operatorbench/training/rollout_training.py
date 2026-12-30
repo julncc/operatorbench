@@ -16,7 +16,36 @@ from operatorbench.training.losses import rollout_loss
 from operatorbench.training.rollout import Rollout, rollout
 from operatorbench.training.metrics import relative_l2_full
 from operatorbench.data.normalization import copy_scale, denormalize, normalize
+from operatorbench.layers.stream_warp import StreamWarp
 from operatorbench.utils import check_output_tree
+
+
+def _restore_drift_optimizer(checkpoint, model, *, warp_only):
+    """Keep legacy Adam moments attached to their original model parameters."""
+    warp = getattr(model, "warp", None)
+    optimizers = checkpoint.get("optimizer_states")
+    if not isinstance(warp, StreamWarp) or not optimizers:
+        return
+    state = checkpoint["state_dict"]
+    metadata = getattr(state, "_metadata", {}).get("model.warp", {})
+    if not warp._is_legacy_state(state, "model.warp.", metadata):
+        return
+
+    # Both native training stages construct one Adam group in module order.
+    # Joint training places the warp before the core. Insert the new IDs there
+    # so that loading by position preserves every existing core moment.
+    if len(optimizers) != 1 or len(optimizers[0]["param_groups"]) != 1:
+        raise ValueError("expected one Adam parameter group in the legacy LSNO checkpoint")
+    group = optimizers[0]["param_groups"][0]
+    ids = list(group["params"])
+    ordered = list((warp if warp_only else model).parameters())
+    drift = set(warp.drift.parameters())
+    if len(ids) + len(drift) != len(ordered):
+        raise ValueError("legacy Adam parameter count does not match the LSNO model")
+    for index, parameter in enumerate(ordered):
+        if parameter in drift:
+            ids.insert(index, max(ids) + 1)
+    group["params"] = ids
 
 
 def _check_gradients(model):
@@ -190,6 +219,9 @@ class RolloutTraining(pl.LightningModule):
 
     def forward(self, inputs):
         return self.model(inputs)
+
+    def on_load_checkpoint(self, checkpoint):
+        _restore_drift_optimizer(checkpoint, self.model, warp_only=False)
 
     def on_before_optimizer_step(self, optimizer):
         """Check gradients after distributed reduction and before clipping."""

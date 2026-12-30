@@ -1,6 +1,7 @@
 """Forecast observed histories in training units and return physical fields."""
 
 import torch
+from torch.nn.modules.utils import consume_prefix_in_state_dict_if_present
 
 from operatorbench.training.rollout import rollout
 from operatorbench.data.normalization import copy_scale, denormalize, normalize
@@ -17,13 +18,13 @@ def restore_prediction_model(model, checkpoint_path, device, *, normalization):
     state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)[
         "state_dict"
     ]
-    weights = {
-        name.removeprefix("model."): value
-        for name, value in state.items()
-        if name.startswith("model.")
-    }
-    model.load_state_dict(weights)
     scale = state.get("normalization_scale")
+    # Keep module version metadata when unpacking a Lightning checkpoint.
+    for name in list(state):
+        if not name.startswith("model."):
+            del state[name]
+    consume_prefix_in_state_dict_if_present(state, "model.")
+    model.load_state_dict(state)
     if normalization == "max_abs" and scale is None:
         raise ValueError(f"normalized model checkpoint has no scale: {checkpoint_path}")
     if scale is not None:

@@ -176,7 +176,9 @@ class StreamWarp(nn.Module):
     Input is float32 (batch, in_channels, height, width). Return a coordinate
     map (batch, height, width, 2) and a list of float32 velocities, each shaped
     (batch, 2, height, width). The map can sample fields using periodic_sample.
-    The final projection starts at zero, so the initial map is the identity.
+    Each flow combines a periodic stream-function curl with a spatially
+    constant (x, y) velocity predicted from the pooled history features.
+    Both projections start at zero, so the initial map is the identity.
 
     The grid must contain the requested modes and fit the Gaussian radius on
     each axis. Sigma is a positive scalar or (height, width) pair measured in
@@ -185,6 +187,8 @@ class StreamWarp(nn.Module):
     The spatial discretization and interpolation do not guarantee an exactly
     volume-preserving or invertible discrete map.
     """
+
+    _version = 2  # Version 1 has only the stream-function branch.
 
     def __init__(
         self,
@@ -229,9 +233,35 @@ class StreamWarp(nn.Module):
         nn.init.zeros_(self.proj[-1].weight)
         nn.init.zeros_(self.proj[-1].bias)
         self.scale = nn.Parameter(torch.tensor(float(scale), dtype=torch.float32))
+        self.drift = nn.Linear(width, 2 * flows)
+        nn.init.zeros_(self.drift.weight)
+        nn.init.zeros_(self.drift.bias)
+
+    @staticmethod
+    def _is_legacy_state(state_dict, prefix, local_metadata):
+        return (
+            local_metadata.get("version", 1) < 2
+            and prefix + "proj.2.weight" in state_dict
+            and prefix + "drift.weight" not in state_dict
+            and prefix + "drift.bias" not in state_dict
+        )
+
+    def _load_from_state_dict(
+        self, state_dict, prefix, local_metadata, strict,
+        missing_keys, unexpected_keys, error_msgs,
+    ):
+        # Old checkpoints represent precisely zero drift, even when loaded into
+        # a model whose drift has already been trained.
+        if self._is_legacy_state(state_dict, prefix, local_metadata):
+            stream_weight = state_dict[prefix + "proj.2.weight"]
+            for name, parameter in self.drift.named_parameters():
+                state_dict[prefix + "drift." + name] = stream_weight.new_zeros(parameter.shape)
+        super()._load_from_state_dict(
+            state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs
+        )
 
     def velocities(self, field):
-        """Predict one discretely divergence-free velocity per stream function."""
+        """Return mean drift plus periodic curl in backward sampling coordinates."""
         _field(field, self.in_channels)
         height, width = field.shape[-2:]
         if height < 2 * self.modes or width // 2 + 1 < self.modes:
@@ -248,7 +278,13 @@ class StreamWarp(nn.Module):
         stream = _smooth(self.proj(hidden), self.sigma) * self.scale
         dx = (torch.roll(stream, -1, -1) - torch.roll(stream, 1, -1)) * (width - 1) / 4
         dy = (torch.roll(stream, -1, -2) - torch.roll(stream, 1, -2)) * (height - 1) / 4
-        return [torch.stack((dy[:, k], -dx[:, k]), dim=1) for k in range(self.flows)]
+        drift = self.drift(hidden.mean(dim=(-2, -1))).reshape(
+            field.shape[0], self.flows, 2, 1, 1
+        )
+        return [
+            torch.stack((dy[:, k], -dx[:, k]), dim=1) + drift[:, k]
+            for k in range(self.flows)
+        ]
 
     def exp_disp(self, velocity):
         """Integrate a stationary velocity into a displacement for one unit of time."""

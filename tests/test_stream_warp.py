@@ -214,7 +214,7 @@ class StreamWarpTests(unittest.TestCase):
         Test ID: SW30
         Given: Identical settings for a single-channel warp and the same PyTorch random seed.
         When: Construct each warp.
-        Expect: Every named parameter is exactly equal.
+        Expect: The original parameters match exactly and the extra drift head is zero.
         Why: The Fourier weights must use the same initialization and draw order as the reference.
         """
         torch.manual_seed(106)
@@ -227,7 +227,14 @@ class StreamWarpTests(unittest.TestCase):
         )
         actual_parameters = dict(actual.named_parameters())
         reference_parameters = dict(expected.named_parameters())
-        self.assertEqual(actual_parameters.keys(), reference_parameters.keys())
+        self.assertEqual(
+            actual_parameters.keys(),
+            reference_parameters.keys() | {"drift.weight", "drift.bias"},
+        )
+        for parameter in actual.drift.parameters():
+            torch.testing.assert_close(
+                parameter, torch.zeros_like(parameter), rtol=0, atol=0
+            )
         for name in reference_parameters:
             with self.subTest(parameter=name):
                 torch.testing.assert_close(
@@ -392,12 +399,14 @@ class StreamWarpTests(unittest.TestCase):
         """This test aims to verify that StreamWarp constructs discretely divergence-free velocities.
 
         Test ID: SW14
-        Given: A warp with a nonzero stream projection on a 12x13 grid.
+        Given: A warp with nonzero stream and drift projections on a 12x13 grid.
         When: Apply the same periodic central differences to its velocity components.
         Expect: The discrete divergence is zero within float32 tolerance.
         Why: Taking the perpendicular gradient of a stream function should cancel divergence.
         """
         warp, _ = matching_warps()
+        with torch.no_grad():
+            warp.drift.bias.copy_(torch.tensor([0.1, -0.2, -0.3, 0.4]))
         velocity = warp.velocities(torch.randn(1, 2, 12, 13))[0]
         dx = (
             (torch.roll(velocity[:, 0], -1, -1) - torch.roll(velocity[:, 0], 1, -1))

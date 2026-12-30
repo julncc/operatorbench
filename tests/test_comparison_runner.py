@@ -10,7 +10,7 @@ from operatorbench.experiments import (
 )
 
 from copy import deepcopy
-from contextlib import nullcontext, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 import csv
@@ -48,7 +48,9 @@ def small_comparison(root):
     case["source"]["source_id"] = "diffusion"
     config["data"]["cases"] = [case]
     case["source"]["n_records"] = 6
-    case["source"]["parameters"].update({"N": 8, "T": 4, "dt": 0.01, "ic_max_mode": 2})
+    parameters = case["source"]["parameters"]
+    del parameters["diffusivities"]
+    parameters.update(N=8, T=4, dt=0.01, ic_max_mode=2, diffusion_trace=0.02)
     case["task"].update({"history": 2, "frames": 4})
     config["models"] = {
         "lsno": {
@@ -735,6 +737,56 @@ class ComparisonRunnerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "input channels"):
                 comparisons.run_comparison(path, 0)
         train.assert_not_called()
+
+
+class FoldExecutionFilterTests(unittest.TestCase):
+    def test_unstarted_fold_resumes_without_rewriting_the_full_plan(self):
+        """A fallback fold and a subsequent fold use one preparation and saved plan."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            config = small_comparison(root)
+            case = config["data"]["cases"][0]
+            case.update(folds=list(range(5)))
+            case["split"]["n_splits"] = 5
+            case["source"]["n_records"] = 10
+            config["models"] = {"lsno": config["models"]["lsno"]}
+            path = root / "five-folds.json"
+            path.write_text(json.dumps(config))
+            with self.assertRaisesRegex(ValueError, "configured folds"):
+                comparisons.run_comparison(path, 0, only_fold=5)
+            self.assertFalse(Path(case["artifact_path"]).exists())
+            output = comparisons.run_comparison(path, 0, only_fold=0)
+            plan = (output / "plan.json").read_bytes()
+            saved_case = json.loads(plan)["configuration"]["experiment"]["data"]["cases"][0]
+            self.assertEqual(saved_case["folds"], list(range(5)))
+            first = json.loads((output / "fold-0" / "comparison.json").read_text())
+            checkpoint = Path(first["checkpoints"]["lsno"])
+            stamp = checkpoint.stat().st_mtime_ns
+            self.assertFalse((output / "fold-1").exists())
+            comparisons.run_comparison(path, 0, only_fold=1, resume=True)
+            second = json.loads((output / "fold-1" / "comparison.json").read_text())
+            self.assertEqual(second["fold"], 1)
+            self.assertNotEqual(first["test_record"], second["test_record"])
+            self.assertEqual(checkpoint.stat().st_mtime_ns, stamp)
+            self.assertEqual((output / "plan.json").read_bytes(), plan)
+            self.assertFalse((output / "fold-2").exists())
+
+    def test_filter_is_for_selected_case_training_only(self):
+        with (
+            patch.object(sys, "argv", ["runner", "config.json", "0", "--only-fold", "0"]),
+            patch.object(comparisons, "run_comparison") as run,
+            redirect_stdout(StringIO()),
+        ):
+            runner.main()
+        run.assert_called_once_with("config.json", 0, resume=False, source_revisions=None, only_fold=0)
+        for flags in (["config.json"], ["--plot-run", "output"], ["--worker", "fit", "--run-dir", "output"]):
+            with (
+                self.subTest(flags=flags),
+                patch.object(sys, "argv", ["runner", *flags, "--only-fold", "0"]),
+                redirect_stderr(StringIO()),
+                self.assertRaises(SystemExit),
+            ):
+                runner.main()
 
 
 class LossSeriesTests(unittest.TestCase):

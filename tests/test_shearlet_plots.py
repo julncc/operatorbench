@@ -217,21 +217,22 @@ class ConstructionPlotTests(unittest.TestCase):
         """This test aims to verify that plot_shearlet_construction displays all four basis terms.
 
         Test ID: SV13
-        Given: A 16x16 grid, shear schedule (1, 2) and band six.
+        Given: A 16x16 grid, shear schedule (1, 2) and a low-pass or directional band.
         When: Inspect the four basis panels.
-        Expect: They equal the shifted real first three terms and imaginary fourth term.
+        Expect: The low-pass shows both imaginary phase terms and the directional band shows its angular and phase terms.
         Why: A visualization must display the actual model features and preserve their signs.
         """
-        fig, axes = plot_shearlet_construction(16, band=6, shears=(1, 2))
-        self.addCleanup(plt.close, fig)
-        basis = shearlet_basis(16, shears=(1, 2))[6]
-        for i, expected in enumerate(
-            (basis[0].real, basis[1].real, basis[2].real, basis[3].imag)
-        ):
-            with self.subTest(term=i):
-                np.testing.assert_array_equal(
-                    axes[i + 3].images[0].get_array(), displayed(expected)
-                )
+        for band in (0, 6):
+            with self.subTest(band=band):
+                fig, axes = plot_shearlet_construction(16, band=band, shears=(1, 2))
+                self.addCleanup(plt.close, fig)
+                basis = shearlet_basis(16, shears=(1, 2))[band]
+                third = basis[2].imag if band == 0 else basis[2].real
+                for axis, term in zip(axes[3:], (basis[0].real, basis[1].real, third, basis[3].imag)):
+                    np.testing.assert_array_equal(axis.images[0].get_array(), displayed(term))
+                if band == 0:
+                    self.assertIn("vertical phase", axes[5].get_title().lower())
+                    self.assertIn("horizontal phase", axes[6].get_title().lower())
 
     def test_transfer_panels_use_reference_cutoff(self):
         """This test aims to verify that plot_shearlet_construction displays the transferred basis.

@@ -16,6 +16,27 @@ def main():
         "--grid-size", type=int, required=True, help="evaluation grid side length"
     )
     parser.add_argument(
+        "--solver-grid-size", type=int,
+        help="override the Datum solver grid while observing on --grid-size",
+    )
+    physics = parser.add_mutually_exclusive_group()
+    physics.add_argument(
+        "--diffusivity", type=float,
+        help="evaluate isotropic controlled diffusion at one physical diffusivity (κ)",
+    )
+    physics.add_argument(
+        "--wave-speed", type=float,
+        help="evaluate isotropic controlled waves at one physical propagation speed",
+    )
+    physics.add_argument(
+        "--principal-angle-degrees", type=float,
+        help="set the principal tensor axis for anisotropic diffusion or waves",
+    )
+    physics.add_argument(
+        "--speed-multiplier", type=float,
+        help="scale both components of the training recipe's Fourier advection velocity",
+    )
+    parser.add_argument(
         "--steps", type=int, required=True, help="number of forecast steps"
     )
     parser.add_argument(
@@ -54,6 +75,11 @@ def main():
         args.problem,
         args.fold,
         grid_size=args.grid_size,
+        solver_grid_size=args.solver_grid_size,
+        diffusivity=args.diffusivity,
+        wave_speed=args.wave_speed,
+        principal_angle_degrees=args.principal_angle_degrees,
+        speed_multiplier=args.speed_multiplier,
         steps=args.steps,
         seed=args.seed,
         count=args.count,

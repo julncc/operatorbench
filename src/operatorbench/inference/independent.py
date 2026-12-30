@@ -22,6 +22,7 @@ from datum.storage import save_records
 from operatorbench.data.data_config import ForecastConfig
 from operatorbench.data.trajectories import adapt_record
 from operatorbench.inference.evaluation_metrics import summarize_forecasts
+from operatorbench.inference.parameter_overrides import fixed_parameters
 from operatorbench.inference.prediction import (
     predict_trajectory,
     restore_prediction_model,
@@ -69,7 +70,9 @@ def _shared_settings(runs):
 
 
 def _evaluation_source(
-    source, *, grid_size, steps, history, seed, count, max_step, max_steps, solver_dt
+    source, *, grid_size, steps, history, seed, count, max_step, max_steps, solver_dt,
+    solver_grid_size=None, diffusivity=None, wave_speed=None,
+    principal_angle_degrees=None, speed_multiplier=None,
 ):
     """Copy the saved scientific settings and change only evaluation controls."""
     if source.get("kind") != "generated" or source.get("provider") != "datum":
@@ -78,9 +81,19 @@ def _evaluation_source(
         raise ValueError(
             "evaluation seed must differ from the training-data generation seed"
         )
-    options = deepcopy(source)
-    parameters = options["parameters"]
+    parameters = fixed_parameters(
+        source, diffusivity=diffusivity, wave_speed=wave_speed,
+        principal_angle_degrees=principal_angle_degrees, speed_multiplier=speed_multiplier,
+    )
+    options = {**source, "parameters": parameters}
     parameters["N"] = grid_size
+    if solver_grid_size is not None:
+        if type(solver_grid_size) is not int or solver_grid_size < 1:
+            raise ValueError("solver_grid_size must be a positive integer")
+        # Older forced-flow and Kelvin–Helmholtz configurations may use these keys.
+        parameters.pop("solve_N", None)
+        parameters.pop("n_dns", None)
+        parameters["solver_N"] = solver_grid_size
     parameters["T"] = history + steps
     for name, value in (
         ("max_step", max_step),
@@ -185,10 +198,10 @@ def _evaluate_model(
         full_relative_l2_mean=float(np.mean(full_errors)),
         full_relative_l2_std=float(np.std(full_errors)),
     )
-    return stats, None if scale is None else scale.cpu().tolist()
+    return stats, None if scale is None else scale.cpu().tolist(), full_errors
 
 
-def _write_metrics(output, results):
+def _write_metrics(output, results, trajectory_rows):
     """Save reusable per-step and full-rollout results."""
     rows = []
     summary = {}
@@ -208,6 +221,10 @@ def _write_metrics(output, results):
             ("model", "forecast_step", "relative_l2_mean", "relative_l2_std")
         )
         writer.writerows(rows)
+    with (output / "per_trajectory.csv").open("w", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(("group_id", "record_id", "model", "full_relative_l2"))
+        writer.writerows(trajectory_rows)
     (output / "metrics.json").write_text(
         json.dumps(summary, indent=2, allow_nan=False) + "\n"
     )
@@ -229,6 +246,11 @@ def evaluate(
     max_step=None,
     max_steps=None,
     solver_dt=None,
+    solver_grid_size=None,
+    diffusivity=None,
+    wave_speed=None,
+    principal_angle_degrees=None,
+    speed_multiplier=None,
 ):
     """Evaluate saved models on a new independent Datum population.
 
@@ -236,6 +258,9 @@ def evaluate(
     frames. The training history and observation spacing stay unchanged. New
     test groups must be absent from the entire original population. Existing
     checkpoints supply normalization scales and trained-grid conventions.
+    A fixed physical diffusivity, wave speed, tensor direction or Fourier
+    advection speed multiplier sets that coefficient for every test trajectory.
+    Equal seed and count at different coefficients give the same initial fields.
     Output is a new folder containing the data, predictions, metrics and plots.
     Well sources cannot generate independent populations; evaluate them through
     the experiment runner using their official test membership.
@@ -272,6 +297,11 @@ def evaluate(
         max_step=max_step,
         max_steps=max_steps,
         solver_dt=solver_dt,
+        solver_grid_size=solver_grid_size,
+        diffusivity=diffusivity,
+        wave_speed=wave_speed,
+        principal_angle_degrees=principal_angle_degrees,
+        speed_multiplier=speed_multiplier,
     )
     options = dict(source)
     del options["kind"]
@@ -289,12 +319,13 @@ def evaluate(
     output.mkdir(parents=True, exist_ok=False)
     save_records(records, output / "data", provenance={"role": "independent_test"})
     results, predictions, model_metadata = {}, {}, {}
+    trajectory_rows = []
     for (settings, directory, checkpoint), (label, model_index) in zip(
         runs, model_labels(runs)
     ):
         name = settings["model"]["model"]
         prediction_path = output / "predictions" / f"{name}-{model_index}"
-        stats, scale = _evaluate_model(
+        stats, scale, full_errors = _evaluate_model(
             settings,
             checkpoint,
             records,
@@ -307,6 +338,10 @@ def evaluate(
             static_fields=case["task"].get("static_fields", ()),
         )
         results[label] = stats
+        trajectory_rows.extend(
+            (record.group_id, record.record_id, label, error)
+            for record, error in zip(records, full_errors, strict=True)
+        )
         predictions[label] = prediction_path
         model_metadata[label] = {
             "run": str(directory),
@@ -317,7 +352,7 @@ def evaluate(
             "normalization_scale": scale,
             "predictions": str(prediction_path.relative_to(output)),
         }
-    _write_metrics(output, results)
+    _write_metrics(output, results, trajectory_rows)
     task = ForecastConfig(
         fields=case["task"]["fields"], history=history, frames=history + steps
     )

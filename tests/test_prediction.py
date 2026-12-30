@@ -11,6 +11,7 @@ from operatorbench.inference.prediction import (
     predict_trajectory,
     restore_prediction_model,
 )
+from operatorbench.layers import StreamWarp
 
 
 class Increment(torch.nn.Module):
@@ -197,3 +198,28 @@ class PredictionCheckpointTests(unittest.TestCase):
                 "cpu",
                 normalization="none",
             )
+
+    def test_restoration_preserves_nested_warp_version(self):
+        """A missing drift head is valid only for checkpoints predating it.
+
+        Test ID: PR09
+        """
+        model = torch.nn.ModuleDict({"warp": StreamWarp(1, modes=2, sigma=0.5)})
+        wrapper = torch.nn.ModuleDict({"model": model})
+        state = wrapper.state_dict()
+        del state["model.warp.drift.weight"], state["model.warp.drift.bias"]
+        torch.save({"state_dict": state}, self.path)
+        with self.assertRaisesRegex(RuntimeError, "warp.drift"):
+            restore_prediction_model(model, self.path, "cpu", normalization="none")
+
+        state._metadata["model.warp"]["version"] = 1
+        del state._metadata["model.warp.drift"]
+        torch.save({"state_dict": state}, self.path)
+        with torch.no_grad():
+            for parameter in model["warp"].drift.parameters():
+                parameter.fill_(1)
+        restored, _ = restore_prediction_model(
+            model, self.path, "cpu", normalization="none"
+        )
+        for parameter in restored["warp"].drift.parameters():
+            self.assertEqual(torch.count_nonzero(parameter).item(), 0)

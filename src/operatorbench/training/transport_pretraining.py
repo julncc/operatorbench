@@ -13,6 +13,7 @@ from operatorbench.data.normalization import copy_scale, normalize
 from operatorbench.training.rollout_training import (
     TrajectoryData,
     _check_gradients,
+    _restore_drift_optimizer,
     make_trainer,
 )
 
@@ -106,6 +107,9 @@ class TransportPretraining(pl.LightningModule):
 
     def forward(self, inputs):
         return self.model(inputs)
+
+    def on_load_checkpoint(self, checkpoint):
+        _restore_drift_optimizer(checkpoint, self.model, warp_only=True)
 
     def on_before_optimizer_step(self, optimizer):
         """Reject nonfinite warp gradients before an optimizer update."""

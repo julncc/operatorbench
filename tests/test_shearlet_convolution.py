@@ -56,6 +56,13 @@ def reference_layer(channels, size, reference_size=None, shears=None):
     return reference.ShearletConvPlus(channels, basis)
 
 
+def legacy_layer(channels, size, shears):
+    """Restore the basis used by the reference for forward and gradient comparisons."""
+    layer = ShearletConv2d(channels, size, shears=shears)
+    layer.set_extra_state({"reference_size": size, "shears": shears})
+    return layer
+
+
 class ShearletConvolutionTests(unittest.TestCase):
     def test_initial_weights_match_reference(self):
         """This test aims to verify that ShearletConv2d initializes weights like the reference layer.
@@ -82,7 +89,7 @@ class ShearletConvolutionTests(unittest.TestCase):
         Why: The new layer must use the same learned frequency multiplier.
         """
         torch.manual_seed(32)
-        actual = ShearletConv2d(3, 16, shears=(1, 2))
+        actual = legacy_layer(3, 16, shears=(1, 2))
         expected = reference_layer(3, 16, shears=(1, 2))
         with torch.no_grad():
             expected.M.copy_(actual.weight)
@@ -99,7 +106,7 @@ class ShearletConvolutionTests(unittest.TestCase):
         Why: Earlier model layers must receive the same training signal.
         """
         torch.manual_seed(33)
-        actual = ShearletConv2d(2, 16, shears=(1, 2))
+        actual = legacy_layer(2, 16, shears=(1, 2))
         expected = reference_layer(2, 16, shears=(1, 2))
         with torch.no_grad():
             expected.M.copy_(actual.weight)
@@ -119,7 +126,7 @@ class ShearletConvolutionTests(unittest.TestCase):
         Why: The trainable spectral weights must receive the intended update signal.
         """
         torch.manual_seed(34)
-        actual = ShearletConv2d(2, 16, shears=(1, 2))
+        actual = legacy_layer(2, 16, shears=(1, 2))
         expected = reference_layer(2, 16, shears=(1, 2))
         with torch.no_grad():
             expected.M.copy_(actual.weight)
@@ -157,7 +164,7 @@ class ShearletConvolutionTests(unittest.TestCase):
         Why: Resolution transfer must retain the learned weights and use the reference cutoff.
         """
         torch.manual_seed(35)
-        trained = ShearletConv2d(2, 8, shears=(1, 2))
+        trained = legacy_layer(2, 8, shears=(1, 2))
         transferred = ShearletConv2d(2, 16, reference_size=8, shears=(1, 2))
         transferred.load_state_dict(trained.state_dict())
         expected = reference_layer(2, 16, reference_size=8, shears=(1, 2))
